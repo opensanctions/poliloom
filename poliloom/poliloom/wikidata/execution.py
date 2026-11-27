@@ -1,11 +1,9 @@
 """Execute accepted statement proposals against the Wikibase REST API.
 
-The adapter reads the live Wikidata state before every write instead of
-trusting the statement cache. Equivalent accepted proposals share one request
-and contribute their references to the same write. A live statement may
-already satisfy a proposal; in that case only missing, non-Wikimedia
-references are appended. Every write carries guards for the complete live
-fact, its rank, and its references when those are extended.
+Create proposals are posted as new statements. Targeted proposals patch the
+cached statement with guards for its complete fact, rank, and any references
+being extended. Execution never rematches or changes the approved operation.
+Equivalent proposals share one request and contribute their references to it.
 """
 
 import asyncio
@@ -38,7 +36,7 @@ USER_AGENT = "PoliLoom API/0.1.0"
 
 
 class _Conflict(Exception):
-    """The live Wikidata state no longer supports the approved proposal."""
+    """The cached statement no longer supports the approved proposal."""
 
 
 class _ExecutionFailure(Exception):
@@ -69,58 +67,12 @@ def _proposed_references(actions: list[Action]) -> list[dict]:
     return [reference for action in actions for reference in action.references_to_add]
 
 
-def _headers(jwt_token: str, content_type: str | None = None) -> dict[str, str]:
-    headers = {
+def _headers(jwt_token: str, content_type: str) -> dict[str, str]:
+    return {
         "Authorization": f"Bearer {jwt_token}",
         "User-Agent": USER_AGENT,
+        "Content-Type": content_type,
     }
-    if content_type is not None:
-        headers["Content-Type"] = content_type
-    return headers
-
-
-async def _get_property_statements(
-    client: httpx2.AsyncClient,
-    politician_qid: str,
-    property_id: str,
-    jwt_token: str,
-) -> list[dict]:
-    try:
-        response = await client.request(
-            "GET",
-            f"{WIKIDATA_API_ROOT}/entities/items/{politician_qid}/statements",
-            params={"property": property_id},
-            headers=_headers(jwt_token),
-        )
-    except httpx2.RequestError as exc:
-        raise _ExecutionFailure(f"Wikidata API request failed: {exc}") from exc
-    if response.status_code != 200:
-        raise _ExecutionFailure(_failure_message(response))
-    statements = response.json()
-    if not isinstance(statements, dict):
-        raise _ExecutionFailure("Wikidata returned an invalid statement list")
-    return statements.get(property_id, [])
-
-
-async def _get_statement(
-    client: httpx2.AsyncClient,
-    statement_id: str,
-    jwt_token: str,
-) -> dict | None:
-    try:
-        response = await client.request(
-            "GET",
-            f"{WIKIDATA_API_ROOT}/statements/{statement_id}",
-            headers=_headers(jwt_token),
-            follow_redirects=True,
-        )
-    except httpx2.RequestError as exc:
-        raise _ExecutionFailure(f"Wikidata API request failed: {exc}") from exc
-    if response.status_code == 404:
-        return None
-    if response.status_code != 200:
-        raise _ExecutionFailure(_failure_message(response))
-    return response.json()
 
 
 def _fact_guards(document: dict) -> list[dict]:
@@ -210,102 +162,20 @@ async def _write(
     return response.json()
 
 
-async def _satisfy_existing(
-    db: Session,
-    actions: list[Action],
-    client: httpx2.AsyncClient,
-    live: dict,
-    jwt_token: str,
-    proposed_references: list[dict],
-    *,
-    mutation: Mutation | None = None,
-) -> bool:
-    """Apply references and an optional mutation to a live statement."""
-    eligible_references = [
-        reference
-        for reference in proposed_references
-        if not is_wikimedia_import(reference)
-    ]
-    additions = missing_references(eligible_references, live["references"])
-
-    if mutation is None and not additions:
-        _cache_statement(db, actions[0], live)
-        _mark_satisfied(db, actions, live["id"])
-        return True
-
-    patch = _fact_guards(live)
-    if mutation is not None:
-        patch.append(_mutation_operation(mutation, live))
-    if additions:
-        patch.extend(
-            [
-                {"op": "test", "path": "/references", "value": live["references"]},
-                *(
-                    {"op": "add", "path": "/references/-", "value": reference}
-                    for reference in additions
-                ),
-            ]
-        )
-
-    document = await _write(
-        client,
-        "PATCH",
-        f"{WIKIDATA_API_ROOT}/statements/{live['id']}",
-        {"patch": patch},
-        200,
-        jwt_token,
-    )
-
-    _cache_statement(db, actions[0], document)
-    _mark_satisfied(db, actions, document["id"])
-    logger.info("Applied action group %s", [str(action.id) for action in actions])
-    return True
-
-
 async def _apply_untargeted(
     db: Session,
     actions: list[Action],
     jwt_token: str,
 ) -> bool:
     action = actions[0]
-    after_key = fact_key(action.after)
-    proposed_references = _proposed_references(actions)
-
+    statement = {
+        "property": action.after["property"],
+        "value": action.after["value"],
+        "qualifiers": action.after["qualifiers"],
+        "rank": "normal",
+        "references": missing_references(_proposed_references(actions), []),
+    }
     async with httpx2.AsyncClient(timeout=30.0) as client:
-        statements = await _get_property_statements(
-            client,
-            action.politician.wikidata_id,
-            action.after["property"]["id"],
-            jwt_token,
-        )
-        matches = [
-            document
-            for document in statements
-            if document["rank"] == "normal"
-            and fact_key(statement_fact(document)) == after_key
-        ]
-
-        if len(matches) > 1:
-            raise _Conflict(
-                "Multiple current statements exactly match the proposed fact"
-            )
-        if matches:
-            return await _satisfy_existing(
-                db,
-                actions,
-                client,
-                matches[0],
-                jwt_token,
-                proposed_references,
-            )
-
-        statement = {
-            "property": action.after["property"],
-            "value": action.after["value"],
-            "qualifiers": action.after["qualifiers"],
-            "rank": "normal",
-            "references": missing_references(proposed_references, []),
-        }
         document = await _write(
             client,
             "POST",
@@ -329,51 +199,61 @@ async def _apply_targeted(
 ) -> bool:
     action = actions[0]
     target_id = action.target_wikidata_statement_id
-    proposed_references = _proposed_references(actions)
+    target = db.scalar(
+        select(Statement).where(
+            Statement.politician_id == action.politician_id,
+            Statement.wikidata_statement_id == target_id,
+        )
+    )
+    if target is None:
+        raise _Conflict(f"Target statement {target_id} is no longer cached")
+    cached = target.document
+    if cached["rank"] == "deprecated":
+        raise _Conflict(f"Target statement {target_id} is deprecated")
+    if fact_key(statement_fact(cached)) != fact_key(action.before):
+        raise _Conflict(
+            f"Target statement {target_id} no longer matches the proposed fact"
+        )
+
+    mutation = proposal_mutation(action.before, action.after)
+    eligible_references = [
+        reference
+        for reference in _proposed_references(actions)
+        if not is_wikimedia_import(reference)
+    ]
+    additions = missing_references(eligible_references, cached["references"])
+    if mutation is None and not additions:
+        _mark_satisfied(db, actions, target_id)
+        return True
+
+    patch = _fact_guards(cached)
+    if mutation is not None:
+        patch.append(_mutation_operation(mutation, cached))
+    if additions:
+        patch.extend(
+            [
+                {"op": "test", "path": "/references", "value": cached["references"]},
+                *(
+                    {"op": "add", "path": "/references/-", "value": reference}
+                    for reference in additions
+                ),
+            ]
+        )
 
     async with httpx2.AsyncClient(timeout=30.0) as client:
-        live = await _get_statement(client, target_id, jwt_token)
-        if live is None:
-            raise _Conflict(f"Target statement {target_id} no longer exists")
-        if live["id"].casefold() != target_id.casefold():
-            raise _Conflict(
-                f"Wikidata returned a different statement for target {target_id}"
-            )
-        if live["rank"] == "deprecated":
-            raise _Conflict(f"Target statement {target_id} is deprecated")
-
-        live_key = fact_key(statement_fact(live))
-        before_key = fact_key(action.before)
-        after_key = fact_key(action.after)
-
-        if live_key == after_key:
-            return await _satisfy_existing(
-                db,
-                actions,
-                client,
-                live,
-                jwt_token,
-                proposed_references,
-            )
-        if live_key != before_key:
-            raise _Conflict(
-                f"Target statement {target_id} no longer matches the proposed fact"
-            )
-
-        mutation = proposal_mutation(action.before, action.after)
-        if mutation is None:
-            raise _Conflict(
-                f"Target statement {target_id} does not have a supported change"
-            )
-        return await _satisfy_existing(
-            db,
-            actions,
+        document = await _write(
             client,
-            live,
+            "PATCH",
+            f"{WIKIDATA_API_ROOT}/statements/{target_id}",
+            {"patch": patch},
+            200,
             jwt_token,
-            proposed_references,
-            mutation=mutation,
         )
+
+    _cache_statement(db, action, document)
+    _mark_satisfied(db, actions, document["id"])
+    logger.info("Applied action group %s", [str(action.id) for action in actions])
+    return True
 
 
 async def _lock_writes(db: Session, politician_id) -> None:
@@ -392,12 +272,11 @@ async def _lock_writes(db: Session, politician_id) -> None:
 async def apply_action_group(
     db: Session, actions: list[Action], jwt_token: str
 ) -> bool:
-    """Apply one approved group of equivalent proposals to Wikidata.
+    """Apply one approved group without changing its operation or target.
 
-    The live fact is read before every write. A successfully satisfied group,
-    including a no-write result, records its stable statement ID and
-    application timestamp. Conflicts and API failures record an error and
-    leave the review decision untouched.
+    Targeted writes use JSON Patch guards from the cache. Successful groups
+    record their statement ID and application timestamp. Conflicts and API
+    failures record an error and leave the review decision untouched.
 
     Raises:
         ValueError: For an empty group or a proposal that does not satisfy the
