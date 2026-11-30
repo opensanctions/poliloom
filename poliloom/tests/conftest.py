@@ -153,22 +153,16 @@ def db_session(setup_test_database):
     Each test runs in a transaction that is rolled back after the test completes.
     This ensures test isolation without needing to recreate the database schema.
     """
-    engine = setup_test_database
-
-    # Create a connection and begin a transaction
-    connection = engine.connect()
-    transaction = connection.begin()
-
-    # Create a session bound to the connection
-    session = Session(bind=connection)
-
-    yield session
-
-    # Rollback the transaction to clean up any changes made during the test
-    # Note: Always rollback to catch tests that trigger database-level errors
-    session.close()
-    transaction.rollback()
-    connection.close()
+    with setup_test_database.connect() as connection:
+        transaction = connection.begin()
+        try:
+            # Session commits and rollbacks must not end the test's transaction.
+            with Session(
+                bind=connection, join_transaction_mode="create_savepoint"
+            ) as session:
+                yield session
+        finally:
+            transaction.rollback()
 
 
 # Entity fixtures - created and committed to database

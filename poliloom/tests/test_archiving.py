@@ -3,8 +3,6 @@
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
-from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
 
 from poliloom.archiving import (
     FetchedPage,
@@ -16,7 +14,6 @@ from poliloom.archiving import (
 )
 from poliloom.models import (
     Action,
-    Politician,
     Source,
     SourceError,
     SourceStatus,
@@ -439,7 +436,7 @@ def source(db_session, sample_politician):
     db_session.add(page)
     db_session.flush()
     sample_politician.sources.append(page)
-    db_session.flush()
+    db_session.commit()
     return page
 
 
@@ -568,121 +565,98 @@ class TestProcessSource:
         assert source.error is None
 
     @pytest.mark.asyncio
-    async def test_fetch_error_sets_error_type(
-        self, db_session, sample_politician, source
-    ):
-        with patch(
-            "poliloom.archiving.fetch_page",
-            AsyncMock(
-                side_effect=PageFetchError(
+    @pytest.mark.parametrize(
+        ("error", "expected_error", "expected_http_status_code"),
+        [
+            (
+                PageFetchError(
                     "HTTP 404", http_status_code=404, error_type="FETCH_ERROR"
-                )
+                ),
+                SourceError.FETCH_ERROR,
+                404,
             ),
-        ):
-            await process_source(db_session, source, sample_politician)
-
-        assert source.status == SourceStatus.DONE
-        assert source.error == SourceError.FETCH_ERROR
-        assert source.http_status_code == 404
-
-    @pytest.mark.asyncio
-    async def test_timeout_error(self, db_session, sample_politician, source):
-        with patch(
-            "poliloom.archiving.fetch_page",
-            AsyncMock(side_effect=PageFetchError("Timeout", error_type="TIMEOUT")),
-        ):
-            await process_source(db_session, source, sample_politician)
-
-        assert source.status == SourceStatus.DONE
-        assert source.error == SourceError.TIMEOUT
-
-    @pytest.mark.asyncio
-    async def test_no_response_error(self, db_session, sample_politician, source):
-        with patch(
-            "poliloom.archiving.fetch_page",
-            AsyncMock(
-                side_effect=PageFetchError("No response", error_type="NO_RESPONSE")
+            (
+                PageFetchError("Timeout", error_type="TIMEOUT"),
+                SourceError.TIMEOUT,
+                None,
             ),
-        ):
-            await process_source(db_session, source, sample_politician)
-
-        assert source.status == SourceStatus.DONE
-        assert source.error == SourceError.NO_RESPONSE
-
-    @pytest.mark.asyncio
-    async def test_generic_exception_sets_pipeline_error(
-        self, db_session, sample_politician, source
+            (
+                PageFetchError("No response", error_type="NO_RESPONSE"),
+                SourceError.NO_RESPONSE,
+                None,
+            ),
+            (RuntimeError("unexpected crash"), SourceError.PIPELINE_ERROR, None),
+        ],
+        ids=["fetch_error", "timeout", "no_response", "pipeline_error"],
+    )
+    async def test_processing_error_is_persisted(
+        self,
+        db_session,
+        sample_politician,
+        source,
+        error,
+        expected_error,
+        expected_http_status_code,
     ):
-        with patch(
-            "poliloom.archiving.fetch_page",
-            AsyncMock(side_effect=RuntimeError("unexpected crash")),
-        ):
-            await process_source(db_session, source, sample_politician)
+        with patch("poliloom.archiving.fetch_page", AsyncMock(side_effect=error)):
+            count = await process_source(db_session, source, sample_politician)
 
+        assert count == 0
+        db_session.refresh(source)
         assert source.status == SourceStatus.DONE
-        assert source.error == SourceError.PIPELINE_ERROR
+        assert source.error == expected_error
+        assert source.http_status_code == expected_http_status_code
 
     @pytest.mark.asyncio
     async def test_action_batch_commit_error_rolls_back_and_records_source_error(
         self, db_session, sample_politician, source
     ):
-        with Session(
-            bind=db_session.connection(), join_transaction_mode="create_savepoint"
-        ) as session:
-            politician = session.get(Politician, sample_politician.id)
-            source = session.get(Source, source.id)
-
-            async def store_action(db, _content, politician, _source):
-                db.add(
-                    Action(
-                        politician_id=politician.id,
-                        after={
-                            "property": {"id": "P569"},
-                            "value": {
-                                "type": "value",
-                                "content": {
-                                    "time": "+1970-01-15T00:00:00Z",
-                                    "precision": 11,
-                                    "calendarmodel": (
-                                        "http://www.wikidata.org/entity/Q1985727"
-                                    ),
-                                },
+        async def store_invalid_action(db, _content, politician, _source):
+            db.add(
+                Action(
+                    politician_id=politician.id,
+                    target_wikidata_statement_id="Q123456$missing-before",
+                    after={
+                        "property": {"id": "P569"},
+                        "value": {
+                            "type": "value",
+                            "content": {
+                                "time": "+1970-01-15T00:00:00Z",
+                                "precision": 11,
+                                "calendarmodel": (
+                                    "http://www.wikidata.org/entity/Q1985727"
+                                ),
                             },
-                            "qualifiers": [],
                         },
-                        references_to_add=[],
-                    )
+                        "qualifiers": [],
+                    },
+                    references_to_add=[],
                 )
-                return 1
+            )
+            return 1
 
-            real_flush = session.flush
+        with (
+            patch(
+                "poliloom.archiving.fetch_page",
+                AsyncMock(return_value=FETCHED_PAGE),
+            ),
+            patch("poliloom.archiving.save_archived_content"),
+            patch(
+                "poliloom.archiving.read_archived_content",
+                return_value=VALID_HTML,
+            ),
+            patch(
+                "poliloom.archiving.extract_and_store",
+                side_effect=store_invalid_action,
+            ),
+        ):
+            count = await process_source(db_session, source, sample_politician)
 
-            def fail_action_batch_flush():
-                if any(isinstance(item, Action) for item in session.new):
-                    raise SQLAlchemyError("Action batch flush failed")
-                real_flush()
-
-            with (
-                patch(
-                    "poliloom.archiving.fetch_page",
-                    AsyncMock(return_value=FETCHED_PAGE),
-                ),
-                patch("poliloom.archiving.save_archived_content"),
-                patch(
-                    "poliloom.archiving.read_archived_content",
-                    return_value=VALID_HTML,
-                ),
-                patch(
-                    "poliloom.archiving.extract_and_store",
-                    side_effect=store_action,
-                ),
-                patch.object(session, "flush", side_effect=fail_action_batch_flush),
-            ):
-                await process_source(session, source, politician)
-
-            assert session.query(Action).all() == []
-            assert source.status == SourceStatus.DONE
-            assert source.error == SourceError.PIPELINE_ERROR
+        assert count == 0
+        assert db_session.query(Action).all() == []
+        db_session.refresh(source)
+        assert source.status == SourceStatus.DONE
+        assert source.error == SourceError.PIPELINE_ERROR
 
     @pytest.mark.asyncio
     @patch(
