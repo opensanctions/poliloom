@@ -3,7 +3,7 @@
 Create proposals are posted as new statements. Targeted proposals patch the
 cached statement with guards for its complete fact, rank, and any references
 being extended. Execution never rematches or changes the approved operation.
-Equivalent proposals share one request and contribute their references to it.
+Equivalent approvals share one request and contribute their references to it.
 """
 
 import asyncio
@@ -12,7 +12,7 @@ import os
 from datetime import UTC, datetime
 
 import httpx2
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from ..models import Action, Statement
@@ -119,6 +119,26 @@ def _cache_statement(db: Session, action: Action, document: dict) -> None:
     )
 
 
+def _retire_pending_creates(db: Session, action: Action) -> None:
+    """Remove equivalent pending creates without recording a review decision."""
+    pending_creates = (
+        Action.politician_id == action.politician_id,
+        Action.is_accepted.is_(None),
+        Action.target_wikidata_statement_id.is_(None),
+        Action.after[("property", "id")].astext == action.after["property"]["id"],
+    )
+    proposal_key = fact_key(action.after)
+    sibling_ids = [
+        action_id
+        for action_id, candidate_fact in db.execute(
+            select(Action.id, Action.after).where(*pending_creates)
+        )
+        if fact_key(candidate_fact) == proposal_key
+    ]
+    if sibling_ids:
+        db.execute(delete(Action).where(*pending_creates, Action.id.in_(sibling_ids)))
+
+
 def _mark_satisfied(db: Session, actions: list[Action], statement_id: str) -> None:
     applied_at = datetime.now(UTC)
     for action in actions:
@@ -187,6 +207,7 @@ async def _apply_untargeted(
         )
 
     _cache_statement(db, action, document)
+    _retire_pending_creates(db, action)
     _mark_satisfied(db, actions, document["id"])
     logger.info("Applied action group %s", [str(action.id) for action in actions])
     return True

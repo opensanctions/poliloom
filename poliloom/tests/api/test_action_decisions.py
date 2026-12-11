@@ -119,10 +119,8 @@ def test_groups_only_approved_equivalent_proposals(
     first = create_action(references_to_add=cite("https://example.com/first"))
     second = create_action(references_to_add=cite("https://example.com/second"))
     discarded = create_action(references_to_add=cite("https://example.com/discarded"))
-    skipped = create_action(references_to_add=cite("https://example.com/skipped"))
-    other_user = create_action(
-        claim="999", references_to_add=cite("https://example.com/other")
-    )
+    skipped = create_action(after=birth_date("1972"))
+    create_action(claim="999", references_to_add=cite("https://example.com/other"))
     different = create_action(after=birth_date("1971"))
 
     response = submit(
@@ -141,18 +139,35 @@ def test_groups_only_approved_equivalent_proposals(
     assert [
         {action.id for action in call.args[1]} for call in apply.await_args_list
     ] == [{first.id, second.id}, {different.id}]
-    for action in [discarded, skipped, other_user]:
-        db_session.refresh(action)
+    db_session.refresh(discarded)
+    db_session.refresh(skipped)
     assert discarded.is_accepted is False
     assert discarded.decided_at is not None
     assert discarded.applied_at is None
-    assert skipped.is_accepted is other_user.is_accepted is None
+    assert skipped.is_accepted is None
     assert (
         db_session.query(ActionSkip)
         .filter_by(user_id="12345", action_id=skipped.id)
         .count()
         == 1
     )
+
+
+@patch("poliloom.api.politicians.apply_action_group", new_callable=AsyncMock)
+def test_rejection_does_not_retire_equivalent_pending_creates(
+    apply, client, mock_auth, db_session, create_action
+):
+    rejected = create_action()
+    sibling = create_action(claim="999")
+
+    result = submit(client, mock_auth, [decision(rejected, False)]).json()
+
+    assert result["success"] is True
+    apply.assert_not_awaited()
+    db_session.refresh(rejected)
+    db_session.refresh(sibling)
+    assert rejected.is_accepted is False
+    assert sibling.is_accepted is None
 
 
 @pytest.mark.parametrize("failure", [False, ValueError("Wikidata API error")])
@@ -212,23 +227,20 @@ def test_refreshes_an_expired_own_claim(
 
 
 @pytest.mark.parametrize("skip", [False, True])
-@pytest.mark.parametrize("invalid", ["decided", "other politician", "unknown"])
-def test_only_known_pending_actions_of_this_politician_are_decidable_or_skippable(
+@pytest.mark.parametrize("invalid", ["decided", "other politician"])
+def test_existing_actions_must_be_pending_and_belong_to_this_politician(
     skip, invalid, client, mock_auth, db_session, create_action
 ):
     if invalid == "decided":
         action = create_action(is_accepted=False)
         reason = "is not pending"
-    elif invalid == "other politician":
+    else:
         other = create_with_entity(
             Politician, db_session, "Q777777", make_terms("Other Politician")
         )
         db_session.flush()
         action = create_action(politician_id=other.id)
         reason = "does not belong to politician Q123456"
-    else:
-        action = Action(id=uuid4())
-        reason = "not found"
 
     result = submit(
         client,
@@ -240,9 +252,50 @@ def test_only_known_pending_actions_of_this_politician_are_decidable_or_skippabl
     assert result["success"] is False
     assert result["errors"] == [f"Action {action.id} {reason}"]
     assert db_session.query(ActionSkip).count() == 0
-    if invalid != "unknown":
-        db_session.refresh(action)
-        assert action.is_accepted is (False if invalid == "decided" else None)
+    db_session.refresh(action)
+    assert action.is_accepted is (False if invalid == "decided" else None)
+
+
+@patch("poliloom.sse.EventBus.notify")
+@patch("poliloom.api.politicians.apply_action_group", new_callable=AsyncMock)
+def test_missing_actions_are_ignored_in_decisions_and_skips(
+    apply, notify, client, mock_auth, db_session, create_action
+):
+    apply.return_value = True
+    missing_decision = Action(id=uuid4())
+    missing_skip = Action(id=uuid4())
+    accepted = create_action()
+
+    for _ in range(2):
+        result = submit(
+            client, mock_auth, [decision(missing_decision)], skips=[missing_skip]
+        ).json()
+        assert result == {
+            "success": True,
+            "message": "Recorded 0 decisions or skips",
+            "errors": [],
+        }
+    apply.assert_not_awaited()
+    notify.assert_not_called()
+
+    result = submit(
+        client,
+        mock_auth,
+        [decision(missing_decision), decision(accepted)],
+        skips=[missing_skip],
+    ).json()
+    assert result == {
+        "success": True,
+        "message": "Recorded 1 decisions or skips",
+        "errors": [],
+    }
+    db_session.refresh(accepted)
+    assert accepted.is_accepted is True
+    assert db_session.query(ActionSkip).count() == 0
+    apply.assert_awaited_once()
+    assert apply.await_args.args[1] == [accepted]
+    notify.assert_called_once()
+    assert notify.call_args.args[0] == DecisionCountEvent(total=1)
 
 
 @patch("poliloom.sse.EventBus.notify")

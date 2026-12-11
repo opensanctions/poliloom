@@ -317,7 +317,8 @@ async def patch_actions(
 
     Decisions require a live claim and do not change the proposal. Accepted
     actions are applied to Wikidata after the decisions are committed. Skips
-    hide a pending action for the current user without deciding it.
+    hide a pending action for the current user without deciding it. Missing
+    actions (for example, retired duplicates) are ignored in both lists.
     """
     errors = []
 
@@ -345,7 +346,6 @@ async def patch_actions(
             select(Action).where(Action.id == submitted.id).with_for_update()
         ).scalar_one_or_none()
         if action is None:
-            errors.append(f"Action {submitted.id} not found")
             continue
         if action.politician_id != politician.id:
             errors.append(f"Action {submitted.id} does not belong to politician {qid}")
@@ -370,7 +370,6 @@ async def patch_actions(
             select(Action).where(Action.id == skip_id).with_for_update()
         ).scalar_one_or_none()
         if action is None:
-            errors.append(f"Action {skip_id} not found")
             continue
         if action.politician_id != politician.id:
             errors.append(f"Action {skip_id} does not belong to politician {qid}")

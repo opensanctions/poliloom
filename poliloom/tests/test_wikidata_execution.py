@@ -9,7 +9,15 @@ import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from poliloom.models import Action, Politician, Statement, WikidataEntity
+from poliloom.models import (
+    Action,
+    ActionClaim,
+    ActionEvidence,
+    ActionSkip,
+    Politician,
+    Statement,
+    WikidataEntity,
+)
 from poliloom.proposals import statement_fact
 from poliloom.wikidata.execution import (
     USER_AGENT,
@@ -135,7 +143,7 @@ def cache_document(db_session, sample_politician):
 
 @pytest.fixture
 def create_action(db_session, sample_politician):
-    """Factory to create accepted statement proposals."""
+    """Factory to create statement proposals, accepted by default."""
 
     def _create(
         after,
@@ -143,14 +151,16 @@ def create_action(db_session, sample_politician):
         before=None,
         target=None,
         references=None,
+        is_accepted=True,
+        politician=None,
     ):
         action = Action(
-            politician_id=sample_politician.id,
+            politician_id=(politician or sample_politician).id,
             target_wikidata_statement_id=target,
             before=before,
             after=after,
             references_to_add=references or [],
-            is_accepted=True,
+            is_accepted=is_accepted,
         )
         db_session.add(action)
         db_session.flush()
@@ -237,6 +247,82 @@ class TestUntargetedProposal:
         assert other.applied_wikidata_statement_id == created["id"]
         assert action.error is None
         assert cached_statement(db_session, created).document == created
+
+    async def test_success_retires_only_equivalent_pending_creates(
+        self, db_session, create_action, sample_source, position_entity
+    ):
+        qualifiers = [
+            time_qualifier("P580", "+1990-01-01T00:00:00Z", 9),
+            time_qualifier("P582", "+2000-01-01T00:00:00Z", 9),
+        ]
+        approved_reference = url_reference("https://example.com/approved")
+        created = position_document(
+            qualifiers=qualifiers, references=[approved_reference]
+        )
+        after = statement_fact(created)
+        approved = create_action(after, references=[approved_reference])
+        sibling = create_action(
+            {**after, "qualifiers": qualifiers[::-1]},
+            references=[url_reference("https://example.com/unread")],
+            is_accepted=None,
+        )
+        create_action(after, is_accepted=None)
+        rejected = create_action(after, is_accepted=False)
+        targeted = create_action(
+            after, before=after, target="Q123456$existing", is_accepted=None
+        )
+        near_match = create_action(
+            {**after, "qualifiers": qualifiers[:1]}, is_accepted=None
+        )
+        other = create_with_entity(Politician, db_session, "Q999999", make_terms())
+        db_session.flush()
+        other_politician_action = create_action(
+            after, is_accepted=None, politician=other
+        )
+        db_session.add_all(
+            [
+                ActionEvidence(action_id=sibling.id, source_id=sample_source.id),
+                ActionClaim(action_id=sibling.id, user_id="other-reviewer"),
+                ActionSkip(action_id=sibling.id, user_id="skipper"),
+                ActionSkip(action_id=near_match.id, user_id="skipper"),
+            ]
+        )
+
+        with mock_api_response(response(201, created)) as client:
+            assert await apply_action_group(db_session, [approved], "token") is True
+
+        client.request.assert_awaited_once()
+        assert client.request.await_args.kwargs["json"] == {
+            "statement": {**after, "rank": "normal", "references": [approved_reference]}
+        }
+        assert set(db_session.scalars(select(Action.id))) == {
+            approved.id,
+            rejected.id,
+            targeted.id,
+            near_match.id,
+            other_politician_action.id,
+        }
+        assert rejected.is_accepted is False
+        assert rejected.applied_at is None
+        assert list(db_session.scalars(select(ActionSkip.action_id))) == [near_match.id]
+        assert db_session.scalar(select(ActionClaim.id)) is None
+        assert db_session.scalar(select(ActionEvidence.id)) is None
+
+    async def test_failed_create_does_not_retire_pending_sibling(
+        self, db_session, create_action
+    ):
+        after = statement_fact(statement_document())
+        approved = create_action(after)
+        sibling = create_action(after, is_accepted=None)
+
+        with mock_api_response(response(400)) as client:
+            assert await apply_action_group(db_session, [approved], "token") is False
+
+        client.request.assert_awaited_once()
+        db_session.refresh(sibling)
+        assert sibling.is_accepted is None
+        assert approved.applied_at is None
+        assert "HTTP 400" in approved.error
 
     @pytest.mark.parametrize("matches", [1, 2])
     async def test_cached_matches_do_not_change_a_create_into_an_edit(
