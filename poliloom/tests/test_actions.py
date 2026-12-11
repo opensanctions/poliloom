@@ -168,6 +168,84 @@ def test_appends_only_one_missing_qualifier_start_first(
     assert action.target_wikidata_statement_id == "Q42$deadbeef"
 
 
+@pytest.mark.parametrize(
+    ("cached_start", "candidate_start"),
+    [("2020-01-01", "2020-01-01"), ("2020-01-01", "2020"), ("2020", "2020-01-01")],
+)
+def test_end_date_appends_to_the_matching_open_term(cached_start, candidate_start):
+    before = position(start=cached_start)
+    before["qualifiers"].append(
+        {"property": {"id": "P1545"}, "value": {"type": "value", "content": "1"}}
+    )
+    cached = document(before, "Q42$term")
+    cached["rank"] = "preferred"
+    original = deepcopy(cached)
+    candidate = position(start=candidate_start, end="2021-06-30")
+
+    action = create_from_documents(candidate, [cached])
+
+    assert action.target_wikidata_statement_id == "Q42$term"
+    assert action.before == before
+    assert action.after == {
+        **before,
+        "qualifiers": [*before["qualifiers"], candidate["qualifiers"][1]],
+    }
+    assert cached == original
+
+
+@pytest.mark.parametrize(
+    ("candidate", "existing"),
+    [
+        pytest.param(
+            position(start="2020-01-01", end="2021-06-30"),
+            [position(start="2020-01-02")],
+            id="conflicting-start",
+        ),
+        pytest.param(
+            position(start="2020-01-01", end="2021-06-30"),
+            [position(start="2020-01-01", end="2022-06-30")],
+            id="conflicting-end",
+        ),
+        pytest.param(
+            position(end="2021-06-30"),
+            [position(start="2020-01-01")],
+            id="candidate-start-missing",
+        ),
+        pytest.param(
+            position(start="2020-01-01"),
+            [position(end="2021-06-30")],
+            id="cached-start-missing",
+        ),
+        pytest.param(
+            position(start="2020-01-01", end="2021-06-30"),
+            [position(start="2020-01-01"), position(start="2020")],
+            id="multiple-compatible-terms",
+        ),
+    ],
+)
+def test_position_with_no_unique_matching_term_does_not_target_one(candidate, existing):
+    documents = [document(fact, f"Q42$term-{i}") for i, fact in enumerate(existing)]
+
+    action = create_from_documents(candidate, documents)
+
+    assert action.target_wikidata_statement_id is None
+    assert action.before is None
+    assert action.after == candidate
+
+
+def test_term_with_explicit_no_end_value_is_not_missing_a_qualifier():
+    before = position(start="2020-01-01")
+    before["qualifiers"].append(
+        {"property": {"id": "P582"}, "value": {"type": "novalue"}}
+    )
+    candidate = position(start="2020-01-01", end="2021-06-30")
+
+    action = create(candidate, [before])
+
+    assert action.target_wikidata_statement_id is None
+    assert action.after == candidate
+
+
 def test_start_only_refinement_preserves_known_end_and_other_qualifier_values():
     designation = {
         "property": {"id": "P1545"},

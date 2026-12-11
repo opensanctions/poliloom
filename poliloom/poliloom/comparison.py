@@ -11,6 +11,7 @@ from enum import Enum
 
 from .wikidata.date import WikidataDate
 from .wikidata.document import (
+    find_qualifiers,
     first_qualifier_time,
     statement_entity_id,
     statement_property_id,
@@ -160,15 +161,22 @@ def _compare_position(candidate: dict, existing: dict) -> StatementComparison:
     if existing_has_dates and not candidate_has_dates:
         return StatementComparison.EXISTING_SUBSUMES_CANDIDATE
 
-    # An open-ended extraction does not conflict with a known end date when
-    # it identifies the same term by its start date.
+    # A missing end date does not conflict with a known end date when both
+    # statements identify the same term by its start date.
     if (
         candidate_start is not None
-        and candidate_end is None
         and existing_start is not None
-        and existing_end is not None
+        and (candidate_end is None) != (existing_end is None)
         and WikidataDate.dates_could_be_same(candidate_start, existing_start)
     ):
+        if existing_end is None:
+            # Only append a missing qualifier; an explicit non-time value is
+            # not the same as an absent qualifier.
+            if find_qualifiers(existing, _END_QUALIFIER_ID):
+                return StatementComparison.INCOMPARABLE
+            return StatementComparison.CANDIDATE_REFINES_EXISTING
+
+        # An extraction without an end can still refine the start date.
         if (
             WikidataDate.more_precise_date(candidate_start, existing_start)
             == candidate_start
