@@ -86,7 +86,7 @@ export interface FooterContext {
   decidedCount: number
   isSubmitting: boolean
   submit: () => void
-  applicationErrors: string[]
+  decisionErrors: string[]
 }
 
 interface EvaluationViewProps {
@@ -111,7 +111,7 @@ export function EvaluationView({
   const labelLanguages = useLabelLanguages()
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [decisions, setDecisions] = useState<ProposalDecisions>({})
-  const [applicationErrors, setApplicationErrors] = useState<string[]>([])
+  const [decisionErrors, setDecisionErrors] = useState<string[]>([])
   const [submissionError, setSubmissionError] = useState<string | null>(null)
 
   const sections = useMemo(
@@ -162,9 +162,9 @@ export function EvaluationView({
       const result = await onSubmit(buildSubmission(politician.actions, decisions))
       setDecisions({})
       if (result && (!result.success || result.errors.length > 0)) {
-        setApplicationErrors(result.errors.length > 0 ? result.errors : [result.message])
+        setDecisionErrors(result.errors.length > 0 ? result.errors : [result.message])
       } else {
-        setApplicationErrors([])
+        setDecisionErrors([])
       }
     } catch (error) {
       setSubmissionError(
@@ -270,20 +270,19 @@ export function EvaluationView({
             {submissionError}
           </p>
         )}
-        {applicationErrors.length > 0 && (
+        {decisionErrors.length > 0 && (
           <div
             role="alert"
             className="rounded-md border border-danger-foreground bg-danger-muted p-4"
           >
-            <h3 className="font-semibold text-danger-foreground">Review submission had errors</h3>
-            <ul className="mt-2 list-disc list-inside space-y-1 text-sm text-danger-foreground">
-              {applicationErrors.map((error, index) => (
+            <ul className="list-disc list-inside space-y-1 text-sm text-danger-foreground">
+              {decisionErrors.map((error, index) => (
                 <li key={index}>{error}</li>
               ))}
             </ul>
           </div>
         )}
-        {footer({ decidedCount, isSubmitting, submit, applicationErrors })}
+        {footer({ decidedCount, isSubmitting, submit, decisionErrors })}
       </div>
     </div>
   )

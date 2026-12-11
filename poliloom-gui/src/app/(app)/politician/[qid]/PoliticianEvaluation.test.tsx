@@ -278,6 +278,7 @@ describe('PoliticianEvaluation', () => {
     expect(mockFetch).toHaveBeenCalledWith('/api/politicians/claim', { method: 'POST' })
     expect(mockFetch.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1)
     expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('skips all undecided actions when skipping the politician', async () => {
@@ -324,10 +325,12 @@ describe('PoliticianEvaluation', () => {
     })
   })
 
-  it.each([
-    { success: false, message: 'Action not claimed', errors: ['boom'] },
-    { success: true, message: 'Processed with errors', errors: ['could not apply action-1'] },
-  ])('shows application errors and waits for an explicit next: $message', async (result) => {
+  it('shows decision errors and waits for an explicit next', async () => {
+    const result = {
+      success: false,
+      message: 'Recorded 0 decisions or skips',
+      errors: ['Action action-1 is not claimed by user 12345'],
+    }
     mockFetch.mockImplementation((url, options) => {
       if (options?.method === 'PATCH') {
         return mockApiResponse(result)
@@ -347,9 +350,6 @@ describe('PoliticianEvaluation', () => {
     })
     expect(mockRouterPush).not.toHaveBeenCalled()
     expect(screen.queryByText('Submit Decisions & Next')).not.toBeInTheDocument()
-
-    // The decided id is not offered for resubmission.
-    expect(screen.queryByText('✓ Accepted')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Next Politician' }))
     await waitFor(() => {

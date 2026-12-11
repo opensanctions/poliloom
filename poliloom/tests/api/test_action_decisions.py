@@ -172,7 +172,7 @@ def test_rejection_does_not_retire_equivalent_pending_creates(
 
 @pytest.mark.parametrize("failure", [False, ValueError("Wikidata API error")])
 @patch("poliloom.api.politicians.apply_action_group", new_callable=AsyncMock)
-def test_apply_failure_surfaces_but_keeps_approval(
+def test_apply_failure_does_not_change_successful_decision_response(
     apply, failure, client, mock_auth, db_session, create_action
 ):
     if isinstance(failure, Exception):
@@ -184,14 +184,13 @@ def test_apply_failure_surfaces_but_keeps_approval(
     response = submit(client, mock_auth, [decision(action)])
 
     assert response.status_code == 200
-    result = response.json()
-    assert result["success"] is False
-    assert len(result["errors"]) == 1
-    assert str(action.id) in result["errors"][0]
+    assert response.json() == {
+        "success": True,
+        "message": "Recorded 1 decisions or skips",
+        "errors": [],
+    }
+    apply.assert_awaited_once()
     db_session.refresh(action)
-    if isinstance(failure, Exception):
-        assert str(failure) in result["errors"][0]
-        assert action.error == str(failure)
     assert action.is_accepted is True
     assert action.applied_at is action.applied_wikidata_statement_id is None
 

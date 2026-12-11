@@ -316,9 +316,10 @@ async def patch_actions(
     Record submitted actions and skips for a politician.
 
     Decisions require a live claim and do not change the proposal. Accepted
-    actions are applied to Wikidata after the decisions are committed. Skips
-    hide a pending action for the current user without deciding it. Missing
-    actions (for example, retired duplicates) are ignored in both lists.
+    actions are applied to Wikidata after the decisions are committed. Write
+    failures do not affect the decision response.
+    Skips hide a pending action for the current user without deciding it.
+    Missing actions (for example, retired duplicates) are ignored in both lists.
     """
     errors = []
 
@@ -399,36 +400,16 @@ async def patch_actions(
 
     db.commit()
 
-    # Apply equivalent accepted actions together (don't rollback decisions on failure)
-    apply_errors = []
     for action_group in group_actions(accepted_actions):
         try:
-            success = await apply_action_group(db, action_group, current_user.jwt_token)
-        except (
-            SQLAlchemyError,
-            httpx2.HTTPError,
-            ValueError,
-            KeyError,
-        ) as e:
-            if isinstance(e, SQLAlchemyError):
-                db.rollback()
-            for action in action_group:
-                action.error = str(e)
-                apply_errors.append(f"Error applying action {action.id}: {e!s}")
-            db.commit()
-            continue
-        if not success:
-            apply_errors.extend(
-                f"Failed to apply action {action.id}"
-                + (f": {action.error}" if action.error else "")
-                for action in action_group
-            )
-    errors.extend(apply_errors)
+            await apply_action_group(db, action_group, current_user.jwt_token)
+        except (SQLAlchemyError, httpx2.HTTPError, ValueError, KeyError):
+            # The decision is already committed; discard any partial cache update.
+            db.rollback()
 
     return PatchActionsResponse(
         success=not errors,
-        message=f"Recorded {processed_count} decisions or skips"
-        + (f" ({len(apply_errors)} apply errors)" if apply_errors else ""),
+        message=f"Recorded {processed_count} decisions or skips",
         errors=errors,
     )
 

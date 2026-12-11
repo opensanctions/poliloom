@@ -35,25 +35,8 @@ WIKIDATA_API_ROOT = os.getenv(
 USER_AGENT = "PoliLoom API/0.1.0"
 
 
-class _Conflict(Exception):
-    """The cached statement no longer supports the approved proposal."""
-
-
-class _ExecutionFailure(Exception):
-    """The Wikidata API could not complete the approved proposal."""
-
-
-def _failure_message(response: httpx2.Response) -> str:
-    """Build the concise error message recorded on a failed API response."""
-    message = f"Wikidata API returned HTTP {response.status_code}"
-    if response.status_code == 409:
-        try:
-            code = response.json()["code"]
-        except (ValueError, KeyError, TypeError):
-            code = None
-        if code:
-            message += f" ({code})"
-    return message
+class _NotApplied(Exception):
+    """The proposal could not be applied as approved."""
 
 
 def group_actions(actions: list[Action]) -> list[list[Action]]:
@@ -101,9 +84,7 @@ def _mutation_operation(mutation: Mutation, document: dict) -> dict:
                 None,
             )
             if index is None:
-                raise _Conflict(
-                    f"Target statement {document['id']} no longer has the proposed qualifier"
-                )
+                raise _NotApplied
             return {
                 "op": "replace",
                 "path": f"/qualifiers/{index}",
@@ -144,17 +125,7 @@ def _mark_satisfied(db: Session, actions: list[Action], statement_id: str) -> No
     for action in actions:
         action.applied_wikidata_statement_id = statement_id
         action.applied_at = applied_at
-        action.error = None
     db.commit()
-
-
-def _record_failure(db: Session, actions: list[Action], message: str) -> None:
-    for action in actions:
-        action.error = message
-    db.commit()
-    logger.warning(
-        "Applying action group %s failed: %s", [a.id for a in actions], message
-    )
 
 
 async def _write(
@@ -168,17 +139,14 @@ async def _write(
     content_type = (
         "application/json-patch+json" if method == "PATCH" else "application/json"
     )
-    try:
-        response = await client.request(
-            method,
-            url,
-            json=payload,
-            headers=_headers(jwt_token, content_type),
-        )
-    except httpx2.RequestError as exc:
-        raise _ExecutionFailure(f"Wikidata API request failed: {exc}") from exc
+    response = await client.request(
+        method,
+        url,
+        json=payload,
+        headers=_headers(jwt_token, content_type),
+    )
     if response.status_code != expected_status:
-        raise _ExecutionFailure(_failure_message(response))
+        raise _NotApplied
     return response.json()
 
 
@@ -227,14 +195,12 @@ async def _apply_targeted(
         )
     )
     if target is None:
-        raise _Conflict(f"Target statement {target_id} is no longer cached")
+        raise _NotApplied
     cached = target.document
-    if cached["rank"] == "deprecated":
-        raise _Conflict(f"Target statement {target_id} is deprecated")
-    if fact_key(statement_fact(cached)) != fact_key(action.before):
-        raise _Conflict(
-            f"Target statement {target_id} no longer matches the proposed fact"
-        )
+    if cached["rank"] == "deprecated" or fact_key(statement_fact(cached)) != fact_key(
+        action.before
+    ):
+        raise _NotApplied
 
     mutation = proposal_mutation(action.before, action.after)
     eligible_references = [
@@ -297,7 +263,7 @@ async def apply_action_group(
 
     Targeted writes use JSON Patch guards from the cache. Successful groups
     record their statement ID and application timestamp. Conflicts and API
-    failures record an error and leave the review decision untouched.
+    failures return False and leave the review decision untouched.
 
     Raises:
         ValueError: For an empty group or a proposal that does not satisfy the
@@ -313,13 +279,12 @@ async def apply_action_group(
 
     try:
         await _lock_writes(db, actions[0].politician_id)
-        try:
-            if actions[0].target_wikidata_statement_id is None:
-                return await _apply_untargeted(db, actions, jwt_token)
-            return await _apply_targeted(db, actions, jwt_token)
-        except (_Conflict, _ExecutionFailure) as exc:
-            _record_failure(db, actions, str(exc))
-            return False
+        if actions[0].target_wikidata_statement_id is None:
+            return await _apply_untargeted(db, actions, jwt_token)
+        return await _apply_targeted(db, actions, jwt_token)
+    except (_NotApplied, httpx2.RequestError):
+        db.rollback()
+        return False
     except BaseException:
         db.rollback()
         raise

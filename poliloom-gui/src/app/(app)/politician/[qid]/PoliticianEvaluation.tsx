@@ -87,11 +87,11 @@ export function PoliticianEvaluation({ politician }: PoliticianEvaluationProps) 
     decidedCount,
     isSubmitting,
     submit: submitDecisions,
-    applicationErrors,
+    decisionErrors,
   }: FooterContext) => {
     const hasDecisions = decidedCount > 0
     const disabled = isSubmitting || isClaiming
-    if (applicationErrors.length > 0) {
+    if (decisionErrors.length > 0) {
       return (
         <div className="flex justify-end">
           <Button onClick={claimAndNavigate} disabled={disabled} className="px-6 py-3">

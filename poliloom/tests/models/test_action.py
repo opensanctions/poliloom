@@ -146,7 +146,6 @@ class TestActionCreation:
         assert action.decided_at is None
         assert action.applied_at is None
         assert action.applied_wikidata_statement_id is None
-        assert action.error is None
 
 
 class TestActionGeneratedEntityId:

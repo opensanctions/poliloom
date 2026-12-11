@@ -9,7 +9,6 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     String,
-    Text,
     UniqueConstraint,
     func,
     text,
@@ -24,7 +23,7 @@ class Action(Base, TimestampMixin):
     """Statement proposal for a politician.
 
     Lifecycle: pending (is_accepted NULL) → accepted/discarded (TRUE/FALSE)
-    → applied (applied_at set, error NULL on success).
+    → applied (applied_at set when satisfied).
     """
 
     __tablename__ = "actions"
@@ -81,7 +80,6 @@ class Action(Base, TimestampMixin):
     decided_by_user_id = Column(String, nullable=True)
     decided_at = Column(DateTime(timezone=True), nullable=True)
     applied_at = Column(DateTime(timezone=True), nullable=True)
-    error = Column(Text, nullable=True)
 
     # Relationships
     politician = relationship("Politician", back_populates="actions")

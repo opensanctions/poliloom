@@ -245,7 +245,6 @@ class TestUntargetedProposal:
         assert action.applied_at == other.applied_at
         assert action.applied_wikidata_statement_id == created["id"]
         assert other.applied_wikidata_statement_id == created["id"]
-        assert action.error is None
         assert cached_statement(db_session, created).document == created
 
     async def test_success_retires_only_equivalent_pending_creates(
@@ -314,6 +313,7 @@ class TestUntargetedProposal:
         after = statement_fact(statement_document())
         approved = create_action(after)
         sibling = create_action(after, is_accepted=None)
+        db_session.commit()
 
         with mock_api_response(response(400)) as client:
             assert await apply_action_group(db_session, [approved], "token") is False
@@ -321,8 +321,8 @@ class TestUntargetedProposal:
         client.request.assert_awaited_once()
         db_session.refresh(sibling)
         assert sibling.is_accepted is None
+        assert approved.is_accepted is True
         assert approved.applied_at is None
-        assert "HTTP 400" in approved.error
 
     @pytest.mark.parametrize("matches", [1, 2])
     async def test_cached_matches_do_not_change_a_create_into_an_edit(
@@ -423,12 +423,12 @@ class TestTargetedProposal:
             target=cached["id"],
             references=[url_reference("https://example.org")],
         )
+        db_session.commit()
 
         with mock_api_response() as client:
             assert await apply_action_group(db_session, [action], "token") is False
 
         client.request.assert_not_awaited()
-        assert "no longer matches" in action.error
         assert action.applied_at is None
 
     async def test_missing_cached_target_is_a_conflict(self, db_session, create_action):
@@ -439,12 +439,12 @@ class TestTargetedProposal:
             target="Q123456$missing",
             references=[url_reference("https://example.com/source")],
         )
+        db_session.commit()
 
         with mock_api_response() as client:
             assert await apply_action_group(db_session, [action], "token") is False
 
         client.request.assert_not_awaited()
-        assert "no longer cached" in action.error
         assert action.applied_at is None
         assert action.applied_wikidata_statement_id is None
 
@@ -454,12 +454,12 @@ class TestTargetedProposal:
         cached = cache_document(statement_document(rank="deprecated"))
         fact = statement_fact(cached)
         action = create_action(fact, before=fact, target=cached["id"])
+        db_session.commit()
 
         with mock_api_response() as client:
             assert await apply_action_group(db_session, [action], "token") is False
 
         client.request.assert_not_awaited()
-        assert "deprecated" in action.error
         assert action.applied_at is None
 
     @pytest.mark.parametrize("already_after", [False, True])
@@ -476,12 +476,12 @@ class TestTargetedProposal:
             )
         )
         action = create_action(after, before=before, target=cached["id"])
+        db_session.commit()
 
         with mock_api_response() as client:
             assert await apply_action_group(db_session, [action], "token") is False
 
         client.request.assert_not_awaited()
-        assert "no longer matches" in action.error
         assert action.applied_at is None
 
     async def test_value_refinement_uses_cached_metadata_for_guards(
@@ -681,17 +681,10 @@ class TestTargetedProposal:
         client.request.assert_not_awaited()
         assert action.applied_at is not None
         assert action.applied_wikidata_statement_id == cached["id"]
-        assert action.error is None
 
-    @pytest.mark.parametrize(
-        ("status", "body", "error"),
-        [
-            (409, {"code": "patch-test-failed"}, "HTTP 409 (patch-test-failed)"),
-            (404, None, "HTTP 404"),
-        ],
-    )
-    async def test_patch_failure_records_error_without_changing_cache_or_retrying(
-        self, db_session, create_action, cache_document, status, body, error
+    @pytest.mark.parametrize("status", [409, 404])
+    async def test_patch_failure_leaves_cache_unchanged_without_retrying(
+        self, db_session, create_action, cache_document, status
     ):
         cached = cache_document(statement_document())
         fact = statement_fact(cached)
@@ -702,17 +695,20 @@ class TestTargetedProposal:
             references=[url_reference("https://example.com/new")],
         )
 
-        with mock_api_response(response(status, body)) as client:
+        db_session.commit()
+
+        rejected = response(status, {"code": "patch-test-failed"})
+        with mock_api_response(rejected) as client:
             assert await apply_action_group(db_session, [action], "token") is False
 
+        rejected.json.assert_not_called()
         client.request.assert_awaited_once()
         assert client.request.await_args.args[0] == "PATCH"
-        assert error in action.error
         assert action.applied_at is None
         assert action.applied_wikidata_statement_id is None
         assert cached_statement(db_session, cached).document == cached
 
-    async def test_write_request_failure_records_error(
+    async def test_write_request_failure_leaves_approval_unapplied(
         self, db_session, create_action, cache_document
     ):
         cached = cache_document(statement_document())
@@ -724,12 +720,13 @@ class TestTargetedProposal:
             references=[url_reference("https://example.com/new")],
         )
 
+        db_session.commit()
+
         with mock_api_response(httpx2.RequestError("Connection reset")) as client:
             assert await apply_action_group(db_session, [action], "token") is False
 
         client.request.assert_awaited_once()
         assert client.request.await_args.args[0] == "PATCH"
-        assert "Connection reset" in action.error
         assert action.applied_at is None
 
 

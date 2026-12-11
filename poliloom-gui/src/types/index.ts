@@ -59,6 +59,7 @@ export interface ReviewSubmitPayload {
   skips: string[]
 }
 
+/** Result of saving decisions and skips, not of applying them to Wikidata. */
 export interface PatchActionsResponse {
   success: boolean
   message: string

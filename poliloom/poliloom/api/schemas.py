@@ -149,7 +149,7 @@ class PatchActionsRequest(BaseModel):
 
 
 class PatchActionsResponse(BaseModel):
-    """Response for action decision endpoints."""
+    """Result of recording decisions and skips, not of applying them to Wikidata."""
 
     success: bool
     message: str
