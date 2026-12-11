@@ -7,8 +7,8 @@
 ## How it works
 
 1. **We extract** — AI reads Wikipedia articles to find politician data that's missing from Wikidata
-2. **You verify** — Log in with your Wikipedia account and review extracted information, one politician at a time
-3. **Wikidata improves** — Verified data gets submitted to Wikidata, making it available to Wikipedia and thousands of other projects
+2. **You review** — Log in with your Wikipedia account and decide which proposed changes you'd make on Wikidata, using quotes and sources to judge your confidence
+3. **Wikidata improves** — Accepted changes are submitted to Wikidata, making them available to Wikipedia and thousands of other projects
 
 ## Why this matters
 
@@ -18,7 +18,7 @@ Journalists investigating corruption, researchers studying democratic backslidin
 - Information exists in Wikipedia articles but isn't structured in Wikidata
 - Manual data entry doesn't scale to 100,000+ political positions worldwide
 
-By spending a few minutes verifying data, you directly improve the world's open knowledge infrastructure.
+By spending a few minutes reviewing proposed changes, you directly improve the world's open knowledge infrastructure.
 
 ## Run your own instance
 
@@ -39,7 +39,7 @@ PoliLoom combines large-scale data processing with AI extraction:
 - Processes the complete Wikidata dump (100M+ entities)
 - Uses OpenAI to extract politician data from Wikipedia articles
 - Matches extracted text to Wikidata entities using Meilisearch keyword search
-- All extracted data requires human verification before submission
+- Proposed changes need human approval before submission to Wikidata
 
 **Backend** ([poliloom/](./poliloom/)): Python, FastAPI, PostgreSQL, SQLAlchemy, Meilisearch
 

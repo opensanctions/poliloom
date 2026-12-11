@@ -13,7 +13,7 @@ export function MobileGuard({ children }: MobileGuardProps) {
       {/* Mobile/tablet screen message - shown on small screens */}
       <div className="lg:hidden h-screen">
         <CenteredCard emoji="🖥️" title="Larger Screen Required">
-          <p>PoliLoom displays data and sources side by side for verification.</p>
+          <p>PoliLoom shows proposed changes and their sources side by side for review.</p>
         </CenteredCard>
       </div>
 

@@ -141,8 +141,7 @@ export function TutorialContent({ initialStep }: TutorialContentProps) {
     return (
       <CenteredCard emoji="👋" title="Welcome to PoliLoom!">
         <p className="mb-8">
-          You&apos;re about to help build accurate, open political data by verifying information
-          extracted from official sources.
+          Help improve open political data by reviewing proposed changes to Wikidata.
         </p>
         <TutorialActions onSkip={startReview} buttonText="Let's Go" onNext={advance} />
       </CenteredCard>
@@ -154,12 +153,13 @@ export function TutorialContent({ initialStep }: TutorialContentProps) {
       <CenteredCard emoji="🤖" title="Why Your Help Matters">
         <div className="mb-8 space-y-4">
           <p>
-            We&apos;ll show you a politician, their source documents, and statements the AI proposed
-            from those sources.
+            We&apos;ll show you a politician, what Wikidata already says, and changes the AI
+            proposed based on source documents.
           </p>
           <p>
-            Your role is to check whether what the AI proposed actually matches what&apos;s written
-            in the source document.
+            <strong>Would you make this change on Wikidata?</strong> Use the quotes and sources to
+            judge whether you&apos;re confident enough to make it. You don&apos;t need to
+            independently verify every extraction or source.
           </p>
         </div>
         <TutorialActions onSkip={startReview} buttonText="Got It" onNext={advance} />
@@ -177,7 +177,7 @@ export function TutorialContent({ initialStep }: TutorialContentProps) {
                 On the right you&apos;ll see archived web pages from government portals, Wikipedia,
                 and other official sources.
               </p>
-              <p>We save copies so you can verify the data even if the original page changes.</p>
+              <p>We save copies so you can check the context even if the original page changes.</p>
             </div>
             <TutorialActions onSkip={startReview} buttonText="Next" onNext={advance} />
           </CenteredCard>
@@ -215,8 +215,8 @@ export function TutorialContent({ initialStep }: TutorialContentProps) {
                 archive these automatically.
               </p>
               <p>
-                Each proposal shows the sources that support it, so you can see where the data came
-                from.
+                Each proposal shows the sources it draws on, so you can see where the suggested
+                change came from.
               </p>
             </div>
             <TutorialActions onSkip={startReview} buttonText="Next" onNext={advance} />
@@ -304,8 +304,9 @@ export function TutorialContent({ initialStep }: TutorialContentProps) {
                 and the changes the AI proposed from the documents.
               </p>
               <p>
-                Each proposal shows supporting quotes and links to the full sources. One decision
-                covers the proposed change and the references shown with it.
+                Quotes and links to the full sources help you judge a proposal. You make one
+                decision about the change itself, even if several sources suggest it or more sources
+                turn up.
               </p>
             </div>
             <TutorialActions onSkip={startReview} buttonText="Next" onNext={advance} />
@@ -319,8 +320,9 @@ export function TutorialContent({ initialStep }: TutorialContentProps) {
     return (
       <CenteredCard emoji="🎯" title="Give It a Try">
         <p className="mb-8">
-          Compare each proposal to the source. If it matches, accept it. If it doesn&apos;t, discard
-          it.
+          Would you add either of these birth dates to Wikidata? Check the quotes to see who each
+          date is about. Accept the change you&apos;d make and discard the one you&apos;re confident
+          is wrong.
         </p>
         <TutorialActions onSkip={startReview} buttonText="Let's do it" onNext={advance} />
       </CenteredCard>
@@ -372,8 +374,9 @@ export function TutorialContent({ initialStep }: TutorialContentProps) {
     return (
       <CenteredCard emoji="📚" title="Multiple Sources">
         <p className="mb-8">
-          Sometimes information comes from different source documents. Next, try switching between
-          these to review all proposals.
+          Different proposals can draw on different sources. In this exercise, use
+          &ldquo;View&rdquo; to switch between sources as you decide whether to add each position to
+          Wikidata.
         </p>
         <TutorialActions onSkip={startReview} buttonText="Let's do it" onNext={advance} />
       </CenteredCard>
@@ -384,8 +387,8 @@ export function TutorialContent({ initialStep }: TutorialContentProps) {
     return (
       <CenteredCard emoji="🎯" title="Specific Over Generic">
         <p className="mb-8">
-          Specific data is better than generic data. If a more specific version already exists,
-          discard the generic proposal.
+          A proposal can be accurate and still add nothing to Wikidata. If the same information is
+          already there in a more specific statement, discard the generic proposal.
         </p>
         <TutorialActions onSkip={startReview} buttonText="Let's do it" onNext={advance} />
       </CenteredCard>
@@ -397,12 +400,13 @@ export function TutorialContent({ initialStep }: TutorialContentProps) {
       <CenteredCard emoji="💡" title="Key Takeaways">
         <div className="mb-8 space-y-4">
           <p>
-            Accept proposals that match the source. Discard proposals that don&apos;t match or are
-            less specific than what we already have.
+            Accept a proposal if you&apos;re confident you&apos;d make that change on Wikidata.
+            Discard it if you&apos;re confident it shouldn&apos;t be made: discarding removes the
+            proposal from review for everyone.
           </p>
           <p>
-            Not sure about something? That&apos;s completely fine — just skip it. You&apos;re never
-            required to decide on every proposal.
+            If you&apos;re unsure, leave the proposal undecided. That skips it without discarding
+            it, so someone else can review it.
           </p>
         </div>
         <TutorialActions onSkip={startReview} buttonText="Got It!" onNext={advance} />
@@ -420,9 +424,8 @@ export function TutorialContent({ initialStep }: TutorialContentProps) {
             Wikidata already has.
           </p>
           <p>
-            Edits can make a value more precise, complete a missing timeframe, or add a reference —
-            and you decide them the same way: accept the ones the source supports, discard the ones
-            it doesn&apos;t.
+            Edits can make a value more precise, complete a missing timeframe, or add a reference.
+            Ask the same question as before: would you make this change on Wikidata?
           </p>
         </div>
         <TutorialActions onSkip={startReview} buttonText="Let's Advance" onNext={advance} />
@@ -435,7 +438,7 @@ export function TutorialContent({ initialStep }: TutorialContentProps) {
       <CenteredCard emoji="🎯" title="Refining Values">
         <p className="mb-8">
           Sometimes a source pins down a value more precisely than Wikidata does — a full birth date
-          instead of just a year. Next, decide whether such a refinement is supported.
+          instead of just a year. Use the quote to decide whether you&apos;d make that refinement.
         </p>
         <TutorialActions onSkip={startReview} buttonText="Let's do it" onNext={advance} />
       </CenteredCard>
@@ -450,7 +453,7 @@ export function TutorialContent({ initialStep }: TutorialContentProps) {
             Political positions can gain a missing start date — or carry a wrong one. Proposed edits
             show you exactly what would change.
           </p>
-          <p>Check each proposed timeframe against its evidence before deciding.</p>
+          <p>Use the quotes to judge whether the dates apply to the position being edited.</p>
         </div>
         <TutorialActions onSkip={startReview} buttonText="Let's do it" onNext={advance} />
       </CenteredCard>
@@ -461,10 +464,13 @@ export function TutorialContent({ initialStep }: TutorialContentProps) {
     return (
       <CenteredCard emoji="📚" title="Adding References">
         <div className="mb-8 space-y-4">
-          <p>Statements without sources can gain references from the documents we archive.</p>
           <p>
-            But only accept a reference when its evidence truly backs the statement — quotes about
-            something else don&apos;t count.
+            <strong>Would you add this reference to this Wikidata statement?</strong> The change is
+            to the references, not to the statement itself.
+          </p>
+          <p>
+            Use the quote and its context to decide whether the source supports the statement. Even
+            if you know the fact is true, this source might not be a good reference for it.
           </p>
         </div>
         <TutorialActions onSkip={startReview} buttonText="Let's do it" onNext={advance} />
@@ -477,12 +483,12 @@ export function TutorialContent({ initialStep }: TutorialContentProps) {
       <CenteredCard emoji="💡" title="Key Takeaways">
         <div className="mb-8 space-y-4">
           <p>
-            Refine what&apos;s imprecise, complete what&apos;s missing — and always check the
-            evidence before accepting an edit.
+            Whether you&apos;re refining a date or adding a reference, use the evidence to decide if
+            you&apos;re confident you&apos;d make that edit on Wikidata.
           </p>
           <p>
-            When a quote doesn&apos;t actually support the statement, discard the proposal. Someone
-            else can always pick it up later.
+            Discarding removes the proposal from review for everyone. If you&apos;re unsure, skip it
+            by leaving it undecided.
           </p>
         </div>
         <TutorialActions onSkip={startReview} buttonText="Got It!" onNext={advance} />

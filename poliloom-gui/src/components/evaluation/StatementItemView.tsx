@@ -104,7 +104,7 @@ function DecisionButtons({
         active={decision === true}
         aria-pressed={decision === true}
         onClick={() => onDecision(true)}
-        title="Mark this proposal as correct and submit it to Wikidata"
+        title="Approve this change for submission to Wikidata"
       >
         ✓ Accept
       </Button>
@@ -114,7 +114,7 @@ function DecisionButtons({
         active={decision === false}
         aria-pressed={decision === false}
         onClick={() => onDecision(false)}
-        title="Mark this proposal as incorrect"
+        title="On submission, remove this proposal from review for everyone"
       >
         × Discard
       </Button>

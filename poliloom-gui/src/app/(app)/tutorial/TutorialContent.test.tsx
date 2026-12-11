@@ -74,11 +74,7 @@ describe('Tutorial Page', () => {
       render(<TutorialContent />)
 
       expect(screen.getByText('Welcome to PoliLoom!')).toBeInTheDocument()
-      expect(
-        screen.getByText(
-          /You're about to help build accurate, open political data by verifying information extracted from official sources/,
-        ),
-      ).toBeInTheDocument()
+      expect(screen.getByText(/reviewing proposed changes to Wikidata/)).toBeInTheDocument()
       expect(screen.getByRole('button', { name: "Let's Go" })).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Skip Tutorial' })).toBeInTheDocument()
     })
@@ -93,14 +89,13 @@ describe('Tutorial Page', () => {
   })
 
   describe('Why Your Help Matters', () => {
-    it('renders explanation about AI extraction validation', () => {
+    it('frames review as deciding whether to make the change, not auditing every source', () => {
       render(<TutorialContent initialStep={TutorialStep.WhyYourHelpMatters} />)
 
       expect(screen.getByText('Why Your Help Matters')).toBeInTheDocument()
+      expect(screen.getByText('Would you make this change on Wikidata?')).toBeInTheDocument()
       expect(
-        screen.getByText(
-          /Your role is to check whether what the AI proposed actually matches what's written in the source document/,
-        ),
+        screen.getByText(/don't need to independently verify every extraction or source/),
       ).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Got It' })).toBeInTheDocument()
     })
@@ -164,6 +159,11 @@ describe('Tutorial Page', () => {
       expect(
         screen.getByText(/Below the sources you'll see what Wikidata already states/),
       ).toBeInTheDocument()
+      expect(
+        screen.getByText(
+          /one decision about the change itself, even if several sources suggest it/,
+        ),
+      ).toBeInTheDocument()
       expect(screen.getByText('Jane Doe')).toBeInTheDocument()
       expect(screen.getByText('Political Positions')).toBeInTheDocument()
       expect(screen.getByText('Dates')).toBeInTheDocument()
@@ -171,7 +171,7 @@ describe('Tutorial Page', () => {
       expect(
         screen.getByRole('link', { name: 'Member of Springfield Parliament (Q1343573)' }),
       ).toBeInTheDocument()
-      expect(screen.getByText(/January 1, 2020/)).toBeInTheDocument()
+      expect(screen.getByText('January 2020 – present')).toBeInTheDocument()
       // Proposed birth date with its evidence
       expect(screen.getByText('Birth Date')).toBeInTheDocument()
       expect(screen.getByText('March 15, 1975')).toBeInTheDocument()
@@ -194,11 +194,7 @@ describe('Tutorial Page', () => {
       render(<TutorialContent initialStep={TutorialStep.GiveItATry} />)
 
       expect(screen.getByText('Give It a Try')).toBeInTheDocument()
-      expect(
-        screen.getByText(
-          /Compare each proposal to the source. If it matches, accept it. If it doesn't, discard it/,
-        ),
-      ).toBeInTheDocument()
+      expect(screen.getByText(/Check the quotes to see who each date is about/)).toBeInTheDocument()
       expect(screen.getByRole('button', { name: "Let's do it" })).toBeInTheDocument()
     })
 
@@ -258,9 +254,7 @@ describe('Tutorial Page', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Check Answers' }))
 
       expect(screen.getByText('Excellent!')).toBeInTheDocument()
-      expect(
-        screen.getByText(/You correctly identified that March 15, 1975 matches the source/),
-      ).toBeInTheDocument()
+      expect(screen.getByText(/March 15, 1975 is the date to add for Jane Doe/)).toBeInTheDocument()
     })
 
     it('advances to Multiple Sources on success', () => {
@@ -288,7 +282,7 @@ describe('Tutorial Page', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Check Answers' }))
 
       expect(screen.getByText('Not Quite Right')).toBeInTheDocument()
-      expect(screen.getByText(/Take another look at the source document/)).toBeInTheDocument()
+      expect(screen.getByText(/Take another look at the quotes/)).toBeInTheDocument()
     })
 
     it('shows error when accepting both dates', () => {
@@ -325,7 +319,7 @@ describe('Tutorial Page', () => {
 
       expect(screen.getByText('Multiple Sources')).toBeInTheDocument()
       expect(
-        screen.getByText(/Sometimes information comes from different source documents/),
+        screen.getByText(/Different proposals can draw on different sources/),
       ).toBeInTheDocument()
       expect(screen.getByRole('button', { name: "Let's do it" })).toBeInTheDocument()
     })
@@ -373,6 +367,8 @@ describe('Tutorial Page', () => {
       expect(
         screen.getByRole('link', { name: 'Minister of Education (Q4018482)' }),
       ).toBeInTheDocument()
+      expect(screen.getByText('January 2020 – present')).toBeInTheDocument()
+      expect(screen.getByText('June 2022 – present')).toBeInTheDocument()
     })
 
     it('requires viewing a source before deciding its proposal', () => {
@@ -444,7 +440,9 @@ describe('Tutorial Page', () => {
       render(<TutorialContent initialStep={TutorialStep.SpecificOverGeneric} />)
 
       expect(screen.getByText('Specific Over Generic')).toBeInTheDocument()
-      expect(screen.getByText(/Specific data is better than generic data/)).toBeInTheDocument()
+      expect(
+        screen.getByText(/A proposal can be accurate and still add nothing/),
+      ).toBeInTheDocument()
     })
 
     it('advances to review when clicking "Let\'s do it"', () => {
@@ -516,14 +514,14 @@ describe('Tutorial Page', () => {
   })
 
   describe('Basic Key Takeaways', () => {
-    it('renders key takeaways with skip explanation', () => {
+    it('distinguishes discarding for everyone from skipping when unsure', () => {
       render(<TutorialContent initialStep={TutorialStep.BasicKeyTakeaways} />)
 
       expect(screen.getByText('Key Takeaways')).toBeInTheDocument()
-      expect(screen.getByText(/Accept proposals that match the source/)).toBeInTheDocument()
       expect(
-        screen.getByText(/Not sure about something\? That's completely fine/),
+        screen.getByText(/discarding removes the proposal from review for everyone/),
       ).toBeInTheDocument()
+      expect(screen.getByText(/If you're unsure, leave the proposal undecided/)).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Got It!' })).toBeInTheDocument()
     })
 
@@ -689,7 +687,7 @@ describe('Tutorial Page', () => {
         expect(
           screen.getByRole('link', { name: 'Member of Springfield Parliament (Q1343573)' }),
         ).toBeInTheDocument()
-        expect(line('dates not specified → January 1, 2020 – present')).toBeInTheDocument()
+        expect(line('dates not specified → January 2020 – present')).toBeInTheDocument()
         expect(
           screen.getByRole('link', { name: 'Minister of Education (Q4018482)' }),
         ).toBeInTheDocument()
@@ -754,7 +752,12 @@ describe('Tutorial Page', () => {
 
         expect(screen.getByText('Adding References')).toBeInTheDocument()
         expect(
-          screen.getByText(/only accept a reference when its evidence truly backs the statement/),
+          screen.getByText('Would you add this reference to this Wikidata statement?'),
+        ).toBeInTheDocument()
+        expect(
+          screen.getByText(
+            /Even if you know the fact is true, this source might not be a good reference/,
+          ),
         ).toBeInTheDocument()
       })
 
@@ -808,6 +811,11 @@ describe('Tutorial Page', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Check Answers' }))
 
         expect(screen.getByText('Great Choice!')).toBeInTheDocument()
+        expect(
+          screen.getByText(
+            /you wouldn’t cite it for citizenship even if you knew her citizenship was correct/,
+          ),
+        ).toBeInTheDocument()
       })
 
       it('advances to Key Takeaways on success', () => {
@@ -851,10 +859,12 @@ describe('Tutorial Page', () => {
 
         expect(screen.getByText('Key Takeaways')).toBeInTheDocument()
         expect(
-          screen.getByText(/Refine what's imprecise, complete what's missing/),
+          screen.getByText(
+            /use the evidence to decide if you're confident you'd make that edit on Wikidata/,
+          ),
         ).toBeInTheDocument()
         expect(
-          screen.getByText(/When a quote doesn't actually support the statement/),
+          screen.getByText(/If you're unsure, skip it by leaving it undecided/),
         ).toBeInTheDocument()
         expect(screen.getByRole('button', { name: 'Got It!' })).toBeInTheDocument()
       })

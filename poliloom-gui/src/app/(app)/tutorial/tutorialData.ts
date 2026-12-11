@@ -243,7 +243,7 @@ export const extractedDataPolitician: Politician = {
   sources: [page1],
   statements: [
     statement('Q955672$springfield-member', 'P39', entityValue('Q1343573'), {
-      qualifiers: [startTimeQualifier('+2020-01-01T00:00:00Z', 11)],
+      qualifiers: [startTimeQualifier('+2020-01-00T00:00:00Z', 10)],
       entityTerms: springfieldParliament,
     }),
   ],
@@ -287,12 +287,12 @@ export const tutorialReviewSteps: Partial<Record<TutorialStep, TutorialReviewSte
     success: {
       title: 'Excellent!',
       message:
-        "You correctly identified that March 15, 1975 matches the source, while June 8, 1952 was actually the mother's birth date. Reading carefully makes all the difference!",
+        'March 15, 1975 is the date to add for Jane Doe. June 8, 1952 is her mother’s birth date. Checking who the quote is about helps you avoid adding the wrong date.',
     },
     error: {
       title: 'Not Quite Right',
       message:
-        'Take another look at the source document. One birth date belongs to Jane Doe, and the other belongs to someone else mentioned in the text.',
+        'Take another look at the quotes. One birth date belongs to Jane Doe, and the other belongs to someone else mentioned in the text.',
       hint: 'Hint: Look carefully at who each date refers to in the source text.',
     },
   },
@@ -310,7 +310,7 @@ export const tutorialReviewSteps: Partial<Record<TutorialStep, TutorialReviewSte
           entityValue('Q1343573'),
           [evidence('ref-tutorial-4', page1, springfieldMemberQuotes)],
           {
-            qualifiers: [startTimeQualifier('+2020-01-01T00:00:00Z', 11)],
+            qualifiers: [startTimeQualifier('+2020-01-00T00:00:00Z', 10)],
             entityTerms: springfieldParliament,
           },
         ),
@@ -339,13 +339,13 @@ export const tutorialReviewSteps: Partial<Record<TutorialStep, TutorialReviewSte
     success: {
       title: 'Great Job!',
       message:
-        'You correctly verified both positions from their respective source documents. Being able to work with multiple sources is an important skill!',
+        'Both positions are worth adding: the parliament profile supports January 2020 for the membership, and the Wikipedia article supports June 2022 for the ministry.',
     },
     error: {
       title: "Let's Try Again",
       message:
-        'Make sure to check each position against its source document. Click "View" to switch between sources and verify each proposal.',
-      hint: "Hint: Read each source carefully — does the proposed statement match what's written?",
+        'Would you add both positions with the proposed start dates? Use the quotes to judge each change and click “View” to switch sources for more context.',
+      hint: 'Hint: Look for when Jane Doe joined parliament and when she became minister.',
     },
   },
 
@@ -356,7 +356,7 @@ export const tutorialReviewSteps: Partial<Record<TutorialStep, TutorialReviewSte
       sources: [page1],
       statements: [
         statement('Q955672$springfield-member', 'P39', entityValue('Q1343573'), {
-          qualifiers: [startTimeQualifier('+2020-01-01T00:00:00Z', 11)],
+          qualifiers: [startTimeQualifier('+2020-01-00T00:00:00Z', 10)],
           entityTerms: springfieldParliament,
         }),
       ],
@@ -367,7 +367,7 @@ export const tutorialReviewSteps: Partial<Record<TutorialStep, TutorialReviewSte
           entityValue('Q486839'),
           [evidence('ref-tutorial-6', page1, springfieldMemberQuotes)],
           {
-            qualifiers: [startTimeQualifier('+2020-01-01T00:00:00Z', 11)],
+            qualifiers: [startTimeQualifier('+2020-01-00T00:00:00Z', 10)],
             entityTerms: memberOfParliament,
           },
         ),
@@ -442,7 +442,7 @@ export const tutorialReviewSteps: Partial<Record<TutorialStep, TutorialReviewSte
           'tutorial-edit-springfield-start',
           'Q955672$springfield-member',
           fact('P39', entityValue('Q1343573')),
-          fact('P39', entityValue('Q1343573'), [startTimeQualifier('+2020-01-01T00:00:00Z', 11)]),
+          fact('P39', entityValue('Q1343573'), [startTimeQualifier('+2020-01-00T00:00:00Z', 10)]),
           [evidence('ref-tutorial-8', page1, springfieldMemberQuotes)],
           { entityTerms: springfieldParliament },
         ),
@@ -461,19 +461,19 @@ export const tutorialReviewSteps: Partial<Record<TutorialStep, TutorialReviewSte
       ],
     },
     expectedDecisions: {
-      'tutorial-edit-springfield-start': true, // Accept - the source states the start date
+      'tutorial-edit-springfield-start': true, // Accept - the source gives the start month
       'tutorial-edit-minister-start': false, // Discard - the quote is about her council career
     },
     backStep: TutorialStep.CompletingTimeframes,
     success: {
       title: 'Well Done!',
       message:
-        'You added the missing start date for the parliament membership and caught that the "city councillor" dates were wrongly attached to the ministry. Evidence is everything!',
+        'January 2020 fills in the missing start date for the parliament membership without guessing a day. The city councillor dates belong to a different position, so they’re not a reason to change the ministry start date.',
     },
     error: {
       title: 'Not Quite Right',
       message:
-        'One edit is backed by its source and one is not. Open each proposal and compare the proposed timeframe with its evidence.',
+        'Use the quotes to decide which change you’d make. Look at which position each quote describes and how precisely it dates the start.',
       hint: 'Hint: "City councillor from 2015 to 2019" is not the same job as Minister of Education.',
     },
   },
@@ -530,12 +530,12 @@ export const tutorialReviewSteps: Partial<Record<TutorialStep, TutorialReviewSte
     success: {
       title: 'Great Choice!',
       message:
-        'You accepted a reference that proves the birthplace and rejected one that does not actually back the citizenship statement. Wikidata is only as good as its sources.',
+        'The profile is worth citing for her birthplace because it says where she was born. The parliamentary listing describes a seat she held, so you wouldn’t cite it for citizenship even if you knew her citizenship was correct.',
     },
     error: {
       title: "Let's Reconsider",
       message:
-        'Only accept a reference when its evidence truly supports the statement. Read each quote and ask: does this prove the claim?',
+        'Would you add this reference to this Wikidata statement? Use the quote to judge whether the source supports that statement, not just whether you think the statement is true.',
       hint: 'Hint: "Doe has represented the Springfield district in parliament" says nothing about citizenship.',
     },
   },

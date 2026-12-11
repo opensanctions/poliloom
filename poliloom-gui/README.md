@@ -1,15 +1,15 @@
 # PoliLoom GUI
 
-The web interface where users verify AI-extracted politician data before it's submitted to Wikidata.
+The web interface for reviewing proposed changes to politician data on Wikidata.
 
 ## What users do
 
 1. **Log in** with their Wikipedia account
 2. **Configure filters** — choose languages they can read and countries they're interested in
-3. **Review politicians** one at a time, seeing extracted data alongside the original Wikipedia source
-4. **Accept or reject** each piece of extracted information
+3. **Review politicians** one at a time, using quotes and sources to decide whether you'd make each proposed change on Wikidata
+4. **Accept** changes you'd make, **discard** proposals that shouldn't be made, or leave proposals undecided if you're unsure
 
-All accepted data is submitted to Wikidata.
+Accepted changes are submitted to Wikidata. Discarding removes a proposal from review for everyone; leaving it undecided lets someone else review it.
 
 ## Requirements
 
