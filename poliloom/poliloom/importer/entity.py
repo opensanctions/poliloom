@@ -54,7 +54,7 @@ class EntityCollection:
         """Insert entities and relations into database.
 
         Commits the transaction and clears the batch after completion.
-        Search indexing is handled separately by the index-build command.
+        Search indexing is handled separately by the index-rebuild command.
         """
         if not self.has_entities():
             return

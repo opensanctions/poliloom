@@ -45,7 +45,7 @@ sudo systemctl start poliloom-pipeline.timer
 ### poliloom-pipeline
 
 - **Schedule**: Daily at 3 AM (±1hr random delay)
-- **Function**: Download, import, and garbage collection
+- **Function**: Download, import, garbage collection, and a full search index rebuild. The live index stays available during the rebuild, which needs disk space for both copies.
 - **Timeout**: 3 days
 - **Note**: Exits gracefully if no new dump available
 

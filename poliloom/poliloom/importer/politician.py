@@ -92,7 +92,7 @@ def _should_import_politician(entity: WikidataEntityProcessor) -> bool:
 def _insert_politicians_batch(politicians: list[dict], session: Session) -> None:
     """Insert a batch of politicians into the database.
 
-    Search indexing is handled separately by the index-build command.
+    Search indexing is handled separately by the index-rebuild command.
     """
     if not politicians:
         return

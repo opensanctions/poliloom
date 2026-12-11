@@ -2,6 +2,7 @@
 
 import logging
 from datetime import UTC, datetime
+from uuid import uuid4
 
 import click
 import httpx2
@@ -883,36 +884,47 @@ def index_delete(confirm):
     click.echo(f"✅ Successfully deleted index '{INDEX_NAME}'")
 
 
-@main.command("index-build")
+@main.command("index-rebuild")
 @click.option(
     "--batch-size",
     default=50000,
     help="Number of documents to index per batch (10k-50k recommended)",
 )
-@click.option(
-    "--rebuild",
-    is_flag=True,
-    help="Delete and recreate index before indexing",
-)
-def index_build(batch_size, rebuild):
-    """Build Meilisearch index from database.
+def index_rebuild(batch_size):
+    """Rebuild the Meilisearch index from PostgreSQL.
 
-    Indexes all searchable entities with aggregated types. Each entity appears
-    once with all its types (e.g., an entity can be both Location and Country).
-
-    Use --rebuild to delete and recreate the index from scratch.
+    If the live index exists, build a separate index and swap it in when ready.
+    This keeps search available but needs space for both indexes during the build.
+    If no live index exists, build it directly.
     """
-    if rebuild:
-        click.echo("⏳ Rebuilding Meilisearch index...")
-        search.delete_index()
-        search.create_index()
-        click.echo(f"   Recreated index '{INDEX_NAME}'")
-    else:
-        click.echo("⏳ Building Meilisearch index...")
-        if search.ensure_index():
-            click.echo(f"   Created index '{INDEX_NAME}'")
+    target = INDEX_NAME
+    try:
+        if search.index_exists():
+            # Avoid touching staging indexes left by other or failed runs.
+            target = f"{INDEX_NAME}_rebuild_{uuid4().hex}"
+        click.echo(f"⏳ Building Meilisearch index '{target}'...")
+        search.create_index(target)
+        total_indexed, task_uids = _index_entities(target, batch_size)
+        click.echo(f"⏳ Waiting for {len(task_uids)} indexing tasks...")
+        for task_uid in task_uids:
+            search.wait_for_task(task_uid)
+        if target != INDEX_NAME:
+            search.swap_indexes(INDEX_NAME, target)
+    except (meilisearch.errors.MeilisearchError, SQLAlchemyError) as e:
+        raise click.ClickException(
+            f"Rebuild of '{target}' did not complete: {e}"
+        ) from e
 
-    # Build query for search index documents
+    click.echo(f"✅ Index '{INDEX_NAME}' is ready with {total_indexed:,} documents")
+    if target != INDEX_NAME:
+        # Only after the swap is confirmed does the staging name refer to the old index.
+        try:
+            search.delete_index(target)
+        except meilisearch.errors.MeilisearchError as e:
+            click.echo(f"⚠️  Could not remove old index '{target}': {e}", err=True)
+
+
+def _index_entities(index_name: str, batch_size: int) -> tuple[int, list[int]]:
     query = WikidataEntity.search_index_query()
 
     total_indexed = 0
@@ -934,24 +946,14 @@ def index_build(batch_size, rebuild):
             ]
 
             # Send batch without waiting (enables Meilisearch auto-batching)
-            task_uid = search.index_documents(documents)
+            task_uid = search.index_documents(documents, index_name=index_name)
             if task_uid is not None:
                 task_uids.append(task_uid)
 
             total_indexed += len(documents)
-
             click.echo(f"   Sent: {total_indexed:,} documents")
 
-    if total_indexed == 0:
-        click.echo("   No entities to index")
-        return
-
-    click.echo(
-        f"✅ Sent {total_indexed:,} documents for indexing ({len(task_uids)} tasks)"
-    )
-    click.echo(
-        "   Indexing continues in the background. Use 'poliloom index-stats' to check progress."
-    )
+    return total_indexed, task_uids
 
 
 @main.command("index-stats")
@@ -959,7 +961,7 @@ def index_stats():
     """Show Meilisearch index status and task progress.
 
     Displays document counts, indexing progress, and any failed tasks.
-    Useful for monitoring background indexing after index-build.
+    Useful for monitoring progress while index-rebuild is running.
     """
     client = search.get_client()
 

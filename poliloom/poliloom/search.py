@@ -1,7 +1,7 @@
 """Meilisearch functions for entity search.
 
 Thin wrappers around Meilisearch for indexing and searching entities.
-Uses a single 'entities' index with a 'type' field for filtering.
+Serves searches from the 'entities' index with type-based filtering.
 """
 
 import logging
@@ -61,56 +61,70 @@ def get_batches(status: str, limit: int = 10) -> BatchPage:
     return BatchPage(**raw)
 
 
-def create_index() -> None:
-    """Create the entities index with proper settings."""
-    logger.info(f"Creating index '{INDEX_NAME}'")
-    client = get_client()
-    task = client.create_index(INDEX_NAME, {"primaryKey": "id"})
-    client.wait_for_task(task.task_uid)
+def wait_for_task(task_uid: int, *, ignore_error_code: str | None = None) -> None:
+    """Wait for a task and raise if Meilisearch did not complete it successfully."""
+    task = get_client().wait_for_task(
+        task_uid, timeout_in_ms=60 * 60 * 1000, interval_in_ms=1000
+    )
+    error = task.error or {}
+    if task.status == "succeeded" or (
+        ignore_error_code and error.get("code") == ignore_error_code
+    ):
+        return
+    raise meilisearch.errors.MeilisearchError(
+        f"Task {task_uid} {task.status}: {error.get('message') or task.type}"
+    )
 
-    # Configure index settings
-    index = client.index(INDEX_NAME)
-    task = index.update_settings(
+
+def create_index(index_name: str = INDEX_NAME) -> None:
+    """Create an entity search index with the standard settings."""
+    logger.info(f"Creating index '{index_name}'")
+    client = get_client()
+    task = client.create_index(index_name, {"primaryKey": "id"})
+    wait_for_task(task.task_uid)
+
+    task = client.index(index_name).update_settings(
         {
             "searchableAttributes": ["labels"],
             "filterableAttributes": ["types"],
             "displayedAttributes": ["id", "types", "labels"],
         }
     )
-    client.wait_for_task(task.task_uid)
+    wait_for_task(task.task_uid)
 
 
-def delete_index() -> None:
-    """Delete the entities index if it exists."""
+def swap_indexes(first: str, second: str) -> None:
+    """Atomically exchange two indexes and confirm the swap succeeded."""
+    task = get_client().swap_indexes([{"indexes": [first, second]}])
+    wait_for_task(task.task_uid)
+
+
+def delete_index(index_name: str = INDEX_NAME) -> None:
+    """Delete an index if it exists."""
     try:
-        logger.info(f"Deleting index '{INDEX_NAME}'")
-        client = get_client()
-        task = client.delete_index(INDEX_NAME)
-        client.wait_for_task(task.task_uid)
+        logger.info(f"Deleting index '{index_name}'")
+        task = get_client().delete_index(index_name)
+        wait_for_task(task.task_uid, ignore_error_code="index_not_found")
     except meilisearch.errors.MeilisearchApiError as e:
-        if "index_not_found" not in str(e):
+        if e.code != "index_not_found":
             raise
-        logger.debug(f"Index '{INDEX_NAME}' does not exist, nothing to delete")
+        logger.debug(f"Index '{index_name}' does not exist, nothing to delete")
 
 
-def ensure_index() -> bool:
-    """Create the index if it doesn't exist.
-
-    Returns:
-        True if index was created, False if it already existed.
-    """
+def index_exists() -> bool:
+    """Check whether the live index exists."""
     try:
         get_client().get_index(INDEX_NAME)
-        logger.debug(f"Index '{INDEX_NAME}' already exists")
-        return False
     except meilisearch.errors.MeilisearchApiError as e:
-        if "index_not_found" not in str(e):
+        if e.code != "index_not_found":
             raise
-        create_index()
-        return True
+        return False
+    return True
 
 
-def index_documents(documents: list[SearchDocument]) -> int | None:
+def index_documents(
+    documents: list[SearchDocument], *, index_name: str = INDEX_NAME
+) -> int | None:
     """Index documents to Meilisearch.
 
     Returns immediately without waiting, allowing Meilisearch's
@@ -118,6 +132,7 @@ def index_documents(documents: list[SearchDocument]) -> int | None:
 
     Args:
         documents: List of SearchDocument dicts with 'id', 'types', and 'labels'
+        index_name: Destination index, either live or a rebuild in progress
 
     Returns:
         Task UID for tracking, or None if no documents
@@ -125,7 +140,7 @@ def index_documents(documents: list[SearchDocument]) -> int | None:
     if not documents:
         return None
 
-    index = get_client().index(INDEX_NAME)
+    index = get_client().index(index_name)
     task = index.add_documents(documents)
     return task.task_uid
 
