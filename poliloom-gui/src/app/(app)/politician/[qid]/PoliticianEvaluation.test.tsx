@@ -426,35 +426,30 @@ describe('PoliticianEvaluation', () => {
     expect(mockFetch.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(0)
   })
 
-  it('selects the source that finished ingesting when no source is selected', async () => {
+  it('leaves the viewer empty after a failure and selects the next ready source', () => {
+    const failed = { ...testSource, id: 'failed', error: 'TIMEOUT' }
     const processing: Politician = {
       ...politician,
       sources: [{ ...testSource, status: 'processing' }],
       actions: [],
     }
     const { rerender } = render(<PoliticianEvaluation politician={processing} />)
-
-    expect(screen.getByText('Select a Source')).toBeInTheDocument()
-
     const handler = mockUseEventStream.mock.calls.find(
       ([eventType]) => eventType === 'source_status',
-    )?.[1] as (event: SourceStatusEvent) => Promise<void>
-    await act(async () => {
-      await handler({
-        type: 'source_status',
-        politician_ids: [processing.id],
-        source_id: testSource.id,
-        status: 'done',
-      })
-    })
-    rerender(<PoliticianEvaluation politician={politician} />)
+    )?.[1] as (event: SourceStatusEvent) => void
+    const done = { type: 'source_status' as const, politician_ids: [politician.id], status: 'done' }
 
-    await waitFor(() => {
-      expect(screen.getByTitle('Source')).toHaveAttribute(
-        'src',
-        `/api/sources/${testSource.id}/html`,
-      )
-    })
+    handler({ ...done, source_id: failed.id, error: failed.error })
+    rerender(
+      <PoliticianEvaluation
+        politician={{ ...processing, sources: [failed, ...processing.sources] }}
+      />,
+    )
+    expect(screen.getByText('Select a Source')).toBeInTheDocument()
+
+    handler({ ...done, source_id: testSource.id })
+    rerender(<PoliticianEvaluation politician={{ ...politician, sources: [failed, testSource] }} />)
+    expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${testSource.id}/html`)
   })
 
   it('keeps the current selection when another source finishes ingesting', async () => {

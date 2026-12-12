@@ -1,3 +1,7 @@
+export function isSourceReady(source: { status: string; error?: string | null }): boolean {
+  return source.status === 'done' && !source.error
+}
+
 const errorDescriptions: Record<string, string> = {
   FETCH_ERROR: 'Fetch failed',
   TIMEOUT: 'Timed out',

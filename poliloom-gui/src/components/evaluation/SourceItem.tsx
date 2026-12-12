@@ -1,7 +1,7 @@
 import { SourceResponse } from '@/types'
 import { Button } from '@/components/ui/Button'
 import { Spinner } from '@/components/ui/Spinner'
-import { formatSourceError } from './sourceErrors'
+import { formatSourceError, isSourceReady } from './sourceStatus'
 
 interface SourceItemProps {
   page: SourceResponse
@@ -20,8 +20,8 @@ export function SourceItem({
   activeLabel = 'Viewing',
   children,
 }: SourceItemProps) {
-  const isDone = page.status === 'done' && !page.error
-  const isProcessing = !isDone && !page.error
+  const isReady = isSourceReady(page)
+  const isProcessing = !isReady && !page.error
 
   return (
     <div>
@@ -32,7 +32,7 @@ export function SourceItem({
           active={isActive}
           onClick={onView}
           className="flex-shrink-0"
-          disabled={!isDone}
+          disabled={!isReady}
         >
           {isActive ? activeLabel : label}
         </Button>

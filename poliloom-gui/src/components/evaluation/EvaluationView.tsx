@@ -26,6 +26,7 @@ import { HeaderedBox } from '@/components/ui/HeaderedBox'
 import { GroupTitle } from './GroupTitle'
 import { StatementItemView } from './StatementItemView'
 import { PoliticianHeader } from './PoliticianHeader'
+import { isSourceReady } from './sourceStatus'
 import { SourceViewer } from './SourceViewer'
 import { SourcesSection } from './SourcesSection'
 
@@ -38,31 +39,13 @@ export function findInitialSelection(
   politician: Politician,
   languageQids: string[],
 ): SourceSelection | null {
-  const withEvidence = politician.actions.filter((action) => action.evidence.length > 0)
-
-  if (languageQids.length > 0) {
-    const langSet = new Set(languageQids)
-    const matching = withEvidence.find((action) =>
-      action.evidence.some((evidence) =>
-        evidence.source.language_qids.some((qid) => langSet.has(qid)),
-      ),
-    )
-    if (matching) {
-      const evidence = matching.evidence.find((e) =>
-        e.source.language_qids.some((qid) => langSet.has(qid)),
-      )!
-      return { source: evidence.source, quotes: evidence.supporting_quotes ?? null }
-    }
-  }
-
-  const first = withEvidence[0]
-  if (first) {
-    return {
-      source: first.evidence[0].source,
-      quotes: first.evidence[0].supporting_quotes ?? null,
-    }
-  }
-  return null
+  const ready = politician.actions
+    .flatMap((action) => action.evidence)
+    .filter(({ source }) => isSourceReady(source))
+  const evidence =
+    ready.find(({ source }) => source.language_qids.some((qid) => languageQids.includes(qid))) ??
+    ready[0]
+  return evidence ? { source: evidence.source, quotes: evidence.supporting_quotes ?? null } : null
 }
 
 export function findSelectionForSource(
@@ -70,7 +53,7 @@ export function findSelectionForSource(
   sourceId: string,
 ): SourceSelection | null {
   const source = politician.sources.find((s) => s.id === sourceId)
-  if (!source) return null
+  if (!source || !isSourceReady(source)) return null
 
   for (const action of politician.actions) {
     const evidence = action.evidence.find((e) => e.source.id === sourceId)

@@ -19,7 +19,7 @@ export function SourceViewer({
       src={`${apiBasePath}/${pageId}/html`}
       className="w-full h-full border-0"
       title="Source"
-      sandbox="allow-scripts allow-same-origin"
+      sandbox="allow-same-origin"
       onLoad={onLoad}
     />
   )

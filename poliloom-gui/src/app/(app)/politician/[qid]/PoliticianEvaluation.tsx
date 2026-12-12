@@ -6,6 +6,7 @@ import { PatchActionsResponse, Politician, ReviewSubmitPayload, SourceResponse }
 import { useFilters } from '@/contexts/FilterContext'
 import { useClaimPolitician } from '@/hooks/useClaimPolitician'
 import { useEventStream } from '@/contexts/EventStreamContext'
+import { isSourceReady } from '@/components/evaluation/sourceStatus'
 import { Button } from '@/components/ui/Button'
 import {
   EvaluationView,
@@ -48,7 +49,11 @@ export function PoliticianEvaluation({ politician }: PoliticianEvaluationProps) 
     'source_status',
     (event) => {
       if (!event.politician_ids.includes(politician.id)) return
-      if (event.status === 'done') completedSourceIdsRef.current.add(event.source_id)
+      if (isSourceReady(event)) {
+        completedSourceIdsRef.current.add(event.source_id)
+      } else if (event.error) {
+        pendingSourceIdsRef.current.delete(event.source_id)
+      }
       router.refresh()
     },
     [politician.id, router],

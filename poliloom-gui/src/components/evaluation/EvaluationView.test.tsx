@@ -253,6 +253,7 @@ describe('EvaluationView', () => {
       )
 
       const iframe = screen.getByTitle('Source') as HTMLIFrameElement
+      expect(iframe).toHaveAttribute('sandbox', 'allow-same-origin')
       expect(iframe.src).toContain(`/api/sources/${source1.id}/html`)
 
       const viewButtons = screen.getAllByRole('button', { name: /• View|• Viewing/ })
@@ -740,6 +741,20 @@ describe('findInitialSelection', () => {
     expect(selection?.quotes).toEqual(['fr quote'])
   })
 
+  it('skips failed and processing evidence even when the language matches', () => {
+    const politician = makePolitician([
+      createAction('a1', 'P569', timeContent('+1990-01-01T00:00:00Z'), [
+        evidence('e1', { ...frSource, error: 'TIMEOUT' }, ['failed']),
+        evidence('e2', { ...frSource, id: 'pending', status: 'processing' }, ['pending']),
+        evidence('e3', enSource, ['en quote']),
+      ]),
+    ])
+    expect(findInitialSelection(politician, ['Q150'])).toEqual({
+      source: enSource,
+      quotes: ['en quote'],
+    })
+  })
+
   it('falls back to the first action with evidence when no language matches', () => {
     const politician = makePolitician([
       createAction('a1', 'P569', timeContent('+1990-01-01T00:00:00Z'), [
@@ -817,6 +832,16 @@ describe('findSelectionForSource', () => {
     const selection = findSelectionForSource(politician, 'src-1')
     expect(selection?.source.id).toBe('src-1')
     expect(selection?.quotes).toBeNull()
+  })
+
+  it('returns null for failed or still-processing sources', () => {
+    const politician = makePolitician([])
+    politician.sources = [
+      { ...src, error: 'TIMEOUT' },
+      { ...otherSrc, status: 'processing' },
+    ]
+    expect(findSelectionForSource(politician, src.id)).toBeNull()
+    expect(findSelectionForSource(politician, otherSrc.id)).toBeNull()
   })
 
   it('returns null when the source is not in politician.sources', () => {
