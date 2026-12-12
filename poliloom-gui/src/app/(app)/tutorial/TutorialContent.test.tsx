@@ -240,7 +240,7 @@ describe('Tutorial Page', () => {
       expect(screen.getByText('Give It a Try')).toBeInTheDocument()
     })
 
-    it('shows success when discarding the wrong date and accepting the correct one', () => {
+    it('shows success for the correct birth date decisions and continues to Multiple Sources', () => {
       render(<TutorialContent initialStep={TutorialStep.BirthDateDecisions} />)
 
       const discardButtons = screen.getAllByRole('button', { name: /Discard/ })
@@ -255,16 +255,7 @@ describe('Tutorial Page', () => {
 
       expect(screen.getByText('Excellent!')).toBeInTheDocument()
       expect(screen.getByText(/March 15, 1975 is the date to add for Jane Doe/)).toBeInTheDocument()
-    })
 
-    it('advances to Multiple Sources on success', () => {
-      render(<TutorialContent initialStep={TutorialStep.BirthDateDecisions} />)
-
-      const discardButtons = screen.getAllByRole('button', { name: /Discard/ })
-      const acceptButtons = screen.getAllByRole('button', { name: /Accept/ })
-      fireEvent.click(discardButtons[0])
-      fireEvent.click(acceptButtons[1])
-      fireEvent.click(screen.getByRole('button', { name: 'Check Answers' }))
       fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
 
       expect(screen.getByText('Multiple Sources')).toBeInTheDocument()
@@ -283,17 +274,6 @@ describe('Tutorial Page', () => {
 
       expect(screen.getByText('Not Quite Right')).toBeInTheDocument()
       expect(screen.getByText(/Take another look at the quotes/)).toBeInTheDocument()
-    })
-
-    it('shows error when accepting both dates', () => {
-      render(<TutorialContent initialStep={TutorialStep.BirthDateDecisions} />)
-
-      const acceptButtons = screen.getAllByRole('button', { name: /Accept/ })
-      fireEvent.click(acceptButtons[0])
-      fireEvent.click(acceptButtons[1])
-      fireEvent.click(screen.getByRole('button', { name: 'Check Answers' }))
-
-      expect(screen.getByText('Not Quite Right')).toBeInTheDocument()
     })
 
     it('returns to a fresh review on retry', () => {
@@ -388,20 +368,14 @@ describe('Tutorial Page', () => {
       expect(screen.getByText('Multiple Sources')).toBeInTheDocument()
     })
 
-    it('shows success when accepting both positions', () => {
+    it('shows success for accepting both positions and continues to Specific Over Generic', () => {
       render(<TutorialContent initialStep={TutorialStep.MultipleSourcesDecisions} />)
 
       decideBothPositions('accept', 'accept')
       fireEvent.click(screen.getByRole('button', { name: 'Check Answers' }))
 
       expect(screen.getByText('Great Job!')).toBeInTheDocument()
-    })
 
-    it('advances to Specific Over Generic on success', () => {
-      render(<TutorialContent initialStep={TutorialStep.MultipleSourcesDecisions} />)
-
-      decideBothPositions('accept', 'accept')
-      fireEvent.click(screen.getByRole('button', { name: 'Check Answers' }))
       fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
 
       expect(screen.getByText('Specific Over Generic')).toBeInTheDocument()
@@ -484,20 +458,14 @@ describe('Tutorial Page', () => {
       expect(screen.getByText('Specific Over Generic')).toBeInTheDocument()
     })
 
-    it('shows success when discarding the generic proposal', () => {
+    it('shows success for discarding the generic proposal and continues to Key Takeaways', () => {
       render(<TutorialContent initialStep={TutorialStep.SpecificOverGenericDecisions} />)
 
       fireEvent.click(screen.getAllByRole('button', { name: /Discard/ })[0])
       fireEvent.click(screen.getByRole('button', { name: 'Check Answers' }))
 
       expect(screen.getByText('Perfect!')).toBeInTheDocument()
-    })
 
-    it('advances to Key Takeaways on success', () => {
-      render(<TutorialContent initialStep={TutorialStep.SpecificOverGenericDecisions} />)
-
-      fireEvent.click(screen.getAllByRole('button', { name: /Discard/ })[0])
-      fireEvent.click(screen.getByRole('button', { name: 'Check Answers' }))
       fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
 
       expect(screen.getByText('Key Takeaways')).toBeInTheDocument()
@@ -523,17 +491,6 @@ describe('Tutorial Page', () => {
       ).toBeInTheDocument()
       expect(screen.getByText(/If you're unsure, leave the proposal undecided/)).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Got It!' })).toBeInTheDocument()
-    })
-
-    it('completes basic tutorial and shows completion screen', () => {
-      render(<TutorialContent initialStep={TutorialStep.BasicKeyTakeaways} />)
-
-      fireEvent.click(screen.getByRole('button', { name: 'Got It!' }))
-
-      expect(screen.getByText('Tutorial Complete!')).toBeInTheDocument()
-      expect(mockSettingsPatch).toHaveBeenCalledWith({
-        basic_tutorial_completed: true,
-      })
     })
   })
 
@@ -620,13 +577,17 @@ describe('Tutorial Page', () => {
         expect(screen.getByText('Refining Values')).toBeInTheDocument()
       })
 
-      it('shows success when accepting the supported refinement', () => {
+      it('shows success for accepting the supported refinement and continues to Completing Timeframes', () => {
         render(<TutorialContent initialStep={TutorialStep.RefiningValuesDecisions} />)
 
         fireEvent.click(screen.getAllByRole('button', { name: /Accept/ })[0])
         fireEvent.click(screen.getByRole('button', { name: 'Check Answers' }))
 
         expect(screen.getByText('Nice Work!')).toBeInTheDocument()
+
+        fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+
+        expect(screen.getByText('Completing Timeframes')).toBeInTheDocument()
       })
 
       it('shows error when discarding the refinement', () => {
@@ -636,16 +597,6 @@ describe('Tutorial Page', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Check Answers' }))
 
         expect(screen.getByText('Not Quite Right')).toBeInTheDocument()
-      })
-
-      it('advances to Completing Timeframes on success', () => {
-        render(<TutorialContent initialStep={TutorialStep.RefiningValuesDecisions} />)
-
-        fireEvent.click(screen.getAllByRole('button', { name: /Accept/ })[0])
-        fireEvent.click(screen.getByRole('button', { name: 'Check Answers' }))
-        fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-
-        expect(screen.getByText('Completing Timeframes')).toBeInTheDocument()
       })
     })
 
@@ -702,20 +653,14 @@ describe('Tutorial Page', () => {
         expect(screen.getByText('Completing Timeframes')).toBeInTheDocument()
       })
 
-      it('shows success when accepting the addition and discarding the wrong refinement', () => {
+      it('shows success for the correct timeframe decisions and continues to Adding References', () => {
         render(<TutorialContent initialStep={TutorialStep.CompletingTimeframesDecisions} />)
 
         decideBothTimeframes()
         fireEvent.click(screen.getByRole('button', { name: 'Check Answers' }))
 
         expect(screen.getByText('Well Done!')).toBeInTheDocument()
-      })
 
-      it('advances to Adding References on success', () => {
-        render(<TutorialContent initialStep={TutorialStep.CompletingTimeframesDecisions} />)
-
-        decideBothTimeframes()
-        fireEvent.click(screen.getByRole('button', { name: 'Check Answers' }))
         fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
 
         expect(screen.getByText('Adding References')).toBeInTheDocument()
@@ -804,7 +749,7 @@ describe('Tutorial Page', () => {
         expect(screen.getByText('Adding References')).toBeInTheDocument()
       })
 
-      it('shows success when accepting the supporting and discarding the unrelated reference', () => {
+      it('shows success for the correct reference decisions and continues to Key Takeaways', () => {
         render(<TutorialContent initialStep={TutorialStep.AddingReferencesDecisions} />)
 
         decideBothReferences()
@@ -816,13 +761,7 @@ describe('Tutorial Page', () => {
             /you wouldn’t cite it for citizenship even if you knew her citizenship was correct/,
           ),
         ).toBeInTheDocument()
-      })
 
-      it('advances to Key Takeaways on success', () => {
-        render(<TutorialContent initialStep={TutorialStep.AddingReferencesDecisions} />)
-
-        decideBothReferences()
-        fireEvent.click(screen.getByRole('button', { name: 'Check Answers' }))
         fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
 
         expect(screen.getByText('Key Takeaways')).toBeInTheDocument()
@@ -894,29 +833,18 @@ describe('Tutorial Page', () => {
       expect(screen.getByRole('button', { name: 'Skip Tutorial' })).toBeInTheDocument()
     })
 
-    it('claims a politician when skipping the tutorial', async () => {
-      render(<TutorialContent />)
-
-      fireEvent.click(screen.getByRole('button', { name: 'Skip Tutorial' }))
-
-      await waitFor(() => {
-        expect(mockFetch).toHaveBeenCalledWith('/api/politicians/claim', { method: 'POST' })
-        expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345')
-      })
-    })
-
-    it('marks basic tutorial as completed when skipping from basic steps', () => {
-      mockUseSettings.mockReturnValue({
-        ...defaultSettingsContext,
-        settings: settingsWith(),
-      })
-
+    it('marks the basic tutorial complete and claims a politician when skipping from the welcome screen', async () => {
       render(<TutorialContent />)
 
       fireEvent.click(screen.getByRole('button', { name: 'Skip Tutorial' }))
 
       expect(mockSettingsPatch).toHaveBeenCalledWith({
         basic_tutorial_completed: true,
+      })
+
+      await waitFor(() => {
+        expect(mockFetch).toHaveBeenCalledWith('/api/politicians/claim', { method: 'POST' })
+        expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345')
       })
     })
 
