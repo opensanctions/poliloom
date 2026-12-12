@@ -5,26 +5,6 @@ import { loadEnvConfig } from '@next/env'
 
 loadEnvConfig(process.cwd())
 
-// Mock localStorage
-const localStorageMock = (() => {
-  let store: Record<string, string> = {}
-  return {
-    getItem: vi.fn((key: string) => store[key] ?? null),
-    setItem: vi.fn((key: string, value: string) => {
-      store[key] = value
-    }),
-    removeItem: vi.fn((key: string) => {
-      delete store[key]
-    }),
-    clear: vi.fn(() => {
-      store = {}
-    }),
-  }
-})()
-if (typeof window !== 'undefined') {
-  Object.defineProperty(window, 'localStorage', { value: localStorageMock, writable: true })
-}
-
 // Mock next-auth/react — defaults to authenticated.
 // restoreMocks only affects vi.spyOn(), not vi.fn() (https://vitest.dev/api/vi.html),
 // so we use beforeEach to reset the default after each test.

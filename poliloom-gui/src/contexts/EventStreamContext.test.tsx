@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { renderHook, act } from '@testing-library/react'
+import { render, renderHook, act } from '@testing-library/react'
 import { useSession } from 'next-auth/react'
 import { EventStreamProvider, useEventStream } from './EventStreamContext'
 import { mockEventSource } from '@/test/setup'
@@ -78,29 +78,45 @@ describe('EventStreamContext', () => {
     expect(handler2).toHaveBeenCalledWith(event)
   })
 
-  it('unsubscribes handler on unmount', () => {
-    const handler = vi.fn()
-    const { unmount } = renderHook(() => useEventStream('decision_count', handler, []), {
-      wrapper,
-    })
+  it('unsubscribes only the unmounted subscriber while keeping the stream open', () => {
+    function Subscriber({ handler }: { handler: (event: SSEEvent) => void }) {
+      useEventStream('decision_count', handler, [])
+      return null
+    }
 
-    unmount()
+    const survivor = vi.fn()
+    const removed = vi.fn()
+    const { rerender } = render(
+      <>
+        <Subscriber handler={survivor} />
+        <Subscriber handler={removed} />
+      </>,
+      { wrapper },
+    )
+    const stream = mockEventSource
+    const dispatch = (event: SSEEvent) => {
+      act(() => {
+        stream.onmessage?.(new MessageEvent('message', { data: JSON.stringify(event) }))
+      })
+    }
 
-    // Mount a new provider+handler to get a fresh EventSource
-    const handler2 = vi.fn()
-    const { unmount: unmount2 } = renderHook(() => useEventStream('decision_count', handler2, []), {
-      wrapper,
-    })
+    const firstEvent: SSEEvent = { type: 'decision_count', total: 5 }
+    dispatch(firstEvent)
+    expect(survivor).toHaveBeenCalledWith(firstEvent)
+    expect(removed).toHaveBeenCalledWith(firstEvent)
 
-    const event: SSEEvent = { type: 'decision_count', total: 5 }
-    act(() => {
-      mockEventSource.onmessage?.(new MessageEvent('message', { data: JSON.stringify(event) }))
-    })
+    rerender(
+      <>
+        <Subscriber handler={survivor} />
+      </>,
+    )
 
-    expect(handler2).toHaveBeenCalled()
-    expect(handler).not.toHaveBeenCalled()
-
-    unmount2()
+    const nextEvent: SSEEvent = { type: 'decision_count', total: 6 }
+    dispatch(nextEvent)
+    expect(survivor.mock.calls).toEqual([[firstEvent], [nextEvent]])
+    expect(removed.mock.calls).toEqual([[firstEvent]])
+    expect(stream.close).not.toHaveBeenCalled()
+    expect(EventSource).toHaveBeenCalledTimes(1)
   })
 
   it('closes EventSource on unmount', () => {

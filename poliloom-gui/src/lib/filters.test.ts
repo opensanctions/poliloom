@@ -31,16 +31,16 @@ describe('resolveLanguageQids', () => {
     language({ wikidata_id: 'Q7411', terms: labelTerms({ en: 'Dutch' }), iso_639_1: 'nl' }),
   ]
 
-  it('returns valid QIDs from the cookie without autodetecting', async () => {
-    mockCookiesGet.mockReturnValue({ value: 'Q1860%2CQREMOVED' })
+  it('returns only catalogued QIDs from the cookie without autodetecting', async () => {
+    mockCookiesGet.mockReturnValue({ value: 'Q1860%2CQ999999' })
     mockGetLanguages.mockResolvedValue(languages)
 
     await expect(resolveLanguageQids()).resolves.toEqual(['Q1860'])
     expect(mockHeadersGet).not.toHaveBeenCalled()
   })
 
-  it('autodetects languages when the cookie has no valid QIDs', async () => {
-    mockCookiesGet.mockReturnValue({ value: 'QREMOVED' })
+  it('autodetects languages when all cookie QIDs are stale', async () => {
+    mockCookiesGet.mockReturnValue({ value: 'Q999999' })
     mockHeadersGet.mockReturnValue('nl-NL,en;q=0.5')
     mockGetLanguages.mockResolvedValue(languages)
 
@@ -89,7 +89,7 @@ describe('getFilterCountryQids', () => {
   })
 
   it('filters out stale QIDs no longer in the API', async () => {
-    mockCookiesGet.mockReturnValue({ value: 'Q30%2CQREMOVED' })
+    mockCookiesGet.mockReturnValue({ value: 'Q30%2CQ999999' })
     mockGetCountries.mockResolvedValue([country()])
 
     const result = await getFilterCountryQids()
@@ -98,7 +98,7 @@ describe('getFilterCountryQids', () => {
   })
 
   it('returns [] when all QIDs are stale', async () => {
-    mockCookiesGet.mockReturnValue({ value: 'QSTALE1%2CQSTALE2' })
+    mockCookiesGet.mockReturnValue({ value: 'Q999999%2CQ999998' })
     mockGetCountries.mockResolvedValue([country()])
 
     const result = await getFilterCountryQids()

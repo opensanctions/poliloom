@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { FilterProvider, useFilters } from './FilterContext'
 import {
@@ -7,12 +7,6 @@ import {
   deserializeFilterCookieValue,
   getCookie,
 } from '@/lib/cookies'
-
-vi.mock('next/navigation', () => ({
-  useRouter: () => ({}),
-  usePathname: () => '/',
-  useSearchParams: () => new URLSearchParams(),
-}))
 
 function clearCookies() {
   for (const c of document.cookie.split(';')) {
