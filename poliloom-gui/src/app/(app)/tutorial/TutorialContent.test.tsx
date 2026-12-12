@@ -85,6 +85,7 @@ describe('Tutorial Page', () => {
       fireEvent.click(screen.getByRole('button', { name: "Let's Go" }))
 
       expect(screen.getByText('Why Your Help Matters')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Skip Tutorial' })).toBeInTheDocument()
     })
   })
 
@@ -822,63 +823,32 @@ describe('Tutorial Page', () => {
   })
 
   describe('Skip Tutorial', () => {
-    it('all steps have Skip Tutorial link', () => {
-      render(<TutorialContent />)
-
-      // Step 0
-      expect(screen.getByRole('button', { name: 'Skip Tutorial' })).toBeInTheDocument()
-
-      // Step 1
-      fireEvent.click(screen.getByRole('button', { name: "Let's Go" }))
-      expect(screen.getByRole('button', { name: 'Skip Tutorial' })).toBeInTheDocument()
-    })
-
-    it('marks the basic tutorial complete and claims a politician when skipping from the welcome screen', async () => {
-      render(<TutorialContent />)
-
+    async function skipTutorial(settings: UserSettings, initialStep?: TutorialStep) {
+      mockUseSettings.mockReturnValue({ ...defaultSettingsContext, settings })
+      render(<TutorialContent initialStep={initialStep} />)
       fireEvent.click(screen.getByRole('button', { name: 'Skip Tutorial' }))
 
-      expect(mockSettingsPatch).toHaveBeenCalledWith({
-        basic_tutorial_completed: true,
-      })
+      await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345'))
+      expect(mockFetch).toHaveBeenCalledWith('/api/politicians/claim', { method: 'POST' })
+    }
 
-      await waitFor(() => {
-        expect(mockFetch).toHaveBeenCalledWith('/api/politicians/claim', { method: 'POST' })
-        expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345')
-      })
+    it('marks the basic tutorial complete when skipping from the welcome screen', async () => {
+      await skipTutorial(settingsWith())
+      expect(mockSettingsPatch).toHaveBeenCalledWith({ basic_tutorial_completed: true })
     })
 
-    it('marks advanced tutorial as completed when skipping from advanced steps in advanced mode', () => {
-      mockUseSettings.mockReturnValue({
-        ...defaultSettingsContext,
-        settings: settingsWith({
-          advanced_mode: true,
-          basic_tutorial_completed: true,
-        }),
-      })
-
-      render(<TutorialContent initialStep={TutorialStep.AdvancedWelcome} />)
-
-      fireEvent.click(screen.getByRole('button', { name: 'Skip Tutorial' }))
-
-      expect(mockSettingsPatch).toHaveBeenCalledWith({
-        advanced_tutorial_completed: true,
-      })
+    it('marks the advanced tutorial complete when skipping in advanced mode', async () => {
+      await skipTutorial(
+        settingsWith({ advanced_mode: true, basic_tutorial_completed: true }),
+        TutorialStep.AdvancedWelcome,
+      )
+      expect(mockSettingsPatch).toHaveBeenCalledWith({ advanced_tutorial_completed: true })
     })
 
-    it('does not patch settings when skipping if tutorials are already completed', () => {
-      mockUseSettings.mockReturnValue({
-        ...defaultSettingsContext,
-        settings: settingsWith({
-          basic_tutorial_completed: true,
-          advanced_tutorial_completed: true,
-        }),
-      })
-
-      render(<TutorialContent />)
-
-      fireEvent.click(screen.getByRole('button', { name: 'Skip Tutorial' }))
-
+    it('does not patch settings when both tutorials are already complete', async () => {
+      await skipTutorial(
+        settingsWith({ basic_tutorial_completed: true, advanced_tutorial_completed: true }),
+      )
       expect(mockSettingsPatch).not.toHaveBeenCalled()
     })
   })

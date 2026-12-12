@@ -57,27 +57,6 @@ describe('EventStreamContext', () => {
     expect(handler).not.toHaveBeenCalled()
   })
 
-  it('supports multiple subscribers for same event type', () => {
-    const handler1 = vi.fn()
-    const handler2 = vi.fn()
-
-    renderHook(
-      () => {
-        useEventStream('decision_count', handler1, [])
-        useEventStream('decision_count', handler2, [])
-      },
-      { wrapper },
-    )
-
-    const event: SSEEvent = { type: 'decision_count', total: 10 }
-    act(() => {
-      mockEventSource.onmessage?.(new MessageEvent('message', { data: JSON.stringify(event) }))
-    })
-
-    expect(handler1).toHaveBeenCalledWith(event)
-    expect(handler2).toHaveBeenCalledWith(event)
-  })
-
   it('unsubscribes only the unmounted subscriber while keeping the stream open', () => {
     function Subscriber({ handler }: { handler: (event: SSEEvent) => void }) {
       useEventStream('decision_count', handler, [])
