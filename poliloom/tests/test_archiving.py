@@ -1,8 +1,10 @@
 """Tests for the archiving module: page fetching, MHTML conversion, and source processing."""
 
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
+from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from poliloom.archiving import (
     FetchedPage,
@@ -20,303 +22,79 @@ from poliloom.models import (
 )
 
 
+@pytest.fixture
+def playwright_goto(monkeypatch):
+    """Mock Playwright and let fetch tests configure the navigation outcome."""
+    goto = AsyncMock(return_value=Mock(ok=True, status=200))
+    cdp_session = Mock(send=AsyncMock(return_value={"data": "<mhtml>content</mhtml>"}))
+    context = Mock(
+        new_page=AsyncMock(return_value=Mock(goto=goto)),
+        new_cdp_session=AsyncMock(return_value=cdp_session),
+    )
+    browser = Mock(new_context=AsyncMock(return_value=context), close=AsyncMock())
+    playwright = Mock(chromium=Mock(connect=AsyncMock(return_value=browser)))
+    manager = MagicMock()
+    manager.__aenter__.return_value = playwright
+
+    monkeypatch.setenv("PLAYWRIGHT_WS_ENDPOINT", "ws://localhost:9222/")
+    with patch("poliloom.archiving.async_playwright", return_value=manager):
+        yield goto
+
+
 class TestFetchPage:
-    """Test fetch_page function."""
+    @pytest.mark.asyncio
+    async def test_fetch_page_success(self, playwright_goto):
+        with patch(
+            "poliloom.archiving.convert_mhtml_to_html",
+            return_value="<html>converted</html>",
+        ):
+            result = await fetch_page("https://example.com/page")
 
-    def _create_playwright_mocks(
-        self, response_ok=True, response_status=200, mhtml_data="MHTML content"
+        assert result == FetchedPage(
+            mhtml="<mhtml>content</mhtml>", html="<html>converted</html>"
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("outcome", "message", "error_type", "http_status_code"),
+        [
+            pytest.param(
+                Mock(ok=False, status=404),
+                "HTTP 404",
+                "FETCH_ERROR",
+                404,
+                id="http_error",
+            ),
+            pytest.param(None, "No response", "NO_RESPONSE", None, id="no_response"),
+            pytest.param(
+                PlaywrightTimeoutError("Timed out"),
+                "Timeout",
+                "TIMEOUT",
+                None,
+                id="timeout",
+            ),
+            pytest.param(
+                PlaywrightError("Browser crashed"),
+                "Browser error",
+                "BROWSER_ERROR",
+                None,
+                id="browser_error",
+            ),
+        ],
+    )
+    async def test_fetch_page_error(
+        self, playwright_goto, outcome, message, error_type, http_status_code
     ):
-        """Create mock objects for playwright."""
-        mock_response = Mock()
-        mock_response.ok = response_ok
-        mock_response.status = response_status
-
-        mock_cdp_session = Mock()
-
-        async def mock_cdp_send(*args, **kwargs):
-            return {"data": mhtml_data}
-
-        mock_cdp_session.send = mock_cdp_send
-
-        mock_page = Mock()
-
-        async def mock_goto(*args, **kwargs):
-            return mock_response
-
-        mock_page.goto = mock_goto
-
-        mock_context = Mock()
-
-        async def mock_new_page():
-            return mock_page
-
-        async def mock_new_cdp_session(page):
-            return mock_cdp_session
-
-        mock_context.new_page = mock_new_page
-        mock_context.new_cdp_session = mock_new_cdp_session
-
-        mock_browser = Mock()
-
-        async def mock_new_context(**kwargs):
-            return mock_context
-
-        async def mock_close():
-            pass
-
-        mock_browser.new_context = mock_new_context
-        mock_browser.close = mock_close
-
-        mock_chromium = Mock()
-
-        async def mock_connect(endpoint):
-            return mock_browser
-
-        mock_chromium.connect = mock_connect
-
-        mock_playwright = Mock()
-        mock_playwright.chromium = mock_chromium
-
-        return mock_playwright
-
-    @pytest.mark.asyncio
-    async def test_fetch_page_success(self):
-        """Test successful page fetch."""
-        url = "https://example.com/page"
-        mock_playwright = self._create_playwright_mocks(
-            mhtml_data="<mhtml>content</mhtml>"
-        )
-
-        async def mock_aenter(*args):
-            return mock_playwright
-
-        async def mock_aexit(*args):
-            return None
-
-        mock_playwright_cm = Mock()
-        mock_playwright_cm.__aenter__ = mock_aenter
-        mock_playwright_cm.__aexit__ = mock_aexit
-
-        with (
-            patch(
-                "poliloom.archiving.async_playwright", return_value=mock_playwright_cm
-            ),
-            patch("poliloom.archiving.convert_mhtml_to_html") as mock_convert,
-        ):
-            mock_convert.return_value = "<html>converted</html>"
-
-            result = await fetch_page(url)
-
-            assert isinstance(result, FetchedPage)
-            assert result.mhtml == "<mhtml>content</mhtml>"
-            assert result.html == "<html>converted</html>"
-
-    @pytest.mark.asyncio
-    async def test_fetch_page_http_error(self):
-        """Test HTTP error handling."""
-        url = "https://example.com/not-found"
-        mock_playwright = self._create_playwright_mocks(
-            response_ok=False, response_status=404
-        )
-
-        async def mock_aenter(*args):
-            return mock_playwright
-
-        async def mock_aexit(*args):
-            return None
-
-        mock_playwright_cm = Mock()
-        mock_playwright_cm.__aenter__ = mock_aenter
-        mock_playwright_cm.__aexit__ = mock_aexit
-
-        with (
-            patch(
-                "poliloom.archiving.async_playwright", return_value=mock_playwright_cm
-            ),
-            pytest.raises(PageFetchError, match="HTTP 404"),
-        ):
-            await fetch_page(url)
-
-    @pytest.mark.asyncio
-    async def test_fetch_page_no_response(self):
-        """Test handling when no response is received."""
-        url = "https://example.com/no-response"
-        mock_playwright = self._create_playwright_mocks()
-
-        # Override goto to return None
-        mock_page = Mock()
-
-        async def mock_goto_none(*args, **kwargs):
-            return None
-
-        mock_page.goto = mock_goto_none
-
-        mock_context = Mock()
-
-        async def mock_new_page():
-            return mock_page
-
-        mock_context.new_page = mock_new_page
-
-        mock_browser = Mock()
-
-        async def mock_new_context(**kwargs):
-            return mock_context
-
-        async def mock_close():
-            pass
-
-        mock_browser.new_context = mock_new_context
-        mock_browser.close = mock_close
-
-        mock_chromium = Mock()
-
-        async def mock_connect(endpoint):
-            return mock_browser
-
-        mock_chromium.connect = mock_connect
-
-        mock_playwright.chromium = mock_chromium
-
-        async def mock_aenter(*args):
-            return mock_playwright
-
-        async def mock_aexit(*args):
-            return None
-
-        mock_playwright_cm = Mock()
-        mock_playwright_cm.__aenter__ = mock_aenter
-        mock_playwright_cm.__aexit__ = mock_aexit
-
-        with (
-            patch(
-                "poliloom.archiving.async_playwright", return_value=mock_playwright_cm
-            ),
-            pytest.raises(PageFetchError, match="No response"),
-        ):
-            await fetch_page(url)
-
-    @pytest.mark.asyncio
-    async def test_fetch_page_timeout(self):
-        """Test timeout handling."""
-        from playwright.async_api import TimeoutError as PlaywrightTimeoutError
-
-        url = "https://example.com/slow"
-        mock_playwright = self._create_playwright_mocks()
-
-        # Override goto to raise timeout
-        mock_page = Mock()
-
-        async def mock_goto_timeout(*args, **kwargs):
-            raise PlaywrightTimeoutError("Timeout 60000ms exceeded")
-
-        mock_page.goto = mock_goto_timeout
-
-        mock_context = Mock()
-
-        async def mock_new_page():
-            return mock_page
-
-        mock_context.new_page = mock_new_page
-
-        mock_browser = Mock()
-
-        async def mock_new_context(**kwargs):
-            return mock_context
-
-        async def mock_close():
-            pass
-
-        mock_browser.new_context = mock_new_context
-        mock_browser.close = mock_close
-
-        mock_chromium = Mock()
-
-        async def mock_connect(endpoint):
-            return mock_browser
-
-        mock_chromium.connect = mock_connect
-
-        mock_playwright.chromium = mock_chromium
-
-        async def mock_aenter(*args):
-            return mock_playwright
-
-        async def mock_aexit(*args):
-            return None
-
-        mock_playwright_cm = Mock()
-        mock_playwright_cm.__aenter__ = mock_aenter
-        mock_playwright_cm.__aexit__ = mock_aexit
-
-        with (
-            patch(
-                "poliloom.archiving.async_playwright", return_value=mock_playwright_cm
-            ),
-            pytest.raises(PageFetchError, match="Timeout"),
-        ):
-            await fetch_page(url)
-
-    @pytest.mark.asyncio
-    async def test_fetch_page_browser_error(self):
-        """Test browser error handling."""
-        from playwright.async_api import Error as PlaywrightError
-
-        url = "https://example.com/error"
-        mock_playwright = self._create_playwright_mocks()
-
-        # Override goto to raise browser error
-        mock_page = Mock()
-
-        async def mock_goto_error(*args, **kwargs):
-            raise PlaywrightError("Browser crashed")
-
-        mock_page.goto = mock_goto_error
-
-        mock_context = Mock()
-
-        async def mock_new_page():
-            return mock_page
-
-        mock_context.new_page = mock_new_page
-
-        mock_browser = Mock()
-
-        async def mock_new_context(**kwargs):
-            return mock_context
-
-        async def mock_close():
-            pass
-
-        mock_browser.new_context = mock_new_context
-        mock_browser.close = mock_close
-
-        mock_chromium = Mock()
-
-        async def mock_connect(endpoint):
-            return mock_browser
-
-        mock_chromium.connect = mock_connect
-
-        mock_playwright.chromium = mock_chromium
-
-        async def mock_aenter(*args):
-            return mock_playwright
-
-        async def mock_aexit(*args):
-            return None
-
-        mock_playwright_cm = Mock()
-        mock_playwright_cm.__aenter__ = mock_aenter
-        mock_playwright_cm.__aexit__ = mock_aexit
-
-        with (
-            patch(
-                "poliloom.archiving.async_playwright", return_value=mock_playwright_cm
-            ),
-            pytest.raises(PageFetchError, match="Browser error"),
-        ):
-            await fetch_page(url)
+        if isinstance(outcome, PlaywrightError):
+            playwright_goto.side_effect = outcome
+        else:
+            playwright_goto.return_value = outcome
+
+        with pytest.raises(PageFetchError, match=message) as exc:
+            await fetch_page("https://example.com/page")
+
+        assert exc.value.error_type == error_type
+        assert exc.value.http_status_code == http_status_code
 
 
 class TestExtractPermanentUrl:
@@ -544,11 +322,7 @@ class TestProcessSource:
     )
     @patch("poliloom.archiving.read_archived_content", return_value=VALID_HTML)
     @patch("poliloom.archiving.save_archived_content")
-    @patch(
-        "poliloom.archiving.fetch_page",
-        new_callable=AsyncMock,
-        return_value=FETCHED_PAGE,
-    )
+    @patch("poliloom.archiving.fetch_page", new_callable=AsyncMock)
     async def test_happy_path_sets_done(
         self,
         mock_fetch,
@@ -559,8 +333,14 @@ class TestProcessSource:
         sample_politician,
         source,
     ):
+        async def fetch_while_processing(url):
+            assert source.status == SourceStatus.PROCESSING
+            return FETCHED_PAGE
+
+        mock_fetch.side_effect = fetch_while_processing
         await process_source(db_session, source, sample_politician)
 
+        mock_fetch.assert_awaited_once_with(source.url)
         assert source.status == SourceStatus.DONE
         assert source.error is None
 
@@ -750,31 +530,3 @@ class TestProcessSource:
             == "https://en.wikipedia.org/w/index.php?title=Test&oldid=123"
         )
         assert source.status == SourceStatus.DONE
-
-    @pytest.mark.asyncio
-    @patch(
-        "poliloom.archiving.extract_and_store", new_callable=AsyncMock, return_value=3
-    )
-    @patch("poliloom.archiving.read_archived_content", return_value=VALID_HTML)
-    @patch("poliloom.archiving.save_archived_content")
-    async def test_status_transitions_to_processing(
-        self,
-        mock_save,
-        mock_read,
-        mock_extract,
-        db_session,
-        sample_politician,
-        source,
-    ):
-        """Status should be PROCESSING when fetch is called."""
-        observed_status = None
-
-        async def capture_status(url):
-            nonlocal observed_status
-            observed_status = source.status
-            return FetchedPage(mhtml="<mhtml>", html="<html><body>text</body></html>")
-
-        with patch("poliloom.archiving.fetch_page", side_effect=capture_status):
-            await process_source(db_session, source, sample_politician)
-
-        assert observed_status == SourceStatus.PROCESSING
