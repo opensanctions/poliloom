@@ -173,247 +173,88 @@ class TestWikidataPoliticianImporter:
         inserted_politicians = db_session.query(Politician).all()
         assert len(inserted_politicians) == 0
 
-    def test_import_birth_date(self, db_session):
-        """Test importing a birth date statement from a Wikidata claim."""
-        politicians = [
-            {
-                "wikidata_id": "Q1",
-                "terms": {
-                    "labels": {"en": "John Doe"},
-                    "descriptions": {},
-                    "aliases": {},
+    def test_import_all_property_types(self, db_session, sample_country):
+        """Persist date values, entity links, and position qualifiers in one import."""
+        create_with_entity(Position, db_session, "Q30185", make_terms("Mayor"))
+        create_with_entity(Location, db_session, "Q60", make_terms("New York City"))
+
+        claims = [
+            _time_claim("P569", "Q1$BIRTH", "+1950-05-15T00:00:00Z"),
+            _time_claim("P570", "Q1$DEATH", "+2025-01-01T00:00:00Z"),
+            _item_claim(
+                "P39",
+                "Q1$POSITION",
+                "Q30185",
+                qualifiers={
+                    "P580": [_time_snak("P580", "+2020-01-01T00:00:00Z")],
+                    "P582": [_time_snak("P582", "+2024-01-01T00:00:00Z")],
                 },
-                "statements": [
-                    action_api_statement_to_rest(
-                        _time_claim(
-                            "P569",
-                            "Q1$F1C74569-C9D8-4C53-9F2E-7E16F7BC4C8A",
-                            "+1950-05-15T00:00:00Z",
-                        )
-                    )
-                ],
-                "wikipedia_links": [],
-            }
+            ),
+            _item_claim("P19", "Q1$BIRTHPLACE", "Q60"),
+            _item_claim("P27", "Q1$CITIZENSHIP", sample_country.wikidata_id),
         ]
-
-        _insert_politicians_batch(politicians, db_session)
-
-        # Verify politician and statement created correctly
-        politician = (
-            db_session.query(Politician).filter(Politician.wikidata_id == "Q1").first()
+        _insert_politicians_batch(
+            [
+                {
+                    "wikidata_id": "Q1",
+                    "terms": make_terms("John Doe"),
+                    "statements": [
+                        action_api_statement_to_rest(claim) for claim in claims
+                    ],
+                    "wikipedia_links": [],
+                }
+            ],
+            db_session,
         )
-        assert politician is not None
+
+        politician = db_session.query(Politician).filter_by(wikidata_id="Q1").one()
         assert politician.wikidata_entity.resolved_label == "John Doe"
+        statements = politician.statements
+        assert len(statements) == 5
+        by_property = {statement.property_id: statement for statement in statements}
+        assert {
+            property_id: (statement.wikidata_statement_id, statement.entity_id)
+            for property_id, statement in by_property.items()
+        } == {
+            "P569": ("Q1$BIRTH", None),
+            "P570": ("Q1$DEATH", None),
+            "P39": ("Q1$POSITION", "Q30185"),
+            "P19": ("Q1$BIRTHPLACE", "Q60"),
+            "P27": ("Q1$CITIZENSHIP", sample_country.wikidata_id),
+        }
 
-        statements = (
-            db_session.query(Statement)
-            .filter(Statement.politician_id == politician.id)
-            .all()
-        )
-
-        assert len(statements) == 1
-        statement = statements[0]
-        assert (
-            statement.wikidata_statement_id == "Q1$F1C74569-C9D8-4C53-9F2E-7E16F7BC4C8A"
-        )
-        assert statement.property_id == "P569"
-        assert statement.entity_id is None  # P569 has no entity value
-        assert statement.document == {
-            "id": "Q1$F1C74569-C9D8-4C53-9F2E-7E16F7BC4C8A",
-            "rank": "normal",
-            "property": {"id": "P569", "data_type": "time"},
-            "value": {
+        def time_value(time_string):
+            return {
                 "type": "value",
                 "content": {
-                    "time": "+1950-05-15T00:00:00Z",
+                    "time": time_string,
                     "precision": 11,
                     "calendarmodel": _CALENDAR_MODEL,
                 },
+            }
+
+        for property_id, statement_id, time_string in (
+            ("P569", "Q1$BIRTH", "+1950-05-15T00:00:00Z"),
+            ("P570", "Q1$DEATH", "+2025-01-01T00:00:00Z"),
+        ):
+            assert by_property[property_id].document == {
+                "id": statement_id,
+                "rank": "normal",
+                "property": {"id": property_id, "data_type": "time"},
+                "value": time_value(time_string),
+                "qualifiers": [],
+                "references": [],
+            }
+        assert by_property["P39"].document["qualifiers"] == [
+            {
+                "property": {"id": "P580", "data_type": "time"},
+                "value": time_value("+2020-01-01T00:00:00Z"),
             },
-            "qualifiers": [],
-            "references": [],
-        }
-
-    def test_import_position(self, db_session):
-        """Test importing a position statement from a Wikidata claim."""
-        # Create position first (statement entity_id references it)
-        create_with_entity(Position, db_session, "Q30185", make_terms("Mayor"))
-        db_session.flush()
-
-        politicians = [
             {
-                "wikidata_id": "Q1",
-                "terms": {"labels": {}, "descriptions": {}, "aliases": {}},
-                "statements": [
-                    action_api_statement_to_rest(
-                        _item_claim(
-                            "P39",
-                            "Q1$F1C74569-C9D8-4C53-9F2E-7E16F7BC4C81",
-                            "Q30185",
-                            qualifiers={
-                                "P580": [_time_snak("P580", "+2020-01-01T00:00:00Z")],
-                                "P582": [_time_snak("P582", "+2024-01-01T00:00:00Z")],
-                            },
-                        )
-                    )
-                ],
-                "wikipedia_links": [],
-            }
+                "property": {"id": "P582", "data_type": "time"},
+                "value": time_value("+2024-01-01T00:00:00Z"),
+            },
         ]
-
-        _insert_politicians_batch(politicians, db_session)
-
-        # Verify statement created correctly
-        politician = (
-            db_session.query(Politician).filter(Politician.wikidata_id == "Q1").first()
-        )
-        assert politician is not None
-
-        statements = (
-            db_session.query(Statement)
-            .filter(Statement.politician_id == politician.id)
-            .all()
-        )
-
-        assert len(statements) == 1
-        statement = statements[0]
-        assert statement.property_id == "P39"
-        assert statement.entity_id == "Q30185"
-        # Check qualifiers contain start/end dates in REST shape
-        qualifier_property_ids = [
-            qualifier["property"]["id"]
-            for qualifier in statement.document["qualifiers"]
-        ]
-        assert qualifier_property_ids == ["P580", "P582"]  # start date, end date
-
-    def test_import_birthplace(self, db_session):
-        """Test importing a birthplace statement from a Wikidata claim."""
-        # Create location first (statement entity_id references it)
-        create_with_entity(Location, db_session, "Q60", make_terms("New York City"))
-        db_session.flush()
-
-        politicians = [
-            {
-                "wikidata_id": "Q1",
-                "terms": {"labels": {}, "descriptions": {}, "aliases": {}},
-                "statements": [
-                    action_api_statement_to_rest(
-                        _item_claim(
-                            "P19",
-                            "Q1$F1C74569-C9D8-4C53-9F2E-7E16F7BC4C83",
-                            "Q60",
-                        )
-                    )
-                ],
-                "wikipedia_links": [],
-            }
-        ]
-
-        _insert_politicians_batch(politicians, db_session)
-
-        politician = (
-            db_session.query(Politician).filter(Politician.wikidata_id == "Q1").first()
-        )
-        assert politician is not None
-
-        statements = (
-            db_session.query(Statement)
-            .filter(Statement.politician_id == politician.id)
-            .all()
-        )
-
-        assert len(statements) == 1
-        assert statements[0].property_id == "P19"
-        assert statements[0].entity_id == "Q60"
-
-    def test_import_citizenship(self, db_session, sample_country):
-        """Test importing a citizenship statement from a Wikidata claim."""
-        politicians = [
-            {
-                "wikidata_id": "Q1",
-                "terms": {"labels": {}, "descriptions": {}, "aliases": {}},
-                "statements": [
-                    action_api_statement_to_rest(
-                        _item_claim(
-                            "P27",
-                            "Q1$F1C74569-C9D8-4C53-9F2E-7E16F7BC4C84",
-                            "Q30",
-                        )
-                    )
-                ],
-                "wikipedia_links": [],
-            }
-        ]
-
-        _insert_politicians_batch(politicians, db_session)
-
-        politician = (
-            db_session.query(Politician).filter(Politician.wikidata_id == "Q1").first()
-        )
-        assert politician is not None
-
-        statements = (
-            db_session.query(Statement)
-            .filter(Statement.politician_id == politician.id)
-            .all()
-        )
-
-        assert len(statements) == 1
-        assert statements[0].property_id == "P27"
-        assert statements[0].entity_id == "Q30"
-
-    def test_import_all_property_types(self, db_session, sample_country):
-        """Test importing statements for all tracked property types."""
-        # Create required entities
-        create_with_entity(Position, db_session, "Q30185", make_terms("Mayor"))
-        create_with_entity(Location, db_session, "Q60", make_terms("New York City"))
-
-        politicians = [
-            {
-                "wikidata_id": "Q1",
-                "terms": {"labels": {}, "descriptions": {}, "aliases": {}},
-                "statements": [
-                    action_api_statement_to_rest(
-                        _time_claim("P569", "Q1$BIRTH", "+1970-01-01T00:00:00Z")
-                    ),
-                    action_api_statement_to_rest(
-                        _time_claim("P570", "Q1$DEATH", "+2020-01-01T00:00:00Z")
-                    ),
-                    action_api_statement_to_rest(
-                        _item_claim("P39", "Q1$POSITION", "Q30185")
-                    ),
-                    action_api_statement_to_rest(
-                        _item_claim("P19", "Q1$BIRTHPLACE", "Q60")
-                    ),
-                    action_api_statement_to_rest(
-                        _item_claim("P27", "Q1$CITIZENSHIP", "Q30")
-                    ),
-                ],
-                "wikipedia_links": [],
-            }
-        ]
-
-        _insert_politicians_batch(politicians, db_session)
-
-        # Verify all statements created
-        politician = (
-            db_session.query(Politician).filter(Politician.wikidata_id == "Q1").first()
-        )
-        assert politician is not None
-
-        statements = (
-            db_session.query(Statement)
-            .filter(Statement.politician_id == politician.id)
-            .all()
-        )
-
-        assert {statement.property_id for statement in statements} == {
-            "P569",
-            "P570",
-            "P39",
-            "P19",
-            "P27",
-        }
 
     def test_reimport_updates_document(self, db_session, sample_country):
         """Test that re-importing the same statement replaces its document."""

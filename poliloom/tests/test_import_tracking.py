@@ -2,9 +2,8 @@
 
 from datetime import UTC, datetime, timedelta
 
-import orjson
 from click.testing import CliRunner
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -27,12 +26,12 @@ from poliloom.proposals import statement_fact
 from .conftest import create_with_entity, make_terms
 
 
-def _statement_document(statement_id, property_id="P569"):
+def _statement_document(statement_id):
     """Minimal REST statement document for a time-valued statement."""
     return {
         "id": statement_id,
         "rank": "normal",
-        "property": {"id": property_id, "data_type": "time"},
+        "property": {"id": "P569", "data_type": "time"},
         "value": {
             "type": "value",
             "content": {
@@ -45,197 +44,98 @@ def _statement_document(statement_id, property_id="P569"):
     }
 
 
-def _add_statement(session, politician_id, statement_id, property_id="P569"):
-    """Insert a statement via the ORM; the tracking trigger records it."""
+def _add_statement(session, politician_id, statement_id, *, timestamp=None):
+    """Set historical timestamps on INSERT; UPDATE would refresh updated_at."""
     statement = Statement(
         politician_id=politician_id,
-        document=_statement_document(statement_id, property_id),
+        document=_statement_document(statement_id),
+        created_at=timestamp,
+        updated_at=timestamp,
     )
     session.add(statement)
-    session.flush()
     return statement
-
-
-def _add_old_statement(session, politician_id, statement_id, timestamp):
-    """Insert a statement with explicit timestamps via raw SQL.
-
-    The updated_at trigger overwrites UPDATEs, so statements predating a
-    dump must be created with their timestamps set at INSERT time.
-    """
-    session.execute(
-        text(
-            """
-            INSERT INTO statements (id, politician_id, document, created_at, updated_at)
-            VALUES (
-                gen_random_uuid(), :politician_id, CAST(:document AS jsonb),
-                :timestamp, :timestamp
-            )
-        """
-        ),
-        {
-            "politician_id": politician_id,
-            "document": orjson.dumps(_statement_document(statement_id)).decode(),
-            "timestamp": timestamp,
-        },
-    )
-    session.flush()
-
-
-def _add_old_relation(session, parent_id, child_id, statement_id, timestamp):
-    """Insert a relation with explicit timestamps via raw SQL."""
-    session.execute(
-        text(
-            """
-            INSERT INTO wikidata_relations (
-                statement_id, parent_entity_id, child_entity_id, relation_type,
-                created_at, updated_at
-            )
-            VALUES (
-                :statement_id, :parent_id, :child_id, 'SUBCLASS_OF'::relationtype,
-                :timestamp, :timestamp
-            )
-        """
-        ),
-        {
-            "statement_id": statement_id,
-            "parent_id": parent_id,
-            "child_id": child_id,
-            "timestamp": timestamp,
-        },
-    )
-    session.flush()
 
 
 class TestEntityTracking:
     """Test entity tracking triggers."""
 
-    def test_entity_tracking_on_insert(self, db_session: Session):
-        """Test that inserting WikidataEntity records are tracked."""
-        # Clear tracking table first
-
-        # Insert a new entity
-        entity = WikidataEntity(wikidata_id="Q12345")
-        db_session.add(entity)
+    def test_multiple_entities_tracked_on_insert(self, db_session: Session):
+        qids = {"Q111", "Q222", "Q333"}
+        db_session.add_all(WikidataEntity(wikidata_id=qid) for qid in qids)
         db_session.flush()
 
-        # Check that entity was tracked
-        tracked = (
-            db_session.query(CurrentImportEntity).filter_by(entity_id="Q12345").first()
-        )
-        assert tracked is not None
-        assert tracked.entity_id == "Q12345"
+        assert set(db_session.scalars(select(CurrentImportEntity.entity_id))) == qids
 
     def test_entity_tracking_on_update(self, db_session: Session):
-        """Test that updating WikidataEntity records are tracked."""
-        # Clear tracking table first
-
-        # Insert entity first (this will be tracked but we'll clear it)
+        """Updating an existing entity tracks it once, even on repeated updates."""
         entity = WikidataEntity(wikidata_id="Q67890")
         db_session.add(entity)
         db_session.flush()
+        CurrentImportEntity.clear_tracking_table(db_session)
 
-        # Clear tracking to test update separately
+        tracking = db_session.query(CurrentImportEntity).filter_by(entity_id="Q67890")
+        assert tracking.count() == 0
 
-        # Update the entity
-        entity.labels = {"en": "Updated Name"}
-        db_session.flush()
-
-        # Check that update was tracked
-        tracked = (
-            db_session.query(CurrentImportEntity).filter_by(entity_id="Q67890").first()
-        )
-        assert tracked is not None
-        assert tracked.entity_id == "Q67890"
-
-    def test_multiple_entities_tracked(self, db_session: Session):
-        """Test that multiple entities are tracked correctly."""
-        # Clear tracking table first
-
-        # Insert multiple entities
-        entities = [
-            WikidataEntity(wikidata_id="Q111"),
-            WikidataEntity(wikidata_id="Q222"),
-            WikidataEntity(wikidata_id="Q333"),
-        ]
-        for entity in entities:
-            db_session.add(entity)
-        db_session.flush()
-
-        # Check all are tracked
-        tracked_count = db_session.query(CurrentImportEntity).count()
-        assert tracked_count == 3
-
-        tracked_ids = {t.entity_id for t in db_session.query(CurrentImportEntity).all()}
-        assert tracked_ids == {"Q111", "Q222", "Q333"}
-
-    def test_duplicate_entity_tracking_ignored(self, db_session: Session):
-        """Test that duplicate entity tracking is handled gracefully."""
-        # Clear tracking table first
-
-        # Insert same entity multiple times
-        entity = WikidataEntity(wikidata_id="Q555")
-        db_session.add(entity)
-        db_session.flush()
-
-        # Update it multiple times
         entity.labels = {"en": "Updated Once"}
         db_session.flush()
+        assert tracking.count() == 1
+
         entity.labels = {"en": "Updated Twice"}
         db_session.flush()
-
-        # Should only have one tracking record
-        tracked_count = (
-            db_session.query(CurrentImportEntity).filter_by(entity_id="Q555").count()
-        )
-        assert tracked_count == 1
+        assert tracking.count() == 1
 
 
 class TestStatementTracking:
-    """Test statement tracking triggers."""
+    """Test statement and relation tracking triggers."""
 
-    def test_statement_tracking_on_insert(self, db_session: Session):
-        """Test that inserted statements are tracked by generated statement id."""
+    def test_multiple_statements_and_relations_tracked_on_insert(
+        self, db_session: Session
+    ):
         politician = create_with_entity(
-            Politician, db_session, "Q999", make_terms("Test Politician")
+            Politician, db_session, "Q777", make_terms("Test Politician")
+        )
+        db_session.add(WikidataEntity(wikidata_id="Q888"))
+        db_session.flush()
+
+        statement_ids = {"Q777$statement-1", "Q777$statement-2"}
+        db_session.add_all(
+            Statement(
+                politician_id=politician.id, document=_statement_document(statement_id)
+            )
+            for statement_id in statement_ids
+        )
+        db_session.add_all(
+            WikidataRelation(
+                parent_entity_id="Q777",
+                child_entity_id="Q888",
+                relation_type=relation_type,
+                statement_id=statement_id,
+            )
+            for relation_type, statement_id in (
+                (RelationType.INSTANCE_OF, "Q888$instance"),
+                (RelationType.SUBCLASS_OF, "Q888$subclass"),
+            )
         )
         db_session.flush()
 
-        statement_id = "Q999$12345-abcd-4567-8901-123456789abc"
-        _add_statement(db_session, politician.id, statement_id)
-
-        tracked = (
-            db_session.query(CurrentImportStatement)
-            .filter_by(statement_id=statement_id)
-            .first()
+        assert set(db_session.scalars(select(CurrentImportStatement.statement_id))) == (
+            statement_ids | {"Q888$instance", "Q888$subclass"}
         )
-        assert tracked is not None
-        assert tracked.statement_id == statement_id
 
     def test_statement_tracking_on_update(self, db_session: Session):
-        """Test that updating a statement document is tracked."""
         politician = create_with_entity(
             Politician, db_session, "Q998", make_terms("Test Politician")
         )
         db_session.flush()
-
         statement_id = "Q998$update-test-statement-id"
         statement = _add_statement(db_session, politician.id, statement_id)
-
-        # Clear tracking to test update separately
+        db_session.flush()
         CurrentImportStatement.clear_tracking_table(db_session)
+
+        statement.document = {**statement.document, "rank": "preferred"}
         db_session.flush()
 
-        updated_document = dict(statement.document)
-        updated_document["rank"] = "preferred"
-        statement.document = updated_document
-        db_session.flush()
-
-        tracked = (
-            db_session.query(CurrentImportStatement)
-            .filter_by(statement_id=statement_id)
-            .first()
-        )
-        assert tracked is not None
+        assert db_session.get(CurrentImportStatement, statement_id) is not None
 
     def test_statement_tracking_via_upsert_batch(self, db_session: Session):
         """Test that the importer's upsert path tracks statements once."""
@@ -250,66 +150,17 @@ class TestStatementTracking:
             "document": _statement_document(statement_id),
         }
         Statement.upsert_batch(db_session, [row])
-        db_session.flush()
+        assert db_session.get(CurrentImportStatement, statement_id) is not None
 
-        tracked = (
-            db_session.query(CurrentImportStatement)
-            .filter_by(statement_id=statement_id)
-            .first()
-        )
-        assert tracked is not None
-
-        # Re-importing the same statement must not duplicate tracking
         Statement.upsert_batch(db_session, [row])
-        db_session.flush()
-
-        tracked_count = (
-            db_session.query(CurrentImportStatement)
-            .filter_by(statement_id=statement_id)
-            .count()
-        )
-        assert tracked_count == 1
-
-    def test_relation_tracking_on_insert(self, db_session: Session):
-        """Test that WikidataRelation statements are tracked."""
-        # Clear tracking table first
-
-        # Create entities first
-        parent = WikidataEntity(wikidata_id="Q111")
-        child = WikidataEntity(wikidata_id="Q222")
-        db_session.add(parent)
-        db_session.add(child)
-        db_session.flush()
-
-        # Insert a relation with statement_id
-        relation = WikidataRelation(
-            parent_entity_id="Q111",
-            child_entity_id="Q222",
-            relation_type=RelationType.SUBCLASS_OF,
-            statement_id="Q222$87654-dcba-4321-0987-987654321fed",
-        )
-        db_session.add(relation)
-        db_session.flush()
-
-        # Check that statement was tracked
-        tracked = (
-            db_session.query(CurrentImportStatement)
-            .filter_by(statement_id="Q222$87654-dcba-4321-0987-987654321fed")
-            .first()
-        )
-        assert tracked is not None
-        assert tracked.statement_id == "Q222$87654-dcba-4321-0987-987654321fed"
+        assert db_session.query(CurrentImportStatement).count() == 1
 
     def test_relation_tracking_on_update(self, db_session: Session):
-        """Test that updating relations are tracked."""
-        # Create entities first
-        parent = WikidataEntity(wikidata_id="Q333")
-        child = WikidataEntity(wikidata_id="Q444")
-        db_session.add(parent)
-        db_session.add(child)
+        db_session.add_all(
+            [WikidataEntity(wikidata_id="Q333"), WikidataEntity(wikidata_id="Q444")]
+        )
         db_session.flush()
 
-        # Insert relation first
         relation = WikidataRelation(
             parent_entity_id="Q333",
             child_entity_id="Q444",
@@ -318,358 +169,139 @@ class TestStatementTracking:
         )
         db_session.add(relation)
         db_session.flush()
-
-        # Clear tracking to test update separately
         CurrentImportStatement.clear_tracking_table(db_session)
-        db_session.flush()
 
-        # Update the relation
         relation.relation_type = RelationType.INSTANCE_OF
         db_session.flush()
 
-        # Check that update was tracked
-        tracked = (
-            db_session.query(CurrentImportStatement)
-            .filter_by(statement_id="Q444$update-test-statement-id")
-            .first()
-        )
-        assert tracked is not None
-
-    def test_multiple_statements_tracked(self, db_session: Session):
-        """Test that multiple statements and relations are tracked correctly."""
-        politician = create_with_entity(
-            Politician, db_session, "Q777", make_terms("Test Politician")
-        )
-        child = WikidataEntity(wikidata_id="Q888")
-        db_session.add(child)
-        db_session.flush()
-
-        # Create multiple statements
-        _add_statement(db_session, politician.id, "Q777$statement-1")
-        _add_statement(db_session, politician.id, "Q777$statement-2")
-
-        # Create relation
-        relation = WikidataRelation(
-            parent_entity_id="Q777",
-            child_entity_id="Q888",
-            relation_type=RelationType.INSTANCE_OF,
-            statement_id="Q777$relation-1",
-        )
-
-        db_session.add(relation)
-        db_session.flush()
-
-        # Check all are tracked
-        tracked_count = db_session.query(CurrentImportStatement).count()
-        assert tracked_count == 3
-
-        tracked_ids = {
-            t.statement_id for t in db_session.query(CurrentImportStatement).all()
-        }
-        assert tracked_ids == {
-            "Q777$statement-1",
-            "Q777$statement-2",
-            "Q777$relation-1",
-        }
+        assert db_session.get(CurrentImportStatement, relation.statement_id) is not None
 
 
 class TestCleanupFunctionality:
-    """Test cleanup procedures for hard-deleting missing entities."""
+    """Test hard-deletion of missing entities, statements, and relations."""
 
     def test_cleanup_missing_entities_two_dump_validation(self, db_session: Session):
-        """Entities missing from two consecutive dumps are hard-deleted.
-
-        Referencing rows go with them: the politician whose wikidata_id is the
-        doomed entity, and statements pointing at it as a value entity.
-        """
-        # Create two dump records
-        first_dump_timestamp = datetime.now(UTC) - timedelta(hours=2)
-        second_dump_timestamp = datetime.now(UTC) - timedelta(hours=1)
-
-        first_dump = WikidataDump(
-            url="http://example.com/dump1.json.bz2",
-            last_modified=first_dump_timestamp,
-            downloaded_at=first_dump_timestamp,
+        """Only old, untracked entities are deleted, along with referencing rows."""
+        cutoff = datetime.now(UTC) - timedelta(hours=2)
+        old = cutoff - timedelta(hours=1)
+        db_session.add_all(
+            WikidataEntity(wikidata_id=qid, created_at=old, updated_at=old)
+            for qid in ("Q100", "Q200")
         )
-        second_dump = WikidataDump(
-            url="http://example.com/dump2.json.bz2",
-            last_modified=second_dump_timestamp,
-            downloaded_at=second_dump_timestamp,
-        )
-        db_session.add(first_dump)
-        db_session.add(second_dump)
         db_session.flush()
 
-        # Create some entities that predate both dumps
-        # Use raw SQL to insert entities with specific timestamps to avoid SQLAlchemy automatic updates
-        old_timestamp_naive = (datetime.now(UTC) - timedelta(hours=3)).replace(
-            tzinfo=None
-        )
-
-        db_session.execute(
-            text("""
-                INSERT INTO wikidata_entities (wikidata_id, created_at, updated_at)
-                VALUES
-                ('Q100', :old_timestamp, :old_timestamp),
-                ('Q200', :old_timestamp, :old_timestamp),
-                ('Q300', :old_timestamp, :old_timestamp)
-            """),
-            {"old_timestamp": old_timestamp_naive},
-        )
-
-        # A politician lives on doomed Q200; a live politician holds a
-        # position statement pointing at doomed Q200
-        db_session.execute(
-            text("""
-                INSERT INTO politicians (id, wikidata_id)
-                VALUES (gen_random_uuid(), 'Q200')
-            """)
-        )
-        keep_politician = create_with_entity(
+        # A politician lives on doomed Q200; a recent politician holds a
+        # position statement pointing at Q200 as its value entity.
+        db_session.add(Politician(wikidata_id="Q200"))
+        recent_politician = create_with_entity(
             Politician, db_session, "Q400", make_terms("Keep Politician")
         )
         db_session.flush()
-        db_session.execute(
-            text("""
-                INSERT INTO statements (id, politician_id, document, created_at, updated_at)
-                VALUES (
-                    gen_random_uuid(), :politician_id,
-                    CAST(:document AS jsonb), :old_timestamp, :old_timestamp
-                )
-            """),
-            {
-                "politician_id": keep_politician.id,
-                "document": orjson.dumps(
-                    {
-                        "id": "Q400$p39-doomed",
-                        "rank": "normal",
-                        "property": {"id": "P39", "data_type": "wikibase-item"},
-                        "value": {"type": "value", "content": "Q200"},
-                        "qualifiers": [],
-                    }
-                ).decode(),
-                "old_timestamp": old_timestamp_naive,
-            },
-        )
-        db_session.flush()
+        statement_id = "Q400$p39-doomed"
+        document = {
+            "id": statement_id,
+            "rank": "normal",
+            "property": {"id": "P39", "data_type": "wikibase-item"},
+            "value": {"type": "value", "content": "Q200"},
+            "qualifiers": [],
+        }
+        db_session.add(Statement(politician_id=recent_politician.id, document=document))
 
-        # Edit actions target the statement that dies with entity Q200
-        doomed_statement = (
-            db_session.query(Statement)
-            .filter_by(wikidata_statement_id="Q400$p39-doomed")
-            .one()
-        )
-        before = statement_fact(doomed_statement.document)
+        before = statement_fact(document)
         pending_edit = Action(
-            politician_id=keep_politician.id,
-            target_wikidata_statement_id=doomed_statement.wikidata_statement_id,
+            politician_id=recent_politician.id,
+            target_wikidata_statement_id=statement_id,
             before=before,
             after=before,
         )
         decided_edit = Action(
-            politician_id=keep_politician.id,
-            target_wikidata_statement_id=doomed_statement.wikidata_statement_id,
+            politician_id=recent_politician.id,
+            target_wikidata_statement_id=statement_id,
             before=before,
             after=before,
-            applied_wikidata_statement_id=doomed_statement.wikidata_statement_id,
+            applied_wikidata_statement_id=statement_id,
             is_accepted=True,
         )
         db_session.add_all([pending_edit, decided_edit])
         db_session.flush()
 
-        # Clear tracking table (simulating fresh import)
         CurrentImportEntity.clear_tracking_table(db_session)
+        # Seed old Q100 as seen without refreshing its updated_at via upsert.
+        db_session.add(CurrentImportEntity(entity_id="Q100"))
         db_session.flush()
 
-        # Simulate that only entity1 was seen during current import
-        # Use upsert to trigger the tracking mechanism
-        entity1_data = [{"wikidata_id": "Q100", "labels": {"en": "Keep Entity"}}]
-        WikidataEntity.upsert_batch(db_session, entity1_data)
-        db_session.flush()
+        deleted_count = CurrentImportEntity.cleanup_missing(db_session, cutoff)
 
-        # Note: entity1's timestamp will be updated by the upsert, which is realistic -
-        # entities seen in the current dump would have recent timestamps
-
-        # Run cleanup with first dump timestamp (entities older than this will be deleted)
-        deleted_count = CurrentImportEntity.cleanup_missing(
-            db_session, first_dump_timestamp
-        )
-        db_session.flush()
-
-        # Check results - only entities older than first dump should be deleted
-        assert deleted_count == 2  # entity2 and entity3
-
-        # Doomed entities are gone; the keep politician's entity survives on age
-        remaining = {
-            row[0]
-            for row in db_session.execute(
-                text("SELECT wikidata_id FROM wikidata_entities")
-            )
+        assert deleted_count == 1
+        assert set(db_session.scalars(select(WikidataEntity.wikidata_id))) == {
+            "Q100",
+            "Q400",
         }
-        assert remaining == {"Q100", "Q400"}
-
-        # The politician on Q200 went with its entity; the keep politician stays
-        remaining_politicians = {
-            row[0]
-            for row in db_session.execute(text("SELECT wikidata_id FROM politicians"))
-        }
-        assert remaining_politicians == {"Q400"}
-
-        # The statement pointing at Q200 as a value entity went with it
-        remaining_statements = {
-            row[0]
-            for row in db_session.execute(
-                text("SELECT wikidata_statement_id FROM statements")
-            )
-        }
-        assert remaining_statements == set()
+        assert db_session.scalars(select(Politician.wikidata_id)).all() == ["Q400"]
+        assert db_session.scalars(select(Statement.wikidata_statement_id)).all() == []
 
         # The pending edit died with its target; the decided edit keeps
         # its target and result.
         db_session.expire_all()
-        actions = db_session.query(Action).order_by(Action.created_at).all()
-        assert [a.id for a in actions] == [decided_edit.id]
-        assert actions[0].target_wikidata_statement_id == "Q400$p39-doomed"
-        assert actions[0].applied_wikidata_statement_id == "Q400$p39-doomed"
-
-    def test_cleanup_with_very_old_cutoff_deletes_nothing(self, db_session: Session):
-        """Test that cleanup with very old cutoff timestamp deletes nothing."""
-        # Create some entities
-        entity1 = WikidataEntity(wikidata_id="Q100")
-        entity2 = WikidataEntity(wikidata_id="Q200")
-        db_session.add(entity1)
-        db_session.add(entity2)
-        db_session.flush()
-
-        # Clear tracking table
-        CurrentImportEntity.clear_tracking_table(db_session)
-        db_session.flush()
-
-        # Don't track any entities (simulating none seen in import)
-
-        # Run cleanup with very old cutoff (all entities are newer than this)
-        very_old_timestamp = datetime.now(UTC) - timedelta(days=365)
-        deleted_count = CurrentImportEntity.cleanup_missing(
-            db_session, very_old_timestamp
-        )
-        db_session.flush()
-
-        # Should delete nothing since entities are newer than cutoff
-        assert deleted_count == 0
-
-        # Verify no entities were deleted
-        entity1_fresh = (
-            db_session.query(WikidataEntity).filter_by(wikidata_id="Q100").first()
-        )
-        entity2_fresh = (
-            db_session.query(WikidataEntity).filter_by(wikidata_id="Q200").first()
-        )
-
-        assert entity1_fresh is not None
-        assert entity2_fresh is not None
+        action = db_session.scalars(select(Action)).one()
+        assert action.id == decided_edit.id
+        assert action.target_wikidata_statement_id == statement_id
+        assert action.applied_wikidata_statement_id == statement_id
 
     def test_cleanup_missing_statements_two_dump_validation(self, db_session: Session):
-        """Test statement and relation cleanup with two-dump validation.
-
-        Statements missing from the current dump AND older than the previous
-        dump are hard-deleted; tracked statements and statements newer than
-        the previous dump are kept.
-        """
-        # Create two dump records
-        first_dump_timestamp = datetime.now(UTC) - timedelta(hours=2)
-        second_dump_timestamp = datetime.now(UTC) - timedelta(hours=1)
-
-        first_dump = WikidataDump(
-            url="http://example.com/dump1.json.bz2",
-            last_modified=first_dump_timestamp,
-            downloaded_at=first_dump_timestamp,
-        )
-        second_dump = WikidataDump(
-            url="http://example.com/dump2.json.bz2",
-            last_modified=second_dump_timestamp,
-            downloaded_at=second_dump_timestamp,
-        )
-        db_session.add(first_dump)
-        db_session.add(second_dump)
-        db_session.flush()
-
+        """Tracked or recent statements and relations survive cleanup."""
+        cutoff = datetime.now(UTC) - timedelta(hours=2)
+        old = cutoff - timedelta(hours=1)
+        recent = cutoff + timedelta(hours=1)
         politician = create_with_entity(
             Politician, db_session, "Q600", make_terms("Test Politician")
         )
+        db_session.add_all(
+            [WikidataEntity(wikidata_id="Q601"), WikidataEntity(wikidata_id="Q602")]
+        )
         db_session.flush()
 
-        parent = WikidataEntity(wikidata_id="Q601")
-        child = WikidataEntity(wikidata_id="Q602")
-        db_session.add(parent)
-        db_session.add(child)
+        for suffix, timestamp in (
+            ("missing", old),
+            ("tracked", old),
+            ("recent", recent),
+        ):
+            _add_statement(
+                db_session, politician.id, f"Q600${suffix}", timestamp=timestamp
+            )
+            db_session.add(
+                WikidataRelation(
+                    parent_entity_id="Q601",
+                    child_entity_id="Q602",
+                    relation_type=RelationType.SUBCLASS_OF,
+                    statement_id=f"Q602${suffix}",
+                    created_at=timestamp,
+                    updated_at=timestamp,
+                )
+            )
         db_session.flush()
 
-        # Statements predating both dumps (from a previous import)
-        old_timestamp_naive = (datetime.now(UTC) - timedelta(hours=3)).replace(
-            tzinfo=None
-        )
-        _add_old_statement(
-            db_session, politician.id, "Q600$delete-me", old_timestamp_naive
-        )
-        _add_old_statement(
-            db_session, politician.id, "Q600$keep-tracked", old_timestamp_naive
-        )
-        # A relation predating both dumps and not seen in the current import
-        _add_old_relation(
-            db_session, "Q601", "Q602", "Q602$delete-relation", old_timestamp_naive
-        )
-        # A statement newer than the previous dump but not tracked
-        # (added after the previous dump was taken)
-        _add_statement(db_session, politician.id, "Q600$keep-recent")
-
-        # Fresh import: only Q600$keep-tracked is seen again
         CurrentImportStatement.clear_tracking_table(db_session)
-        db_session.flush()
-        Statement.upsert_batch(
-            db_session,
+        # Track the old survivors directly: upserts would make them recent.
+        db_session.add_all(
             [
-                {
-                    "politician_id": politician.id,
-                    "document": _statement_document("Q600$keep-tracked"),
-                }
-            ],
+                CurrentImportStatement(statement_id="Q600$tracked"),
+                CurrentImportStatement(statement_id="Q602$tracked"),
+            ]
         )
         db_session.flush()
 
-        result = CurrentImportStatement.cleanup_missing(
-            db_session, first_dump_timestamp
-        )
-        db_session.flush()
+        result = CurrentImportStatement.cleanup_missing(db_session, cutoff)
 
-        # The old untracked statement and relation are deleted
-        assert result["statements_deleted"] == 1
-        assert result["relations_deleted"] == 1
-
-        delete_me = (
-            db_session.query(Statement)
-            .filter_by(wikidata_statement_id="Q600$delete-me")
-            .first()
-        )
-        keep_tracked = (
-            db_session.query(Statement)
-            .filter_by(wikidata_statement_id="Q600$keep-tracked")
-            .first()
-        )
-        keep_recent = (
-            db_session.query(Statement)
-            .filter_by(wikidata_statement_id="Q600$keep-recent")
-            .first()
-        )
-        relation_fresh = (
-            db_session.query(WikidataRelation)
-            .filter_by(statement_id="Q602$delete-relation")
-            .first()
-        )
-
-        assert delete_me is None  # old and missing from dump
-        assert keep_tracked is not None  # seen in current import
-        assert keep_recent is not None  # newer than previous dump
-        assert relation_fresh is None  # old and missing from dump
+        assert result == {"statements_deleted": 1, "relations_deleted": 1}
+        assert set(db_session.scalars(select(Statement.wikidata_statement_id))) == {
+            "Q600$tracked",
+            "Q600$recent",
+        }
+        assert set(db_session.scalars(select(WikidataRelation.statement_id))) == {
+            "Q602$tracked",
+            "Q602$recent",
+        }
 
     def test_cleanup_deletes_pending_edit_actions_with_doomed_statements(
         self, db_session: Session
@@ -681,50 +313,36 @@ class TestCleanupFunctionality:
         )
         db_session.flush()
 
-        old_timestamp_naive = (datetime.now(UTC) - timedelta(hours=3)).replace(
-            tzinfo=None
-        )
-        _add_old_statement(
-            db_session, politician.id, "Q610$delete-me", old_timestamp_naive
-        )
-        doomed = (
-            db_session.query(Statement)
-            .filter_by(wikidata_statement_id="Q610$delete-me")
-            .one()
-        )
+        old = datetime.now(UTC) - timedelta(hours=3)
+        statement_id = "Q610$delete-me"
+        doomed = _add_statement(db_session, politician.id, statement_id, timestamp=old)
         before = statement_fact(doomed.document)
         pending_edit = Action(
             politician_id=politician.id,
-            target_wikidata_statement_id=doomed.wikidata_statement_id,
+            target_wikidata_statement_id=statement_id,
             before=before,
             after=before,
         )
         decided_edit = Action(
             politician_id=politician.id,
-            target_wikidata_statement_id=doomed.wikidata_statement_id,
+            target_wikidata_statement_id=statement_id,
             before=before,
             after=before,
-            applied_wikidata_statement_id=doomed.wikidata_statement_id,
+            applied_wikidata_statement_id=statement_id,
             is_accepted=True,
         )
         db_session.add_all([pending_edit, decided_edit])
         db_session.flush()
-
         CurrentImportStatement.clear_tracking_table(db_session)
-        db_session.flush()
 
         result = CurrentImportStatement.cleanup_missing(db_session, datetime.now(UTC))
-        db_session.flush()
-
         assert result["statements_deleted"] == 1
 
-        # Raw-SQL cleanup bypasses the identity map
         db_session.expire_all()
-
-        actions = db_session.query(Action).order_by(Action.created_at).all()
-        assert [a.id for a in actions] == [decided_edit.id]
-        assert actions[0].target_wikidata_statement_id == "Q610$delete-me"
-        assert actions[0].applied_wikidata_statement_id == "Q610$delete-me"
+        action = db_session.scalars(select(Action)).one()
+        assert action.id == decided_edit.id
+        assert action.target_wikidata_statement_id == statement_id
+        assert action.applied_wikidata_statement_id == statement_id
 
     def test_reimport_after_cleanup_reinserts_statement(self, db_session: Session):
         """Regression: a statement deleted by cleanup is re-inserted when it
@@ -735,18 +353,13 @@ class TestCleanupFunctionality:
         )
         db_session.flush()
 
-        old_timestamp_naive = (datetime.now(UTC) - timedelta(hours=3)).replace(
-            tzinfo=None
-        )
-        _add_old_statement(
-            db_session, politician.id, "Q620$resurrect", old_timestamp_naive
-        )
+        old = datetime.now(UTC) - timedelta(hours=3)
+        _add_statement(db_session, politician.id, "Q620$resurrect", timestamp=old)
+        db_session.flush()
 
         # Statement is missing from the current dump and older than the cutoff
         CurrentImportStatement.clear_tracking_table(db_session)
-        db_session.flush()
         result = CurrentImportStatement.cleanup_missing(db_session, datetime.now(UTC))
-        db_session.flush()
         assert result["statements_deleted"] == 1
         assert (
             db_session.query(Statement)
@@ -774,169 +387,72 @@ class TestCleanupFunctionality:
         )
         assert fresh.politician_id == politician.id
 
-    def test_cleanup_statements_with_very_old_cutoff_deletes_nothing(
-        self, db_session: Session
-    ):
-        """Test that statement cleanup with very old cutoff timestamp deletes nothing."""
-        politician = create_with_entity(
-            Politician, db_session, "Q601", make_terms("Test Politician")
-        )
-        db_session.flush()
-
-        _add_statement(db_session, politician.id, "Q601$test-statement")
-
-        # Clear tracking table (simulating none seen in import)
-        CurrentImportStatement.clear_tracking_table(db_session)
-        db_session.flush()
-
-        # Run cleanup with very old cutoff (all statements are newer than this)
-        very_old_timestamp = datetime.now(UTC) - timedelta(days=365)
-        result = CurrentImportStatement.cleanup_missing(db_session, very_old_timestamp)
-        db_session.flush()
-
-        # Should delete nothing since statements are newer than cutoff
-        assert result["statements_deleted"] == 0
-        assert result["relations_deleted"] == 0
-
-        # Verify no statements were deleted
-        statement_fresh = (
-            db_session.query(Statement)
-            .filter_by(wikidata_statement_id="Q601$test-statement")
-            .first()
-        )
-        assert statement_fresh is not None
-
-    def test_clear_tracking_tables(self, db_session: Session):
-        """Test that individual tracking tables are cleared properly."""
-        # Create entities and statements (triggers will automatically track them)
-        entity = WikidataEntity(wikidata_id="Q123")
-        db_session.add(entity)
-        db_session.flush()
-
-        politician = create_with_entity(
-            Politician, db_session, "Q456", make_terms("Test Politician")
-        )
-        db_session.flush()
-
-        _add_statement(db_session, politician.id, "Q456$test-statement")
-
-        # Verify triggers populated tracking tables
-        assert (
-            db_session.query(CurrentImportEntity).count() >= 2
-        )  # Q123 and Q456 entities
-        assert db_session.query(CurrentImportStatement).count() >= 1  # statement
-
-        # Clear tables
-        CurrentImportEntity.clear_tracking_table(db_session)
-        CurrentImportStatement.clear_tracking_table(db_session)
-        db_session.flush()
-
-        # Verify tables are empty
-        assert db_session.query(CurrentImportEntity).count() == 0
-        assert db_session.query(CurrentImportStatement).count() == 0
-
 
 class TestIntegrationWorkflow:
     """Test full import workflow integration."""
 
     def test_full_import_cleanup_workflow(self, db_session: Session, monkeypatch):
-        """Test complete workflow: clear -> import -> cleanup -> clear."""
-        # Step 1: Clear tracking tables (start of import)
-        CurrentImportEntity.clear_tracking_table(db_session)
-        CurrentImportStatement.clear_tracking_table(db_session)
-        db_session.flush()
-
-        # Step 2: Create data from a previous import. Old rows are inserted
-        # with raw SQL because the updated_at trigger overwrites UPDATEs.
-        old_timestamp_naive = (datetime.now(UTC) - timedelta(hours=3)).replace(
-            tzinfo=None
+        """Clean up against the previous dump and clear both tracking tables."""
+        current = datetime.now(UTC) - timedelta(hours=1)
+        previous = current - timedelta(hours=1)
+        old = previous - timedelta(hours=1)
+        # Q704 is absent from the current dump but newer than the previous one.
+        between_dumps = previous + timedelta(minutes=30)
+        db_session.add_all(
+            [
+                WikidataDump(url="previous", last_modified=previous),
+                WikidataDump(url="current", last_modified=current),
+                WikidataEntity(wikidata_id="Q701", created_at=old, updated_at=old),
+                WikidataEntity(wikidata_id="Q702", created_at=old, updated_at=old),
+                WikidataEntity(
+                    wikidata_id="Q704",
+                    created_at=between_dumps,
+                    updated_at=between_dumps,
+                ),
+            ]
         )
-        db_session.execute(
-            text(
-                """
-                INSERT INTO wikidata_entities (wikidata_id, created_at, updated_at)
-                VALUES
-                ('Q_old', :old_timestamp, :old_timestamp),
-                ('Q_keep', :old_timestamp, :old_timestamp)
-            """
-            ),
-            {"old_timestamp": old_timestamp_naive},
-        )
-        db_session.flush()
-
         politician = create_with_entity(
-            Politician, db_session, "Q_pol", make_terms("Test Politician")
+            Politician, db_session, "Q703", make_terms("Test Politician")
         )
         db_session.flush()
+        _add_statement(db_session, politician.id, "Q703$old", timestamp=old)
+        _add_statement(db_session, politician.id, "Q703$keep", timestamp=old)
+        db_session.flush()
 
-        # Statements predating the first dump
-        first_dump_timestamp = datetime.now(UTC) - timedelta(hours=2)
-        _add_old_statement(
-            db_session, politician.id, "Q_pol$old_stmt", old_timestamp_naive
-        )
-        _add_old_statement(
-            db_session, politician.id, "Q_pol$keep_stmt", old_timestamp_naive
-        )
-
-        # Step 3: Clear tracking (fresh import start)
+        # Fresh import: some existing rows are seen again and a new statement appears.
         CurrentImportEntity.clear_tracking_table(db_session)
         CurrentImportStatement.clear_tracking_table(db_session)
-        db_session.flush()
-
-        # Step 4: Simulate the current import - only some data is seen again
-        # (upserts fire the tracking triggers and refresh updated_at)
-        keep_entity = (
-            db_session.query(WikidataEntity).filter_by(wikidata_id="Q_keep").one()
+        WikidataEntity.upsert_batch(
+            db_session,
+            [
+                {"wikidata_id": "Q702", **make_terms("Keep Entity (updated)")},
+                {"wikidata_id": "Q703", **make_terms("Test Politician (updated)")},
+            ],
         )
-        keep_entity.labels = {"en": "Keep Entity (updated)"}
-        db_session.flush()
-
-        politician.wikidata_entity.labels = {"en": "Test Politician (updated)"}
-        db_session.flush()
-
         Statement.upsert_batch(
             db_session,
             [
                 {
                     "politician_id": politician.id,
-                    "document": _statement_document("Q_pol$keep_stmt"),
-                },
-                {
-                    "politician_id": politician.id,
-                    "document": _statement_document("Q_pol$import_stmt"),
-                },
+                    "document": _statement_document(statement_id),
+                }
+                for statement_id in ("Q703$keep", "Q703$new")
             ],
         )
-        db_session.flush()
 
-        db_session.add_all(
-            [
-                WikidataDump(url="previous", last_modified=first_dump_timestamp),
-                WikidataDump(url="current", last_modified=datetime.now(UTC)),
-            ]
-        )
-        db_session.flush()
         monkeypatch.setattr(cli, "get_engine", db_session.connection)
         result = CliRunner().invoke(cli.main, ["garbage-collect"])
         assert result.exit_code == 0, result.output
 
-        remaining_entities = {
-            row[0]
-            for row in db_session.execute(
-                text("SELECT wikidata_id FROM wikidata_entities")
-            )
+        assert set(db_session.scalars(select(WikidataEntity.wikidata_id))) == {
+            "Q702",
+            "Q703",
+            "Q704",
         }
-        assert remaining_entities == {"Q_keep", "Q_pol"}
-
-        remaining_statements = {
-            row[0]
-            for row in db_session.execute(
-                text("SELECT wikidata_statement_id FROM statements")
-            )
+        assert set(db_session.scalars(select(Statement.wikidata_statement_id))) == {
+            "Q703$keep",
+            "Q703$new",
         }
-        assert remaining_statements == {"Q_pol$keep_stmt", "Q_pol$import_stmt"}
-
-        # Verify tracking tables are empty
         assert db_session.query(CurrentImportEntity).count() == 0
         assert db_session.query(CurrentImportStatement).count() == 0
 
@@ -972,72 +488,40 @@ class TestIntegrationWorkflow:
         assert db_session.get(CurrentImportStatement, "Q2$tracked") is not None
 
     def test_first_import_only_clears_tracking(self, db_session, monkeypatch):
-        db_session.add(WikidataDump(url="first", last_modified=datetime.now(UTC)))
-        db_session.add(WikidataEntity(wikidata_id="Q1"))
-        db_session.add(CurrentImportStatement(statement_id="Q1$tracked"))
+        now = datetime.now(UTC)
+        old = now - timedelta(days=1)
+        politician = Politician(wikidata_id="Q1")
+        db_session.add_all(
+            [
+                WikidataDump(url="first", last_modified=now),
+                WikidataEntity(wikidata_id="Q1", created_at=old, updated_at=old),
+                politician,
+            ]
+        )
         db_session.flush()
+        _add_statement(db_session, politician.id, "Q1$old", timestamp=old)
+        db_session.flush()
+        CurrentImportEntity.clear_tracking_table(db_session)
+        CurrentImportStatement.clear_tracking_table(db_session)
+
+        db_session.add(WikidataEntity(wikidata_id="Q2"))
+        _add_statement(db_session, politician.id, "Q1$tracked")
+        db_session.flush()
+
         monkeypatch.setattr(cli, "get_engine", db_session.connection)
         result = CliRunner().invoke(cli.main, ["garbage-collect"])
 
         assert result.exit_code == 0, result.output
-        assert db_session.get(WikidataEntity, "Q1") is not None
+        assert set(db_session.scalars(select(WikidataEntity.wikidata_id))) == {
+            "Q1",
+            "Q2",
+        }
+        assert set(db_session.scalars(select(Statement.wikidata_statement_id))) == {
+            "Q1$old",
+            "Q1$tracked",
+        }
         assert db_session.query(CurrentImportEntity).count() == 0
         assert db_session.query(CurrentImportStatement).count() == 0
-
-    def test_statement_in_current_dump_not_deleted_two_dump_validation(
-        self, db_session: Session
-    ):
-        """Test that statements in current dump are preserved with two-dump validation."""
-        # Create dump records for two-dump validation
-        first_dump_timestamp = datetime.now(UTC) - timedelta(hours=2)
-        current_dump_timestamp = datetime.now(UTC) - timedelta(hours=1)
-
-        first_dump = WikidataDump(
-            url="http://example.com/dump1.json.bz2",
-            last_modified=first_dump_timestamp,
-            downloaded_at=first_dump_timestamp,
-        )
-        current_dump = WikidataDump(
-            url="http://example.com/dump2.json.bz2",
-            last_modified=current_dump_timestamp,
-            downloaded_at=current_dump_timestamp,
-        )
-        db_session.add(first_dump)
-        db_session.add(current_dump)
-        db_session.flush()
-
-        # Create a politician
-        politician = create_with_entity(
-            Politician,
-            db_session,
-            "Q_politician_in_dump",
-            make_terms("Politician with Statement in Dump"),
-        )
-        db_session.flush()
-
-        # Create a statement that exists in current dump (tracked)
-        _add_statement(db_session, politician.id, "Q_politician_in_dump$in_dump_stmt")
-
-        # Statement is automatically tracked by database trigger
-
-        # Run cleanup with current dump timestamp
-        results = CurrentImportStatement.cleanup_missing(
-            db_session, current_dump_timestamp
-        )
-        db_session.flush()
-
-        # Verify statement was kept (it's in the current import)
-        fresh_statement = (
-            db_session.query(Statement)
-            .filter_by(wikidata_statement_id="Q_politician_in_dump$in_dump_stmt")
-            .first()
-        )
-
-        assert fresh_statement is not None
-        assert results["statements_deleted"] == 0  # No deletions should occur
-
-        # With two-dump validation, we only delete items missing from current dump
-        # AND older than previous dump, so statements in current dump are safe
 
 
 class TestWikidataDumpDownloadManagement:
