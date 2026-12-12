@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation'
 import { Box } from '@/components/ui/Box'
 import { Button } from '@/components/ui/Button'
 import { Footer } from '@/components/ui/Footer'
-import { Toggle } from '@/components/ui/Toggle'
 import { MultiSelect, MultiSelectOption } from '@/components/entity/MultiSelect'
 import { useSettings } from '@/contexts/SettingsContext'
 import { useFilters } from '@/contexts/FilterContext'
@@ -33,20 +32,13 @@ export function HomeContent({
   initialEmptyResult = false,
 }: HomeContentProps) {
   const router = useRouter()
-  const { settings, patch } = useSettings()
+  const { settings } = useSettings()
   const { languageQids, countryQids, setLanguages, setCountries } = useFilters()
   const { claimAndNavigate, isClaiming } = useClaimPolitician()
   const [emptyResult, setEmptyResult] = useState(initialEmptyResult)
   const labelLanguages = useLabelLanguages()
 
-  // Default tutorial completion to true when unauthenticated so we don't flash
-  // a "Start Tutorial" CTA before redirect.
-  const hasCompletedBasicTutorial = settings?.basic_tutorial_completed ?? true
-  const hasCompletedAdvancedTutorial = settings?.advanced_tutorial_completed ?? true
-  const isAdvancedMode = settings?.advanced_mode ?? false
-
-  const needsTutorial = !hasCompletedBasicTutorial
-  const needsAdvancedTutorial = isAdvancedMode && !hasCompletedAdvancedTutorial
+  const needsTutorial = settings?.tutorial_completed === false
 
   const startSession = async () => {
     const qid = await claimAndNavigate()
@@ -60,8 +52,6 @@ export function HomeContent({
   }
   if (needsTutorial) {
     cta = { href: '/tutorial', text: 'Start Tutorial' }
-  } else if (needsAdvancedTutorial) {
-    cta = { href: '/tutorial', text: 'Start Advanced Tutorial' }
   }
 
   const changeLanguages = (qids: string[]) => {
@@ -142,22 +132,6 @@ export function HomeContent({
             >
               {cta.text}
             </Button>
-          </div>
-
-          {/* Advanced Mode Toggle */}
-          <div className="mt-6 pt-6 border-t border-border-muted">
-            <label className="flex items-center gap-3 text-sm text-foreground-tertiary cursor-pointer">
-              <Toggle
-                checked={isAdvancedMode}
-                onChange={(e) => patch({ advanced_mode: e.target.checked })}
-              />
-              <span>
-                Advanced mode{' '}
-                <span className="text-foreground-subtle">
-                  — unlocks an additional tutorial covering proposed edits to existing statements
-                </span>
-              </span>
-            </label>
           </div>
         </Box>
       </div>

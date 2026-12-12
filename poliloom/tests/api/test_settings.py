@@ -14,64 +14,26 @@ class TestGetSettings:
     def test_returns_defaults_without_creating_row(self, client, db_session, mock_auth):
         response = client.get("/settings", headers=mock_auth)
         assert response.status_code == 200
-        body = response.json()
-        assert body == {
-            "advanced_mode": False,
-            "basic_tutorial_completed": False,
-            "advanced_tutorial_completed": False,
-        }
+        assert response.json() == {"tutorial_completed": False}
         assert db_session.get(UserSettings, USER_ID) is None
-
-    def test_returns_persisted_values(self, client, db_session, mock_auth):
-        db_session.add(UserSettings(user_id=USER_ID, advanced_mode=True))
-        db_session.commit()
-
-        response = client.get("/settings", headers=mock_auth)
-        assert response.status_code == 200
-        assert response.json() == {
-            "advanced_mode": True,
-            "basic_tutorial_completed": False,
-            "advanced_tutorial_completed": False,
-        }
 
 
 class TestPatchSettings:
-    def test_creates_row_on_first_patch(self, client, db_session, mock_auth):
-        response = client.patch("/settings", headers=mock_auth, json={})
-        assert response.status_code == 200
-
-        settings = db_session.get(UserSettings, USER_ID)
-        assert settings is not None
-        assert settings.advanced_mode is False
-
-    def test_partial_update_leaves_others_default(self, client, db_session, mock_auth):
+    def test_persists_completion(self, client, db_session, mock_auth):
         response = client.patch(
-            "/settings",
-            headers=mock_auth,
-            json={"basic_tutorial_completed": True},
+            "/settings", headers=mock_auth, json={"tutorial_completed": True}
         )
         assert response.status_code == 200
+        assert response.json() == {"tutorial_completed": True}
+        assert db_session.get(UserSettings, USER_ID).tutorial_completed is True
+        assert client.get("/settings", headers=mock_auth).json() == response.json()
 
-        body = response.json()
-        assert body["basic_tutorial_completed"] is True
-        assert body["advanced_mode"] is False
-        assert body["advanced_tutorial_completed"] is False
-
-    def test_subsequent_patch_preserves_existing_fields(
+    def test_updates_existing_settings_without_resetting_omitted_fields(
         self, client, db_session, mock_auth
     ):
-        client.patch(
-            "/settings",
-            headers=mock_auth,
-            json={"advanced_mode": True},
-        )
-        response = client.patch(
-            "/settings",
-            headers=mock_auth,
-            json={"basic_tutorial_completed": True},
-        )
+        db_session.add(UserSettings(user_id=USER_ID, tutorial_completed=False))
+        db_session.commit()
+        client.patch("/settings", headers=mock_auth, json={"tutorial_completed": True})
+        response = client.patch("/settings", headers=mock_auth, json={})
         assert response.status_code == 200
-
-        body = response.json()
-        assert body["advanced_mode"] is True
-        assert body["basic_tutorial_completed"] is True
+        assert response.json() == {"tutorial_completed": True}

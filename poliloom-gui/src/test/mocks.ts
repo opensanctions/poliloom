@@ -75,9 +75,7 @@ vi.mock('@/contexts/LabelLanguageContext', async (importOriginal) => {
 // --- Default return values ---
 
 export const defaultSettings: UserSettings = {
-  advanced_mode: false,
-  basic_tutorial_completed: true,
-  advanced_tutorial_completed: true,
+  tutorial_completed: true,
 }
 
 export const defaultSettingsContext = {

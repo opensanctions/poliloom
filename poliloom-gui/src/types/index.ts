@@ -67,9 +67,7 @@ export interface PatchActionsResponse {
 }
 
 export interface UserSettings {
-  advanced_mode: boolean
-  basic_tutorial_completed: boolean
-  advanced_tutorial_completed: boolean
+  tutorial_completed: boolean
 }
 
 export interface DecisionTimeseriesPoint {

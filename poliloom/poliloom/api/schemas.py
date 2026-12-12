@@ -197,9 +197,7 @@ class EntitySearchResponse(BaseModel):
 class UserSettingsResponse(BaseModel):
     """User settings (typed booleans) for GET /settings."""
 
-    advanced_mode: bool = False
-    basic_tutorial_completed: bool = False
-    advanced_tutorial_completed: bool = False
+    tutorial_completed: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -207,6 +205,4 @@ class UserSettingsResponse(BaseModel):
 class UserSettingsPatch(BaseModel):
     """Partial settings update body for PATCH /settings."""
 
-    advanced_mode: bool | None = None
-    basic_tutorial_completed: bool | None = None
-    advanced_tutorial_completed: bool | None = None
+    tutorial_completed: bool = False

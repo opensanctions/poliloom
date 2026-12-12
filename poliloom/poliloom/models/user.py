@@ -11,10 +11,4 @@ class UserSettings(Base, TimestampMixin):
     __tablename__ = "user_settings"
 
     user_id = Column(String, primary_key=True)
-    advanced_mode = Column(Boolean, nullable=False, server_default=text("false"))
-    basic_tutorial_completed = Column(
-        Boolean, nullable=False, server_default=text("false")
-    )
-    advanced_tutorial_completed = Column(
-        Boolean, nullable=False, server_default=text("false")
-    )
+    tutorial_completed = Column(Boolean, nullable=False, server_default=text("false"))

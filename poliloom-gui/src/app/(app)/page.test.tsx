@@ -6,7 +6,6 @@ import {
   mockRouterReplace,
   mockFetch,
   defaultSettingsContext,
-  defaultSettings,
   defaultFiltersContext,
   mockSetLanguages,
   mockUseFilters,
@@ -31,9 +30,7 @@ beforeEach(() => {
   mockUseSettings.mockReturnValue({
     ...defaultSettingsContext,
     settings: {
-      ...defaultSettings,
-      basic_tutorial_completed: false,
-      advanced_tutorial_completed: false,
+      tutorial_completed: false,
     },
   })
 })
@@ -158,85 +155,20 @@ describe('Home Page (Filter Selection)', () => {
     expect(screen.getByText('Which countries are you interested in?')).toBeInTheDocument()
   })
 
-  it('shows Start Tutorial button when tutorial not completed', async () => {
-    await act(async () => {
-      render(<HomeContent languages={[]} countries={[]} />)
-    })
-
-    await waitFor(() => {
-      expect(screen.getByText('Start Tutorial')).toBeInTheDocument()
-    })
+  it('offers the tutorial before the first session', () => {
+    render(<HomeContent languages={[]} countries={[]} />)
+    expect(screen.getByRole('link', { name: 'Start Tutorial' })).toHaveAttribute(
+      'href',
+      '/tutorial',
+    )
+    expect(screen.queryByRole('button', { name: 'Start Your Session' })).not.toBeInTheDocument()
   })
 
-  it('shows Begin Review Session button when basic tutorial completed in basic mode', async () => {
-    mockUseSettings.mockReturnValue({
-      ...defaultSettingsContext,
-      settings: {
-        ...defaultSettings,
-        advanced_tutorial_completed: false,
-      },
-    })
-
-    await act(async () => {
-      render(<HomeContent languages={[]} countries={[]} />)
-    })
-
-    await waitFor(() => {
-      expect(screen.getByText('Start Your Session')).toBeInTheDocument()
-    })
-  })
-
-  it('shows Start Advanced Tutorial button when basic completed but advanced not completed in advanced mode', async () => {
-    mockUseSettings.mockReturnValue({
-      ...defaultSettingsContext,
-      settings: {
-        ...defaultSettings,
-        advanced_mode: true,
-        advanced_tutorial_completed: false,
-      },
-    })
-
-    await act(async () => {
-      render(<HomeContent languages={[]} countries={[]} />)
-    })
-
-    await waitFor(() => {
-      expect(screen.getByText('Start Advanced Tutorial')).toBeInTheDocument()
-    })
-  })
-
-  it('shows Begin Review Session button when both tutorials completed in advanced mode', async () => {
-    mockUseSettings.mockReturnValue({
-      ...defaultSettingsContext,
-      settings: { ...defaultSettings, advanced_mode: true },
-    })
-
-    await act(async () => {
-      render(<HomeContent languages={[]} countries={[]} />)
-    })
-
-    await waitFor(() => {
-      expect(screen.getByText('Start Your Session')).toBeInTheDocument()
-    })
-  })
-
-  it('shows Start Tutorial button when no tutorials completed in advanced mode', async () => {
-    mockUseSettings.mockReturnValue({
-      ...defaultSettingsContext,
-      settings: {
-        ...defaultSettings,
-        advanced_mode: true,
-        basic_tutorial_completed: false,
-        advanced_tutorial_completed: false,
-      },
-    })
-
-    await act(async () => {
-      render(<HomeContent languages={[]} countries={[]} />)
-    })
-
-    await waitFor(() => {
-      expect(screen.getByText('Start Tutorial')).toBeInTheDocument()
-    })
+  it('offers returning reviewers just the session button', () => {
+    mockUseSettings.mockReturnValue(defaultSettingsContext)
+    render(<HomeContent languages={[]} countries={[]} />)
+    expect(screen.queryByRole('link', { name: /tutorial/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start Your Session' })).toBeEnabled()
+    expect(mockFetch).not.toHaveBeenCalled()
   })
 })

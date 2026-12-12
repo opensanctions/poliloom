@@ -4,9 +4,7 @@ import { SettingsProvider, useSettings } from './SettingsContext'
 import type { UserSettings } from '@/types'
 
 const SETTINGS: UserSettings = {
-  advanced_mode: false,
-  basic_tutorial_completed: false,
-  advanced_tutorial_completed: false,
+  tutorial_completed: false,
 }
 
 function mockPatchOk(returned: UserSettings) {
@@ -58,17 +56,17 @@ describe('SettingsContext', () => {
         ),
       })
 
-      mockPatchOk({ ...SETTINGS, advanced_mode: true })
+      mockPatchOk({ ...SETTINGS, tutorial_completed: true })
       await act(async () => {
-        await result.current.patch({ advanced_mode: true })
+        await result.current.patch({ tutorial_completed: true })
       })
 
-      expect(result.current.settings?.advanced_mode).toBe(true)
+      expect(result.current.settings?.tutorial_completed).toBe(true)
 
       const [url, init] = vi.mocked(fetch).mock.calls[0]
       expect(url).toBe('/api/settings')
       expect(JSON.parse((init as RequestInit).body as string)).toEqual({
-        advanced_mode: true,
+        tutorial_completed: true,
       })
     })
 
@@ -80,7 +78,7 @@ describe('SettingsContext', () => {
       })
 
       await act(async () => {
-        await result.current.patch({ advanced_mode: true })
+        await result.current.patch({ tutorial_completed: true })
       })
 
       expect(result.current.settings).toBeNull()
@@ -98,11 +96,11 @@ describe('SettingsContext', () => {
 
       mockPatchFail()
       await act(async () => {
-        await result.current.patch({ advanced_mode: true })
+        await result.current.patch({ tutorial_completed: true })
       })
 
       // Optimistic update stays in place; user-facing error handling is TODO.
-      expect(result.current.settings).toEqual({ ...SETTINGS, advanced_mode: true })
+      expect(result.current.settings).toEqual({ ...SETTINGS, tutorial_completed: true })
     })
 
     it('replaces state with server response on success', async () => {
@@ -112,15 +110,15 @@ describe('SettingsContext', () => {
         ),
       })
 
-      // Server normalizes — say it returns advanced_mode true even though we asked false.
-      mockPatchOk({ ...SETTINGS, advanced_mode: true })
+      // Server normalizes — say it returns tutorial_completed true even though we asked false.
+      mockPatchOk({ ...SETTINGS, tutorial_completed: true })
       await act(async () => {
-        await result.current.patch({ advanced_mode: false })
+        await result.current.patch({ tutorial_completed: false })
       })
 
       expect(result.current.settings).toEqual({
         ...SETTINGS,
-        advanced_mode: true,
+        tutorial_completed: true,
       })
     })
 
@@ -131,18 +129,18 @@ describe('SettingsContext', () => {
         ),
       })
 
-      mockPatchOk({ ...SETTINGS, advanced_mode: true })
+      mockPatchOk({ ...SETTINGS, tutorial_completed: true })
       await act(async () => {
-        await result.current.patch({ advanced_mode: true })
+        await result.current.patch({ tutorial_completed: true })
       })
 
-      mockPatchOk({ ...SETTINGS, advanced_mode: false })
+      mockPatchOk({ ...SETTINGS, tutorial_completed: false })
       await act(async () => {
-        await result.current.patch({ advanced_mode: false })
+        await result.current.patch({ tutorial_completed: false })
       })
 
       expect(fetch).toHaveBeenCalledTimes(2)
-      expect(result.current.settings?.advanced_mode).toBe(false)
+      expect(result.current.settings?.tutorial_completed).toBe(false)
     })
   })
 })

@@ -1,11 +1,6 @@
-import {
+import type {
   Action,
-  ActionEvidence,
   Politician,
-  RestReference,
-  RestSnak,
-  RestStatement,
-  RestTimeValue,
   RestValue,
   SourceResponse,
   Statement,
@@ -13,530 +8,182 @@ import {
   TermMaps,
 } from '@/types'
 
-// Tutorial steps as an enum so we can reorder/insert without renumbering
-export enum TutorialStep {
-  // Basic tutorial
-  Welcome,
-  WhyYourHelpMatters,
-  SourceDocuments,
-  LinkedSources,
-  ExtractedData,
-  GiveItATry,
-  BirthDateDecisions,
-  MultipleSources,
-  MultipleSourcesDecisions,
-  SpecificOverGeneric,
-  SpecificOverGenericDecisions,
-  BasicKeyTakeaways,
-  // Advanced tutorial
-  AdvancedWelcome,
-  RefiningValues,
-  RefiningValuesDecisions,
-  CompletingTimeframes,
-  CompletingTimeframesDecisions,
-  AddingReferences,
-  AddingReferencesDecisions,
-  AdvancedKeyTakeaways,
-}
+export const TUTORIAL_PAGE_IDS = ['tutorial-page-1', 'tutorial-page-2'] as const
 
-/** Data for each interactive review step */
-export interface TutorialReviewStep {
+export interface Exercise {
+  emoji: string
+  title: string
+  intro: string
+  instruction: string
   politician: Politician
-  /** Expected decision per action id: true = accept, false = discard */
-  expectedDecisions: Record<string, boolean>
-  backStep: TutorialStep
-  success: { title: string; message: string }
-  error: { title: string; message: string; hint: string }
+  answers: Record<string, boolean>
+  hint: string
+  successTitle: string
+  explanation: string
 }
 
-export const TUTORIAL_PAGE_IDS = ['tutorial-page-1', 'tutorial-page-2', 'tutorial-page-3'] as const
+function source(id: (typeof TUTORIAL_PAGE_IDS)[number], url: string): SourceResponse {
+  return {
+    id,
+    url,
+    url_hash: null,
+    fetch_timestamp: '2024-01-15T10:00:00Z',
+    status: 'done',
+    language_qids: [],
+  }
+}
 
-// --- Fixture builders (mirror the backend REST statement shape) ---
+const profile = source('tutorial-page-1', 'https://example.parliament.gov/members/jane-doe')
+const biography = source(
+  'tutorial-page-2',
+  'https://history.springfield.example/biographies/jane-doe',
+)
 
-const terms = (labels: Record<string, string>): TermMaps => ({
-  labels,
+const terms = (label: string): TermMaps => ({
+  labels: { en: label },
   descriptions: {},
   aliases: {},
 })
+const jane = { wikidata_id: null, terms: terms('Jane Doe') }
 
-const timeContent = (time: string, precision: number): RestTimeValue => ({
-  time,
-  precision,
-  calendarmodel: 'http://www.wikidata.org/entity/Q1985727',
-})
+function date(time: string, precision: number): RestValue {
+  return {
+    type: 'value',
+    content: {
+      time: `+${time}T00:00:00Z`,
+      precision,
+      calendarmodel: 'http://www.wikidata.org/entity/Q1985727',
+    },
+  }
+}
 
-const timeValue = (time: string, precision: number): RestValue => ({
-  type: 'value',
-  content: timeContent(time, precision),
-})
-
-const entityValue = (qid: string): RestValue => ({ type: 'value', content: qid })
-
-const startTimeQualifier = (time: string, precision: number): RestSnak => ({
-  property: { id: 'P580' },
-  value: timeValue(time, precision),
-})
-
-function statement(
-  id: string,
-  propertyId: string,
-  value: RestValue,
-  options: {
-    qualifiers?: RestSnak[]
-    references?: RestStatement['references']
-    entityTerms?: TermMaps | null
-  } = {},
-): Statement {
+function statement(id: string, property: string, qid: string, label: string): Statement {
   return {
     id,
     document: {
       id,
       rank: 'normal',
-      property: { id: propertyId },
-      value,
-      qualifiers: options.qualifiers ?? [],
-      references: options.references ?? [],
+      property: { id: property },
+      value: { type: 'value', content: qid },
+      qualifiers: [],
+      references: [],
     },
-    entity_terms: options.entityTerms ?? null,
+    entity_terms: terms(label),
   }
 }
 
-function evidence(id: string, source: SourceResponse, supportingQuotes: string[]): ActionEvidence {
-  return { id, source, supporting_quotes: supportingQuotes }
-}
-
-function fact(propertyId: string, value: RestValue, qualifiers: RestSnak[] = []): StatementFact {
-  return { property: { id: propertyId }, value, qualifiers }
-}
-
-function addAction(
-  id: string,
-  propertyId: string,
-  value: RestValue,
-  actionEvidence: ActionEvidence[],
-  options: {
-    qualifiers?: RestSnak[]
-    entityTerms?: TermMaps | null
-    references?: RestReference[]
-    groupKey?: string
-  } = {},
-): Action {
+function add(id: string, after: StatementFact, quote: string, label?: string): Action {
   return {
     id,
+    group_key: id,
+    change: 'add',
     target_wikidata_statement_id: null,
     before: null,
-    after: fact(propertyId, value, options.qualifiers ?? []),
-    references_to_add: options.references ?? [],
-    group_key: options.groupKey ?? id,
-    change: 'add',
-    entity_terms: options.entityTerms ?? null,
-    evidence: actionEvidence,
-  }
-}
-
-function refineAction(
-  id: string,
-  targetStatementId: string,
-  before: StatementFact,
-  after: StatementFact,
-  actionEvidence: ActionEvidence[] = [],
-  options: {
-    entityTerms?: TermMaps | null
-    referencesToAdd?: RestReference[]
-    groupKey?: string
-  } = {},
-): Action {
-  return {
-    id,
-    target_wikidata_statement_id: targetStatementId,
-    before,
     after,
-    references_to_add: options.referencesToAdd ?? [],
-    group_key: options.groupKey ?? id,
-    change: 'refine',
-    entity_terms: options.entityTerms ?? null,
-    evidence: actionEvidence,
+    references_to_add: [],
+    entity_terms: label ? terms(label) : null,
+    evidence: [{ id, source: profile, supporting_quotes: [quote] }],
   }
 }
 
-function referenceAction(
-  id: string,
-  targetStatementId: string,
-  statementFact: StatementFact,
-  referencesToAdd: RestReference[],
-  actionEvidence: ActionEvidence[] = [],
-  options: { entityTerms?: TermMaps | null; groupKey?: string } = {},
+function birthDate(id: string, time: string, quote: string): Action {
+  return add(id, { property: { id: 'P569' }, value: date(time, 11), qualifiers: [] }, quote)
+}
+
+function edit(
+  target: Statement,
+  source: SourceResponse,
+  quote: string,
+  startMonth?: string,
 ): Action {
+  const { id, property, value, qualifiers } = target.document
+  const before: StatementFact = { property, value, qualifiers }
   return {
-    id,
-    target_wikidata_statement_id: targetStatementId,
-    before: statementFact,
-    after: statementFact,
-    references_to_add: referencesToAdd,
-    group_key: options.groupKey ?? id,
-    change: 'reference',
-    entity_terms: options.entityTerms ?? null,
-    evidence: actionEvidence,
+    id: `edit-${id}`,
+    group_key: id,
+    change: startMonth ? 'refine' : 'reference',
+    target_wikidata_statement_id: id,
+    before,
+    after: startMonth
+      ? {
+          ...before,
+          qualifiers: [{ property: { id: 'P580' }, value: date(`${startMonth}-00`, 10) }],
+        }
+      : before,
+    references_to_add: startMonth
+      ? []
+      : [{ parts: [{ property: { id: 'P854' }, value: { type: 'value', content: source.url } }] }],
+    entity_terms: target.entity_terms,
+    evidence: [{ id, source, supporting_quotes: [quote] }],
   }
 }
 
-// --- Shared sources ---
+const member = statement('member', 'P39', 'Q1343573', 'Member of Springfield Parliament')
+const birthplace = statement('birthplace', 'P19', 'Q6490542', 'Springfield')
 
-const page1: SourceResponse = {
-  id: 'tutorial-page-1',
-  url: 'https://example.parliament.gov/members/jane-doe',
-  url_hash: 'tutorial-hash-1',
-  fetch_timestamp: '2024-01-15T10:00:00Z',
-  status: 'done',
-  language_qids: [],
-}
-
-const page2: SourceResponse = {
-  id: 'tutorial-page-2',
-  url: 'https://en.wikipedia.org/wiki/Jane_Doe_(politician)',
-  url_hash: 'tutorial-hash-2',
-  fetch_timestamp: '2024-01-15T10:00:00Z',
-  status: 'done',
-  language_qids: [],
-}
-
-const page3: SourceResponse = {
-  id: 'tutorial-page-3',
-  url: 'https://parliament.springfield.gov/members',
-  url_hash: 'tutorial-hash-3',
-  fetch_timestamp: '2024-01-15T10:00:00Z',
-  status: 'done',
-  language_qids: [],
-}
-
-export const tutorialSources = { page1, page2, page3 }
-
-// --- Shared entities and evidence ---
-
-const springfieldParliament = terms({ en: 'Member of Springfield Parliament' })
-const memberOfParliament = terms({ en: 'Member of Parliament' })
-const ministerOfEducation = terms({ en: 'Minister of Education' })
-const springfieldCity = terms({ en: 'Springfield' })
-const springfieldRepublic = terms({ en: 'Springfield Republic' })
-
-const springfieldMemberQuotes = [
-  'Jane Doe has been a Member of the Springfield Parliament since January 2020.',
-  'Elected to Springfield Parliament in 2020',
-]
-
-const birthDateQuotes = [
-  'Jane Doe was born on March 15, 1975 in Springfield.',
-  'Born: March 15, 1975',
-]
-
-// Shared politician identity
-const politicianBase = {
-  wikidata_id: 'Q955672',
-  terms: terms({ en: 'Jane Doe' }),
-} as const satisfies Pick<Politician, 'wikidata_id' | 'terms'>
-
-// --- Non-interactive step data ---
-
-export const extractedDataPolitician: Politician = {
-  id: 'tutorial-politician-extracted-data',
-  ...politicianBase,
-  sources: [page1],
-  statements: [
-    statement('Q955672$springfield-member', 'P39', entityValue('Q1343573'), {
-      qualifiers: [startTimeQualifier('+2020-01-00T00:00:00Z', 10)],
-      entityTerms: springfieldParliament,
-    }),
-  ],
-  actions: [
-    addAction('tutorial-create-birth-date', 'P569', timeValue('+1975-03-15T00:00:00Z', 11), [
-      evidence('ref-tutorial-1', page1, birthDateQuotes),
-    ]),
-  ],
-}
-
-// --- Interactive review steps keyed by tutorial step ---
-
-export const tutorialReviewSteps: Partial<Record<TutorialStep, TutorialReviewStep>> = {
-  [TutorialStep.BirthDateDecisions]: {
+export const exercises: Exercise[] = [
+  {
+    emoji: '🎯',
+    title: 'Give It a Try',
+    intro:
+      'Meet Jane Doe, a fictional politician. We’ve found two possible birth dates for her. Check the source to see which one is hers.',
+    instruction: 'Accept the change you’d make on Wikidata and discard the one you wouldn’t.',
     politician: {
-      id: 'tutorial-politician-birth-date',
-      ...politicianBase,
-      sources: [page1],
+      ...jane,
+      id: 'birth-dates',
+      sources: [profile],
       statements: [],
       actions: [
-        addAction(
-          'tutorial-create-mothers-birth-date',
-          'P569',
-          timeValue('+1952-06-08T00:00:00Z', 11),
-          [
-            evidence('ref-tutorial-2', page1, [
-              'Following in the footsteps of her mother Mary Doe (born June 8, 1952), she pursued a career in public service.',
-            ]),
-          ],
+        birthDate(
+          'mary',
+          '1952-06-08',
+          'Following in the footsteps of her mother Mary Doe (born June 8, 1952), she pursued a career in public service.',
         ),
-        addAction('tutorial-create-birth-date', 'P569', timeValue('+1975-03-15T00:00:00Z', 11), [
-          evidence('ref-tutorial-3', page1, birthDateQuotes),
-        ]),
+        birthDate('jane', '1975-03-15', 'Jane Doe was born on March 15, 1975 in Springfield.'),
       ],
     },
-    expectedDecisions: {
-      'tutorial-create-mothers-birth-date': false, // Discard - June 8, 1952 is the mother's birth date
-      'tutorial-create-birth-date': true, // Accept - March 15, 1975 is correct
-    },
-    backStep: TutorialStep.GiveItATry,
-    success: {
-      title: 'Excellent!',
-      message:
-        'March 15, 1975 is the date to add for Jane Doe. June 8, 1952 is her mother’s birth date. Checking who the quote is about helps you avoid adding the wrong date.',
-    },
-    error: {
-      title: 'Not Quite Right',
-      message:
-        'Take another look at the quotes. One birth date belongs to Jane Doe, and the other belongs to someone else mentioned in the text.',
-      hint: 'Hint: Look carefully at who each date refers to in the source text.',
-    },
+    answers: { mary: false, jane: true },
+    hint: 'Hint: Whose name comes just before the 1952 date?',
+    successTitle: 'Well Done!',
+    explanation:
+      'Jane was born on March 15, 1975. The other date belongs to her mother, Mary! AI can find the right information in a source but associate it with the wrong person. That’s why your judgement matters.',
   },
-
-  [TutorialStep.MultipleSourcesDecisions]: {
+  {
+    emoji: '🔍',
+    title: 'Your Turn',
+    intro:
+      'Let’s review a few more suggestions about Jane. This time, we’ve found information in several sources.',
+    instruction:
+      'Use “View” to look at the source behind each suggestion. Which changes would you make?',
     politician: {
-      id: 'tutorial-politician-multiple-sources',
-      ...politicianBase,
-      sources: [page1, page2],
-      statements: [],
+      ...jane,
+      id: 'mixed-review',
+      sources: [profile, biography],
+      statements: [member, birthplace],
       actions: [
-        addAction(
-          'tutorial-create-springfield-member',
-          'P39',
-          entityValue('Q1343573'),
-          [evidence('ref-tutorial-4', page1, springfieldMemberQuotes)],
+        edit(
+          member,
+          profile,
+          'Jane Doe has been a Member of the Springfield Parliament since January 2020.',
+          '2020-01',
+        ),
+        add(
+          'minister',
           {
-            qualifiers: [startTimeQualifier('+2020-01-00T00:00:00Z', 10)],
-            entityTerms: springfieldParliament,
+            property: { id: 'P39' },
+            value: { type: 'value', content: 'Q4018482' },
+            qualifiers: [],
           },
+          'She currently serves on the Education Committee and the Finance Committee.',
+          'Minister of Education',
         ),
-        addAction(
-          'tutorial-create-minister',
-          'P39',
-          entityValue('Q4018482'),
-          [
-            evidence('ref-tutorial-5', page2, [
-              'She was appointed Minister of Education in June 2022.',
-              'Current Minister of Education since 2022',
-            ]),
-          ],
-          {
-            qualifiers: [startTimeQualifier('+2022-06-00T00:00:00Z', 10)],
-            entityTerms: ministerOfEducation,
-          },
-        ),
+        edit(birthplace, biography, 'Jane Doe was born in Springfield on March 15, 1975.'),
       ],
     },
-    expectedDecisions: {
-      'tutorial-create-springfield-member': true,
-      'tutorial-create-minister': true,
-    },
-    backStep: TutorialStep.MultipleSources,
-    success: {
-      title: 'Great Job!',
-      message:
-        'Both positions are worth adding: the parliament profile supports January 2020 for the membership, and the Wikipedia article supports June 2022 for the ministry.',
-    },
-    error: {
-      title: "Let's Try Again",
-      message:
-        'Would you add both positions with the proposed start dates? Use the quotes to judge each change and click “View” to switch sources for more context.',
-      hint: 'Hint: Look for when Jane Doe joined parliament and when she became minister.',
-    },
+    answers: { 'edit-member': true, minister: false, 'edit-birthplace': true },
+    hint: 'Hint: Does serving on the Education Committee make Jane the Minister of Education?',
+    successTitle: 'Nicely Done!',
+    explanation:
+      'Jane joined parliament in January 2020, and her biography confirms her birthplace. But being a member of the Education Committee doesn’t make her the Minister of Education! Look at what the source actually says, not just whether it mentions something similar.',
   },
-
-  [TutorialStep.SpecificOverGenericDecisions]: {
-    politician: {
-      id: 'tutorial-politician-specific-over-generic',
-      ...politicianBase,
-      sources: [page1],
-      statements: [
-        statement('Q955672$springfield-member', 'P39', entityValue('Q1343573'), {
-          qualifiers: [startTimeQualifier('+2020-01-00T00:00:00Z', 10)],
-          entityTerms: springfieldParliament,
-        }),
-      ],
-      actions: [
-        addAction(
-          'tutorial-create-generic-member',
-          'P39',
-          entityValue('Q486839'),
-          [evidence('ref-tutorial-6', page1, springfieldMemberQuotes)],
-          {
-            qualifiers: [startTimeQualifier('+2020-01-00T00:00:00Z', 10)],
-            entityTerms: memberOfParliament,
-          },
-        ),
-      ],
-    },
-    expectedDecisions: {
-      'tutorial-create-generic-member': false, // Discard - generic when specific exists
-    },
-    backStep: TutorialStep.SpecificOverGeneric,
-    success: {
-      title: 'Perfect!',
-      message:
-        'You correctly discarded the generic "Member of Parliament" because the more specific "Member of Springfield Parliament" already exists. Quality over quantity!',
-    },
-    error: {
-      title: 'Almost There',
-      message:
-        "Remember: when we already have specific data, we don't need a generic version. Look at what data already exists before accepting new proposals.",
-      hint: 'Hint: "Member of Springfield Parliament" is more specific than "Member of Parliament".',
-    },
-  },
-
-  [TutorialStep.RefiningValuesDecisions]: {
-    politician: {
-      id: 'tutorial-politician-refining-values',
-      ...politicianBase,
-      sources: [page1],
-      statements: [statement('Q955672$birth-date', 'P569', timeValue('+1975-00-00T00:00:00Z', 9))],
-      actions: [
-        refineAction(
-          'tutorial-edit-birth-date-precision',
-          'Q955672$birth-date',
-          fact('P569', timeValue('+1975-00-00T00:00:00Z', 9)),
-          fact('P569', timeValue('+1975-03-15T00:00:00Z', 11)),
-          [evidence('ref-tutorial-7', page1, birthDateQuotes)],
-        ),
-      ],
-    },
-    expectedDecisions: {
-      'tutorial-edit-birth-date-precision': true, // Accept - the source pins down the exact day
-    },
-    backStep: TutorialStep.RefiningValues,
-    success: {
-      title: 'Nice Work!',
-      message:
-        'The source states the full date, so replacing the bare year with March 15, 1975 makes Wikidata more precise. That is exactly what a good refinement does.',
-    },
-    error: {
-      title: 'Not Quite Right',
-      message:
-        'Check the evidence under the proposal — the parliament profile states the exact day Jane Doe was born.',
-      hint: 'Hint: A more precise value that the source supports is worth keeping.',
-    },
-  },
-
-  [TutorialStep.CompletingTimeframesDecisions]: {
-    politician: {
-      id: 'tutorial-politician-completing-timeframes',
-      ...politicianBase,
-      sources: [page1, page2],
-      statements: [
-        statement('Q955672$springfield-member', 'P39', entityValue('Q1343573'), {
-          entityTerms: springfieldParliament,
-        }),
-        statement('Q955672$minister', 'P39', entityValue('Q4018482'), {
-          qualifiers: [startTimeQualifier('+2022-06-00T00:00:00Z', 10)],
-          entityTerms: ministerOfEducation,
-        }),
-      ],
-      actions: [
-        refineAction(
-          'tutorial-edit-springfield-start',
-          'Q955672$springfield-member',
-          fact('P39', entityValue('Q1343573')),
-          fact('P39', entityValue('Q1343573'), [startTimeQualifier('+2020-01-00T00:00:00Z', 10)]),
-          [evidence('ref-tutorial-8', page1, springfieldMemberQuotes)],
-          { entityTerms: springfieldParliament },
-        ),
-        refineAction(
-          'tutorial-edit-minister-start',
-          'Q955672$minister',
-          fact('P39', entityValue('Q4018482'), [startTimeQualifier('+2022-06-00T00:00:00Z', 10)]),
-          fact('P39', entityValue('Q4018482'), [startTimeQualifier('+2015-06-00T00:00:00Z', 10)]),
-          [
-            evidence('ref-tutorial-9', page2, [
-              'Doe began her political career as a city councillor from 2015 to 2019.',
-            ]),
-          ],
-          { entityTerms: ministerOfEducation },
-        ),
-      ],
-    },
-    expectedDecisions: {
-      'tutorial-edit-springfield-start': true, // Accept - the source gives the start month
-      'tutorial-edit-minister-start': false, // Discard - the quote is about her council career
-    },
-    backStep: TutorialStep.CompletingTimeframes,
-    success: {
-      title: 'Well Done!',
-      message:
-        'January 2020 fills in the missing start date for the parliament membership without guessing a day. The city councillor dates belong to a different position, so they’re not a reason to change the ministry start date.',
-    },
-    error: {
-      title: 'Not Quite Right',
-      message:
-        'Use the quotes to decide which change you’d make. Look at which position each quote describes and how precisely it dates the start.',
-      hint: 'Hint: "City councillor from 2015 to 2019" is not the same job as Minister of Education.',
-    },
-  },
-
-  [TutorialStep.AddingReferencesDecisions]: {
-    politician: {
-      id: 'tutorial-politician-adding-references',
-      ...politicianBase,
-      sources: [page1, page3],
-      statements: [
-        statement('Q955672$birthplace', 'P19', entityValue('Q6490542'), {
-          entityTerms: springfieldCity,
-        }),
-        statement('Q955672$citizenship', 'P27', entityValue('Q999001'), {
-          references: [
-            {
-              parts: [
-                {
-                  property: { id: 'P143' },
-                  value: entityValue('Q328'),
-                },
-              ],
-            },
-          ],
-          entityTerms: springfieldRepublic,
-        }),
-      ],
-      actions: [
-        referenceAction(
-          'tutorial-edit-birthplace-reference',
-          'Q955672$birthplace',
-          fact('P19', entityValue('Q6490542')),
-          [{ parts: [{ property: { id: 'P854' }, value: entityValue(page1.url) }] }],
-          [evidence('ref-tutorial-10', page1, birthDateQuotes)],
-        ),
-        referenceAction(
-          'tutorial-edit-citizenship-reference',
-          'Q955672$citizenship',
-          fact('P27', entityValue('Q999001')),
-          [{ parts: [{ property: { id: 'P854' }, value: entityValue(page3.url) }] }],
-          [
-            evidence('ref-tutorial-11', page3, [
-              'Doe has represented the Springfield district in parliament since 2020.',
-            ]),
-          ],
-        ),
-      ],
-    },
-    expectedDecisions: {
-      'tutorial-edit-birthplace-reference': true, // Accept - the source states she was born in Springfield
-      'tutorial-edit-citizenship-reference': false, // Discard - holding a seat is not citizenship evidence
-    },
-    backStep: TutorialStep.AddingReferences,
-    success: {
-      title: 'Great Choice!',
-      message:
-        'The profile is worth citing for her birthplace because it says where she was born. The parliamentary listing describes a seat she held, so you wouldn’t cite it for citizenship even if you knew her citizenship was correct.',
-    },
-    error: {
-      title: "Let's Reconsider",
-      message:
-        'Would you add this reference to this Wikidata statement? Use the quote to judge whether the source supports that statement, not just whether you think the statement is true.',
-      hint: 'Hint: "Doe has represented the Springfield district in parliament" says nothing about citizenship.',
-    },
-  },
-}
+]
