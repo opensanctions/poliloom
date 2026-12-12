@@ -3,7 +3,6 @@
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from unittest.mock import Mock as SyncMock
 
@@ -101,24 +100,12 @@ def mock_find_similar(db_session):
 
 @pytest.fixture(autouse=True)
 def mock_search():
-    """Mock poliloom.search functions to avoid connecting to Meilisearch in tests.
-
-    Applied automatically to all tests. Tests can assert on the mocks, e.g.
-    mock_search.delete_documents.assert_called_once_with(["Q1"]).
-    """
-    with (
-        patch("poliloom.search.index_documents") as index_documents,
-        patch("poliloom.search.delete_documents") as delete_documents,
-        patch("poliloom.search.search") as search_,
+    """Fail on unexpected Meilisearch access instead of contacting a live index."""
+    with patch(
+        "poliloom.search.get_client",
+        side_effect=AssertionError("Unexpected Meilisearch access"),
     ):
-        index_documents.return_value = 1
-        delete_documents.side_effect = lambda ids, **kwargs: len(ids)
-        search_.return_value = []
-        yield SimpleNamespace(
-            index_documents=index_documents,
-            delete_documents=delete_documents,
-            search=search_,
-        )
+        yield
 
 
 def load_json_fixture(filename):

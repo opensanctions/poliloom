@@ -453,19 +453,9 @@ class WikidataEntityMixin:
             ).rowcount
             stats["statements_deleted"] = statements_deleted
 
-        # Hard-delete entity records and get deleted IDs via RETURNING
-        delete_stmt = (
-            delete(cls)
-            .where(cls.wikidata_id.in_(select(outside_subquery)))
-            .returning(cls.wikidata_id)
-        )
-        deleted_rows = session.execute(delete_stmt).fetchall()
-        deleted_ids = [row[0] for row in deleted_rows]
-        stats["entities_removed"] = len(deleted_ids)
-
-        # Clean up search index
-        if deleted_ids:
-            search.delete_documents(deleted_ids)
+        stats["entities_removed"] = session.execute(
+            delete(cls).where(cls.wikidata_id.in_(select(outside_subquery)))
+        ).rowcount
 
         return stats
 
@@ -917,8 +907,6 @@ class CurrentImportEntity(Base):
         proposals pointing at the entity) cascade via foreign keys. Pending
         proposals whose targets are removed by the cascade are retired first.
 
-        Also removes deleted entities from the search index.
-
         Args:
             session: Database session
             previous_dump_timestamp: Last modified timestamp of the previous dump.
@@ -951,19 +939,12 @@ class CurrentImportEntity(Base):
             DELETE FROM wikidata_entities
             WHERE wikidata_id NOT IN (SELECT entity_id FROM current_import_entities)
             AND updated_at <= :previous_dump_timestamp
-            RETURNING wikidata_id
         """
             ),
             {"previous_dump_timestamp": previous_dump_timestamp},
         )
 
-        deleted_ids = [row[0] for row in deleted_result.fetchall()]
-
-        # Remove deleted entities from search index
-        if deleted_ids:
-            search.delete_documents(deleted_ids)
-
-        return len(deleted_ids)
+        return deleted_result.rowcount
 
     @classmethod
     def clear_tracking_table(cls, session: Session) -> None:

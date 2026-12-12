@@ -13,7 +13,6 @@ from poliloom import cli, search
 
 @pytest.fixture(autouse=True)
 def mock_search(monkeypatch, db_session):
-    # Exercise the actual search wrappers instead of the usual function mocks.
     client = Mock(spec=meilisearch.Client)
     client.create_index.return_value.task_uid = 1
     client.index.return_value.update_settings.return_value.task_uid = 2

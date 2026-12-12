@@ -405,7 +405,6 @@ def dump_import_entities(file, batch_size):
         click.echo("This may take a while for the full dump...")
         click.echo("Press Ctrl+C to interrupt...")
 
-        # Import supporting entities with Meilisearch indexing
         import_entities(file, batch_size=batch_size)
 
         # Mark as imported
@@ -438,7 +437,6 @@ def dump_import_entities(file, batch_size):
         ValueError,
         RuntimeError,
         GoogleAPICallError,
-        meilisearch.errors.MeilisearchError,
         SQLAlchemyError,
     ) as e:
         click.echo(f"❌ Error importing supporting entities: {e}")
@@ -520,82 +518,38 @@ def dump_import_politicians(file, batch_size):
 
 @main.command("garbage-collect")
 def garbage_collect():
-    """Garbage collect using two-dump validation strategy to safely delete entities and statements."""
+    """Delete stale PostgreSQL records using two-dump validation.
 
-    click.echo("🗑️  Starting garbage collection with two-dump validation...")
-
-    with Session(get_engine()) as session:
-        try:
-            # Get the latest 2 dumps for two-dump validation
+    Run index-rebuild separately to refresh search.
+    """
+    try:
+        with Session(get_engine()) as session, session.begin():
             dumps = (
                 session.query(WikidataDump)
                 .order_by(WikidataDump.last_modified.desc())
                 .limit(2)
                 .all()
             )
-
             if not dumps:
-                click.echo(
-                    "❌ No dump found. Please import a dump before running garbage collection."
-                )
-                raise SystemExit(1)
+                raise click.ClickException("No dump found. Import a dump first.")
 
-            latest_dump = dumps[0]
-            click.echo(
-                f"📅 Latest dump timestamp: {latest_dump.last_modified.strftime('%Y-%m-%d %H:%M:%S')} UTC"
-            )
+            if len(dumps) == 1:
+                click.echo("ℹ️  First import: skipping deletion for safety.")
+            else:
+                cutoff = dumps[1].last_modified
+                click.echo(f"⏳ Cleaning up records missing since {cutoff}...")
+                entities = CurrentImportEntity.cleanup_missing(session, cutoff)
+                counts = CurrentImportStatement.cleanup_missing(session, cutoff)
+                click.echo(f"  • Deleted {entities} entities")
+                click.echo(f"  • Deleted {counts['statements_deleted']} statements")
+                click.echo(f"  • Deleted {counts['relations_deleted']} relations")
 
-            if len(dumps) < 2:
-                click.echo(
-                    "ℹ️  Only one dump found - skipping deletion for safety (first import)"
-                )
-                click.echo("   Items will only be deleted after next dump import")
-                click.echo(
-                    "✅ Garbage collection completed (no deletions - first import)"
-                )
-                return
-
-            previous_dump = dumps[1]
-            click.echo(
-                f"📋 Previous dump timestamp: {previous_dump.last_modified.strftime('%Y-%m-%d %H:%M:%S')} UTC"
-            )
-
-            # Clean up missing entities (also removes from search index)
-            click.echo("⏳ Cleaning up entities using two-dump validation...")
-            deleted_entity_count = CurrentImportEntity.cleanup_missing(
-                session, previous_dump.last_modified
-            )
-            click.echo(f"  • Deleted {deleted_entity_count} entities")
-
-            # Clean up missing statements
-            click.echo("⏳ Cleaning up statements using two-dump validation...")
-            statement_counts = CurrentImportStatement.cleanup_missing(
-                session, previous_dump.last_modified
-            )
-            click.echo(
-                f"  • Deleted {statement_counts['statements_deleted']} statements"
-            )
-            click.echo(f"  • Deleted {statement_counts['relations_deleted']} relations")
-
-            total_deleted = (
-                deleted_entity_count
-                + statement_counts["statements_deleted"]
-                + statement_counts["relations_deleted"]
-            )
-
-            click.echo("✅ Garbage collection completed successfully")
-            click.echo(f"  • Total items deleted: {total_deleted}")
-
-        except (meilisearch.errors.MeilisearchError, SQLAlchemyError) as e:
-            click.echo(f"❌ Error during garbage collection: {e}")
-            raise SystemExit(1)
-        finally:
-            # Clear tracking tables regardless of success/failure/early return
-            click.echo("⏳ Clearing tracking tables...")
             CurrentImportEntity.clear_tracking_table(session)
             CurrentImportStatement.clear_tracking_table(session)
-            session.commit()
-            click.echo("  • Tracking tables cleared")
+    except SQLAlchemyError as e:
+        raise click.ClickException(f"Error during garbage collection: {e}") from e
+
+    click.echo("✅ Garbage collection completed and tracking tables cleared")
 
 
 # Entity classes to clean, in order
@@ -609,7 +563,9 @@ _ENTITY_CLASSES = [Position, Location, Country, Language]
     help="Preview what would be deleted without making changes",
 )
 def clean_entities(dry_run):
-    """Clean entities outside current hierarchy definition.
+    """Clean PostgreSQL entities outside the current hierarchy definition.
+
+    Run index-rebuild separately to refresh search.
 
     This command removes positions, locations, countries, and languages that don't
     match the hierarchy rules defined in each entity class (_hierarchy_roots and
@@ -693,7 +649,8 @@ def clean_entities(dry_run):
                 click.echo("\n✅ Clean-up completed successfully")
                 if any_removed:
                     click.echo(
-                        "\n⚠️ Run 'poliloom import-hierarchy' to rebuild the hierarchy."
+                        "\n⚠️ Run 'poliloom import-hierarchy' to rebuild the hierarchy, "
+                        "then 'poliloom index-rebuild' to refresh search."
                     )
             else:
                 click.echo("\n✅ Dry run completed - no changes made")

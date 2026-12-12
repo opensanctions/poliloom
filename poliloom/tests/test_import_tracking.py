@@ -3,9 +3,12 @@
 from datetime import UTC, datetime, timedelta
 
 import orjson
+from click.testing import CliRunner
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from poliloom import cli
 from poliloom.models import (
     Action,
     CurrentImportEntity,
@@ -565,62 +568,6 @@ class TestCleanupFunctionality:
         assert entity1_fresh is not None
         assert entity2_fresh is not None
 
-    def test_cleanup_missing_calls_delete_documents(
-        self, db_session: Session, mock_search
-    ):
-        """Test that cleanup_missing deletes removed entities from the search index."""
-        # Create entities with old timestamps
-        entity1 = WikidataEntity(wikidata_id="Q100")
-        entity2 = WikidataEntity(wikidata_id="Q200")
-        db_session.add_all([entity1, entity2])
-        db_session.flush()
-
-        # Make entities old
-        old_timestamp = datetime.now(UTC) - timedelta(days=30)
-        db_session.execute(
-            text("UPDATE wikidata_entities SET updated_at = :ts"),
-            {"ts": old_timestamp},
-        )
-        db_session.flush()
-
-        # Clear tracking table (simulating entities not seen in import)
-        CurrentImportEntity.clear_tracking_table(db_session)
-        db_session.flush()
-
-        # Run cleanup
-        cutoff_timestamp = datetime.now(UTC)
-        deleted_count = CurrentImportEntity.cleanup_missing(
-            db_session, cutoff_timestamp
-        )
-
-        # Verify results
-        assert deleted_count == 2
-        mock_search.delete_documents.assert_called_once()
-        assert set(mock_search.delete_documents.call_args.args[0]) == {"Q100", "Q200"}
-
-    def test_cleanup_missing_does_not_call_delete_when_nothing_deleted(
-        self, db_session: Session, mock_search
-    ):
-        """Test that delete_documents is not called when no entities are deleted."""
-        # Create entities with recent timestamps
-        entity1 = WikidataEntity(wikidata_id="Q100")
-        db_session.add(entity1)
-        db_session.flush()
-
-        # Clear tracking table
-        CurrentImportEntity.clear_tracking_table(db_session)
-        db_session.flush()
-
-        # Run cleanup with very old cutoff (nothing should be deleted)
-        very_old_timestamp = datetime.now(UTC) - timedelta(days=365)
-        deleted_count = CurrentImportEntity.cleanup_missing(
-            db_session, very_old_timestamp
-        )
-
-        # Verify nothing was deleted
-        assert deleted_count == 0
-        mock_search.delete_documents.assert_not_called()
-
     def test_cleanup_missing_statements_two_dump_validation(self, db_session: Session):
         """Test statement and relation cleanup with two-dump validation.
 
@@ -892,7 +839,7 @@ class TestCleanupFunctionality:
 class TestIntegrationWorkflow:
     """Test full import workflow integration."""
 
-    def test_full_import_cleanup_workflow(self, db_session: Session):
+    def test_full_import_cleanup_workflow(self, db_session: Session, monkeypatch):
         """Test complete workflow: clear -> import -> cleanup -> clear."""
         # Step 1: Clear tracking tables (start of import)
         CurrentImportEntity.clear_tracking_table(db_session)
@@ -962,32 +909,16 @@ class TestIntegrationWorkflow:
         )
         db_session.flush()
 
-        # Create dump records for two-dump validation
-        current_dump_timestamp = datetime.now(UTC)
-        current_dump = WikidataDump(
-            url="http://example.com/dump2.json.bz2",
-            last_modified=current_dump_timestamp,
-            downloaded_at=current_dump_timestamp,
-        )
-        db_session.add(current_dump)
-        db_session.flush()
-
-        # Step 5: Cleanup missing entities and statements using two-dump validation
-        deleted_entity_count = CurrentImportEntity.cleanup_missing(
-            db_session, first_dump_timestamp
-        )
-        statement_results = CurrentImportStatement.cleanup_missing(
-            db_session, first_dump_timestamp
+        db_session.add_all(
+            [
+                WikidataDump(url="previous", last_modified=first_dump_timestamp),
+                WikidataDump(url="current", last_modified=datetime.now(UTC)),
+            ]
         )
         db_session.flush()
-
-        # Q_old was not seen in the current import and predates the first dump
-        assert deleted_entity_count == 1
-
-        # Q_pol$old_stmt was not seen in the current import and predates the
-        # first dump; the re-imported and newly imported statements survive
-        assert statement_results["statements_deleted"] == 1
-        assert statement_results["relations_deleted"] == 0
+        monkeypatch.setattr(cli, "get_engine", db_session.connection)
+        result = CliRunner().invoke(cli.main, ["garbage-collect"])
+        assert result.exit_code == 0, result.output
 
         remaining_entities = {
             row[0]
@@ -1005,12 +936,51 @@ class TestIntegrationWorkflow:
         }
         assert remaining_statements == {"Q_pol$keep_stmt", "Q_pol$import_stmt"}
 
-        # Step 6: Clear tracking tables (end of import)
+        # Verify tracking tables are empty
+        assert db_session.query(CurrentImportEntity).count() == 0
+        assert db_session.query(CurrentImportStatement).count() == 0
+
+    def test_failed_cleanup_preserves_data_and_tracking(self, db_session, monkeypatch):
+        now = datetime.now(UTC)
+        db_session.add_all(
+            [
+                WikidataDump(url="previous", last_modified=now - timedelta(days=1)),
+                WikidataDump(url="current", last_modified=now),
+                WikidataEntity(wikidata_id="Q1", updated_at=now - timedelta(days=2)),
+            ]
+        )
+        db_session.flush()
         CurrentImportEntity.clear_tracking_table(db_session)
-        CurrentImportStatement.clear_tracking_table(db_session)
+        db_session.add(WikidataEntity(wikidata_id="Q2"))
+        db_session.add(CurrentImportStatement(statement_id="Q2$tracked"))
         db_session.flush()
 
-        # Verify tracking tables are empty
+        def fail_statement_cleanup(session, cutoff):
+            assert session.get(WikidataEntity, "Q1") is None
+            raise SQLAlchemyError("statement cleanup failed")
+
+        monkeypatch.setattr(cli, "get_engine", db_session.connection)
+        monkeypatch.setattr(
+            CurrentImportStatement, "cleanup_missing", fail_statement_cleanup
+        )
+        result = CliRunner().invoke(cli.main, ["garbage-collect"])
+
+        assert result.exit_code == 1
+        assert "statement cleanup failed" in result.output
+        assert db_session.get(WikidataEntity, "Q1") is not None
+        assert db_session.get(CurrentImportEntity, "Q2") is not None
+        assert db_session.get(CurrentImportStatement, "Q2$tracked") is not None
+
+    def test_first_import_only_clears_tracking(self, db_session, monkeypatch):
+        db_session.add(WikidataDump(url="first", last_modified=datetime.now(UTC)))
+        db_session.add(WikidataEntity(wikidata_id="Q1"))
+        db_session.add(CurrentImportStatement(statement_id="Q1$tracked"))
+        db_session.flush()
+        monkeypatch.setattr(cli, "get_engine", db_session.connection)
+        result = CliRunner().invoke(cli.main, ["garbage-collect"])
+
+        assert result.exit_code == 0, result.output
+        assert db_session.get(WikidataEntity, "Q1") is not None
         assert db_session.query(CurrentImportEntity).count() == 0
         assert db_session.query(CurrentImportStatement).count() == 0
 

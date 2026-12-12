@@ -145,30 +145,6 @@ def index_documents(
     return task.task_uid
 
 
-def delete_documents(document_ids: list[str], batch_size: int = 10000) -> int:
-    """Delete documents from Meilisearch by ID.
-
-    Sends deletes in batches without waiting, matching the fire-and-forget
-    pattern used by index_documents and letting Meilisearch auto-batch.
-
-    Args:
-        document_ids: List of document IDs (wikidata_ids) to delete
-        batch_size: Number of IDs per batch (default 10000)
-
-    Returns:
-        Number of documents requested for deletion
-    """
-    if not document_ids:
-        return 0
-
-    index = get_client().index(INDEX_NAME)
-    for i in range(0, len(document_ids), batch_size):
-        batch = document_ids[i : i + batch_size]
-        index.delete_documents(batch)
-
-    return len(document_ids)
-
-
 def search(
     query: str,
     entity_type: str | None = None,
