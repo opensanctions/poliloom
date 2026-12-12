@@ -1,6 +1,5 @@
 """Tests for the claim-based action review queue."""
 
-import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -10,7 +9,6 @@ from poliloom.models import (
     ActionClaim,
     ActionEvidence,
     ActionSkip,
-    Statement,
 )
 from poliloom.review_queue import claim_next, count_serveable
 
@@ -44,27 +42,6 @@ def create_action(db_session):
         db_session.add(action)
         db_session.flush()
         return action
-
-    return _create
-
-
-@pytest.fixture
-def create_citizenship(db_session):
-    """Factory to create live P27 citizenship statements."""
-
-    def _create(politician, country):
-        statement = Statement(
-            politician_id=politician.id,
-            document={
-                "id": f"{politician.wikidata_id}$p27-{uuid.uuid4()}",
-                "rank": "normal",
-                "property": {"id": "P27", "data_type": "wikibase-item"},
-                "value": {"type": "value", "content": country.wikidata_id},
-            },
-        )
-        db_session.add(statement)
-        db_session.flush()
-        return statement
 
     return _create
 

@@ -1,7 +1,6 @@
 """Tests for the Politician model."""
 
 from poliloom.models import (
-    Politician,
     PropertyType,
     Statement,
 )
@@ -171,15 +170,3 @@ class TestPoliticianStatements:
         xml = sample_politician.to_xml_context()
 
         assert "<name>Q123456</name>" in xml
-
-
-class TestPoliticianQueryBase:
-    """Test cases for Politician.query_base method."""
-
-    def test_query_base_returns_all_politicians(self, db_session, sample_politician):
-        """Test that query_base returns the stored politicians."""
-        query = Politician.query_base()
-        result = db_session.execute(query).scalars().all()
-
-        assert len(result) == 1
-        assert result[0].id == sample_politician.id

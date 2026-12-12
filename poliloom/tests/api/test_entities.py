@@ -197,6 +197,7 @@ class TestGetCountries:
         assert response.status_code == 401
 
 
+@pytest.mark.usefixtures("mock_find_similar")
 class TestEntitySearch:
     """Test the unified /entities/search endpoint."""
 

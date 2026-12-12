@@ -195,7 +195,7 @@ class TestClaimPoliticianEndpoint:
 
     def test_requires_authentication(self, client):
         """Test that endpoint requires authentication."""
-        response = client.post("/politicians/claim?languages=Q1860")
+        response = client.post("/politicians/claim")
         assert response.status_code == 401
 
     def test_country_filter_requires_matching_citizenship_statement(
@@ -308,19 +308,6 @@ class TestClaimPoliticianEndpoint:
         assert response.wikidata_id is None
         create_task.assert_not_called()
 
-    def test_unrelated_requests_do_not_claim_or_schedule_enrichment(
-        self, client, mock_auth
-    ):
-        with (
-            patch("poliloom.api.politicians.claim_next") as claim,
-            patch("poliloom.api.politicians.schedule_enrichment") as schedule,
-        ):
-            response = client.get("/politicians/search?q=test", headers=mock_auth)
-
-        assert response.status_code == 200
-        claim.assert_not_called()
-        schedule.assert_not_called()
-
 
 class TestGetPoliticianByQidEndpoint:
     """Test the GET /politicians/{qid} endpoint."""
@@ -354,7 +341,7 @@ class TestGetPoliticianByQidEndpoint:
 
     def test_requires_authentication(self, client):
         """Test that endpoint requires authentication."""
-        response = client.get("/politicians/Q123456?languages=Q1860")
+        response = client.get("/politicians/Q123456")
         assert response.status_code == 401
 
 
@@ -727,6 +714,7 @@ class TestGetPoliticianSources:
         assert source_ids == {str(own.id), str(own_languageless.id)}
 
 
+@pytest.mark.usefixtures("mock_find_similar")
 class TestSearchPoliticiansEndpoint:
     """Test the GET /politicians/search endpoint."""
 
@@ -781,6 +769,17 @@ class TestSearchPoliticiansEndpoint:
             "evidence"
         ]
         assert evidence[0]["source"]["id"] == str(sample_source.id)
+
+    def test_search_does_not_claim_or_schedule_enrichment(self, client, mock_auth):
+        with (
+            patch("poliloom.api.politicians.claim_next") as claim,
+            patch("poliloom.api.politicians.schedule_enrichment") as schedule,
+        ):
+            response = client.get("/politicians/search?q=test", headers=mock_auth)
+
+        assert response.status_code == 200
+        claim.assert_not_called()
+        schedule.assert_not_called()
 
     def test_search_requires_query(self, client, mock_auth):
         """Test that search endpoint requires a query parameter."""

@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 from datetime import UTC, datetime
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from openai import OpenAIError
@@ -43,7 +43,7 @@ class TestEnrichment:
     @pytest.fixture
     def mock_openai_client(self):
         """Create a mock OpenAI client."""
-        return Mock()
+        return Mock(responses=Mock(parse=AsyncMock()))
 
     @pytest.mark.asyncio
     async def test_extract_properties_generic_returns_parsed_dates(
@@ -64,14 +64,7 @@ class TestEnrichment:
                 supporting_quotes=["died May 20, 2020"],
             ),
         ]
-        mock_response = Mock()
-        mock_response.output_parsed = mock_parsed
-
-        # Make the mock async
-        async def mock_parse(*args, **kwargs):
-            return mock_response
-
-        mock_openai_client.responses.parse = mock_parse
+        mock_openai_client.responses.parse.return_value.output_parsed = mock_parsed
 
         properties = await extract_properties_generic(
             mock_openai_client, "test content", sample_politician, DATES_CONFIG
@@ -88,14 +81,7 @@ class TestEnrichment:
         self, mock_openai_client, sample_politician
     ):
         """extract_properties_generic returns None when the LLM parses nothing."""
-        mock_response = Mock()
-        mock_response.output_parsed = None
-
-        # Make the mock async
-        async def mock_parse(*args, **kwargs):
-            return mock_response
-
-        mock_openai_client.responses.parse = mock_parse
+        mock_openai_client.responses.parse.return_value.output_parsed = None
 
         properties = await extract_properties_generic(
             mock_openai_client, "test content", sample_politician, DATES_CONFIG
@@ -108,12 +94,7 @@ class TestEnrichment:
         self, mock_openai_client, sample_politician
     ):
         """extract_properties_generic returns None when the LLM call raises."""
-
-        # Make the mock async and raise exception
-        async def mock_parse(*args, **kwargs):
-            raise OpenAIError("API Error")
-
-        mock_openai_client.responses.parse = mock_parse
+        mock_openai_client.responses.parse.side_effect = OpenAIError("API Error")
 
         properties = await extract_properties_generic(
             mock_openai_client, "test content", sample_politician, DATES_CONFIG
@@ -121,7 +102,7 @@ class TestEnrichment:
 
         assert properties is None
 
-    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("mock_find_similar")
     async def test_extract_two_stage_generic_maps_positions(
         self, mock_openai_client, db_session, sample_politician
     ):
@@ -150,20 +131,10 @@ class TestEnrichment:
         mock_parsed2 = Mock()
         mock_parsed2.wikidata_position_qid = "Q30185"
 
-        mock_response1 = Mock()
-        mock_response1.output_parsed = mock_parsed1
-        mock_response2 = Mock()
-        mock_response2.output_parsed = mock_parsed2
-
-        # Make the mock async with side_effect
-        call_count = [0]
-
-        async def mock_parse(*args, **kwargs):
-            result = [mock_response1, mock_response2][call_count[0]]
-            call_count[0] += 1
-            return result
-
-        mock_openai_client.responses.parse = mock_parse
+        mock_openai_client.responses.parse.side_effect = [
+            Mock(output_parsed=mock_parsed1),
+            Mock(output_parsed=mock_parsed2),
+        ]
 
         positions = await extract_two_stage_generic(
             mock_openai_client,
@@ -186,14 +157,7 @@ class TestEnrichment:
         """extract_two_stage_generic returns an empty list when no positions are extracted."""
         mock_parsed = Mock()
         mock_parsed.positions = []
-        mock_response = Mock()
-        mock_response.output_parsed = mock_parsed
-
-        # Make the mock async
-        async def mock_parse(*args, **kwargs):
-            return mock_response
-
-        mock_openai_client.responses.parse = mock_parse
+        mock_openai_client.responses.parse.return_value.output_parsed = mock_parsed
 
         positions = await extract_two_stage_generic(
             mock_openai_client,
@@ -205,7 +169,7 @@ class TestEnrichment:
 
         assert positions == []
 
-    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("mock_find_similar")
     async def test_extract_two_stage_generic_maps_birthplaces(
         self, mock_openai_client, db_session, sample_politician
     ):
@@ -232,20 +196,10 @@ class TestEnrichment:
         mock_parsed2 = Mock()
         mock_parsed2.wikidata_location_qid = "Q28513"
 
-        mock_response1 = Mock()
-        mock_response1.output_parsed = mock_parsed1
-        mock_response2 = Mock()
-        mock_response2.output_parsed = mock_parsed2
-
-        # Make the mock async with side_effect
-        call_count = [0]
-
-        async def mock_parse(*args, **kwargs):
-            result = [mock_response1, mock_response2][call_count[0]]
-            call_count[0] += 1
-            return result
-
-        mock_openai_client.responses.parse = mock_parse
+        mock_openai_client.responses.parse.side_effect = [
+            Mock(output_parsed=mock_parsed1),
+            Mock(output_parsed=mock_parsed2),
+        ]
 
         birthplaces = await extract_two_stage_generic(
             mock_openai_client,

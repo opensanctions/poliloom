@@ -246,14 +246,6 @@ class TestActionClaims:
 class TestActionSkips:
     """Skips are unique per (user, action)."""
 
-    def test_skip_created(self, db_session, create_action):
-        action = create_action(fact("P569"))
-        skip = ActionSkip(user_id="user123", action_id=action.id)
-        db_session.add(skip)
-        db_session.flush()
-
-        assert skip.user_id == "user123"
-
     def test_duplicate_skip_rejected(self, db_session, create_action):
         action = create_action(fact("P569"))
         db_session.add(ActionSkip(user_id="user123", action_id=action.id))

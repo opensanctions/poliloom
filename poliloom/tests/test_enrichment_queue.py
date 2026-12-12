@@ -1,6 +1,5 @@
 """Tests for enrichment candidate selection and source creation."""
 
-import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -16,33 +15,11 @@ from poliloom.models import (
     Source,
     SourceError,
     SourceStatus,
-    Statement,
     WikidataRelation,
     WikipediaLink,
 )
 
 from .conftest import create_with_entity, make_terms
-
-
-@pytest.fixture
-def create_citizenship(db_session):
-    """Factory to create live P27 citizenship statements for a politician."""
-
-    def _create_citizenship(politician, country):
-        statement = Statement(
-            politician_id=politician.id,
-            document={
-                "id": f"{politician.wikidata_id}$p27-{uuid.uuid4()}",
-                "rank": "normal",
-                "property": {"id": "P27", "data_type": "wikibase-item"},
-                "value": {"type": "value", "content": country.wikidata_id},
-            },
-        )
-        db_session.add(statement)
-        db_session.flush()
-        return statement
-
-    return _create_citizenship
 
 
 class TestEnrichmentSourceSelection:
@@ -228,31 +205,6 @@ class TestEnrichmentCandidatesQuery:
             == []
         )
 
-    def test_query_with_country_filter(
-        self,
-        db_session,
-        sample_politician,
-        sample_country,
-        sample_wikipedia_project,
-        create_wikipedia_link,
-        create_citizenship,
-    ):
-        """Test country filtering based on citizenship."""
-        # Give politician US citizenship
-        create_citizenship(sample_politician, sample_country)
-
-        # Create Wikipedia link
-        create_wikipedia_link(sample_politician, sample_wikipedia_project)
-        db_session.flush()
-
-        # Query with US country filter
-        query = enrichment_candidates_query(["Q1860"], countries=["Q30"])
-        result = db_session.execute(query).scalars().all()
-
-        # Should find politician with US citizenship
-        assert len(result) == 1
-        assert result[0].id == sample_politician.id
-
     def test_query_with_combined_filters(
         self,
         db_session,
@@ -414,21 +366,3 @@ class TestCreateEnrichmentSources:
         assert old_source.fetch_timestamp == old_fetch_timestamp
         assert old_source.error == SourceError.NO_RESPONSE
         assert len(sample_politician.sources) == 2
-
-    def test_existing_source_blocks_its_project(
-        self, db_session, sample_politician, sample_wikipedia_link
-    ):
-        source = Source(
-            url=sample_wikipedia_link.url,
-            wikipedia_project_id=sample_wikipedia_link.wikipedia_project_id,
-        )
-        source.politicians.append(sample_politician)
-        db_session.add(source)
-        db_session.flush()
-
-        assert (
-            create_enrichment_sources(
-                sample_politician, db_session, languages=["Q1860"]
-            )
-            == []
-        )

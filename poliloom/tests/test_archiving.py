@@ -23,7 +23,7 @@ from poliloom.models import (
 
 
 @pytest.fixture
-def playwright_goto(monkeypatch):
+def playwright_goto():
     """Mock Playwright and let fetch tests configure the navigation outcome."""
     goto = AsyncMock(return_value=Mock(ok=True, status=200))
     cdp_session = Mock(send=AsyncMock(return_value={"data": "<mhtml>content</mhtml>"}))
@@ -36,7 +36,6 @@ def playwright_goto(monkeypatch):
     manager = MagicMock()
     manager.__aenter__.return_value = playwright
 
-    monkeypatch.setenv("PLAYWRIGHT_WS_ENDPOINT", "ws://localhost:9222/")
     with patch("poliloom.archiving.async_playwright", return_value=manager):
         yield goto
 

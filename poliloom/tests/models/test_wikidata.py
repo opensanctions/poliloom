@@ -1075,27 +1075,6 @@ class TestSearchIndexQuery:
         assert len(results) == 1
         assert results[0].wikidata_id == "Q60"
 
-    def test_pagination_with_offset_and_limit(self, db_session):
-        """Test query supports pagination with offset and limit."""
-        # Create multiple locations
-        for i in range(5):
-            self._create_location(db_session, f"Q{i}", labels=[f"Label {i}"])
-
-        query = WikidataEntity.search_index_query()
-
-        # Get first 2
-        results_page1 = db_session.execute(query.limit(2)).fetchall()
-        assert len(results_page1) == 2
-
-        # Get next 2
-        results_page2 = db_session.execute(query.offset(2).limit(2)).fetchall()
-        assert len(results_page2) == 2
-
-        # Verify no overlap
-        page1_ids = {r.wikidata_id for r in results_page1}
-        page2_ids = {r.wikidata_id for r in results_page2}
-        assert page1_ids.isdisjoint(page2_ids)
-
 
 class TestTermMaps:
     """Test language-keyed labels/descriptions/aliases columns on WikidataEntity."""

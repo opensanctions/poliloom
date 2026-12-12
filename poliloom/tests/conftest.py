@@ -2,11 +2,9 @@
 
 import uuid
 from datetime import UTC, datetime
-from pathlib import Path
 from unittest.mock import AsyncMock, patch
 from unittest.mock import Mock as SyncMock
 
-import orjson
 import pytest
 from sqlalchemy.orm import Session
 
@@ -26,6 +24,7 @@ from poliloom.models import (
     SourceLanguage,
     Statement,
     WikidataEntity,
+    WikidataEntityMixin,
     WikipediaLink,
 )
 
@@ -53,49 +52,24 @@ def create_with_entity(entity_cls, session, wikidata_id: str, terms: dict):
     return entity
 
 
-@pytest.fixture(autouse=True)
-def mock_find_similar(db_session):
-    """Mock find_similar on all searchable models to use term-based search.
+@pytest.fixture
+def mock_find_similar(db_session, monkeypatch):
+    """Use database labels and aliases instead of Meilisearch in search tests."""
 
-    This avoids needing Meilisearch in tests.
-    Applied automatically to all tests.
-    """
+    @classmethod
+    def find_similar(cls, query, limit=100):
+        query = query.lower()
+        matches = []
+        for entity in db_session.query(cls):
+            terms = entity.wikidata_entity
+            values = list(terms.labels.values())
+            for aliases in terms.aliases.values():
+                values.extend(aliases)
+            if any(query in value.lower() for value in values):
+                matches.append(entity.wikidata_id)
+        return matches[:limit]
 
-    def make_mock_find_similar(model_class):
-        """Create a mock find_similar that searches label and alias values."""
-
-        @classmethod
-        def mock_find_similar(cls, query, limit=100):
-            query_lower = query.lower()
-            entities = (
-                db_session.query(model_class)
-                .join(
-                    WikidataEntity,
-                    model_class.wikidata_id == WikidataEntity.wikidata_id,
-                )
-                .all()
-            )
-            matches = []
-            for entity in entities:
-                terms = entity.wikidata_entity
-                values = list(terms.labels.values())
-                for language_aliases in terms.aliases.values():
-                    values.extend(language_aliases)
-                if any(query_lower in value.lower() for value in values):
-                    matches.append(entity.wikidata_id)
-            return matches[:limit]
-
-        return mock_find_similar
-
-    # Patch find_similar on all searchable models
-    with (
-        patch.object(Location, "find_similar", make_mock_find_similar(Location)),
-        patch.object(Country, "find_similar", make_mock_find_similar(Country)),
-        patch.object(Language, "find_similar", make_mock_find_similar(Language)),
-        patch.object(Position, "find_similar", make_mock_find_similar(Position)),
-        patch.object(Politician, "find_similar", make_mock_find_similar(Politician)),
-    ):
-        yield
+    monkeypatch.setattr(WikidataEntityMixin, "find_similar", find_similar)
 
 
 @pytest.fixture(autouse=True)
@@ -106,13 +80,6 @@ def mock_search():
         side_effect=AssertionError("Unexpected Meilisearch access"),
     ):
         yield
-
-
-def load_json_fixture(filename):
-    """Load a JSON fixture file."""
-    fixtures_dir = Path(__file__).parent / "fixtures"
-    with open(fixtures_dir / filename, "rb") as f:
-        return orjson.loads(f.read())
 
 
 @pytest.fixture(scope="session")
@@ -504,8 +471,6 @@ def client(db_session):
 
     Uses dependency_overrides to inject the transaction-based test session
     into all API endpoints, ensuring test isolation.
-
-    Note: find_similar is mocked globally via mock_find_similar fixture.
     """
     from fastapi.testclient import TestClient
 
