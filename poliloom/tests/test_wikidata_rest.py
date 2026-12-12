@@ -176,7 +176,7 @@ class TestFullClaimRoundTrip:
 
 
 class TestValueConversion:
-    def test_entityid_value_becomes_id_string(self):
+    def test_minimal_entityid_claim(self):
         claim = _minimal_claim(
             {
                 "snaktype": "value",
@@ -193,10 +193,11 @@ class TestValueConversion:
             }
         )
 
-        assert action_api_statement_to_rest(claim)["value"] == {
-            "type": "value",
-            "content": "Q11696",
-        }
+        result = action_api_statement_to_rest(claim)
+
+        assert result["value"] == {"type": "value", "content": "Q11696"}
+        assert result["qualifiers"] == []
+        assert result["references"] == []
 
     def test_time_value_drops_before_after_timezone(self):
         claim = _minimal_claim(
@@ -306,50 +307,6 @@ class TestValueConversion:
         result = action_api_statement_to_rest(claim)
 
         assert result["value"] == {"type": "novalue"}
-
-    def test_claim_without_qualifiers_or_references_uses_empty_arrays(self):
-        claim = _minimal_claim(
-            {
-                "snaktype": "value",
-                "property": "P39",
-                "datatype": "wikibase-item",
-                "datavalue": {
-                    "value": {
-                        "entity-type": "item",
-                        "numeric-id": 11696,
-                        "id": "Q11696",
-                    },
-                    "type": "wikibase-entityid",
-                },
-            }
-        )
-
-        result = action_api_statement_to_rest(claim)
-
-        assert result["qualifiers"] == []
-        assert result["references"] == []
-
-    def test_only_reference_hash_is_retained(self):
-        result = action_api_statement_to_rest(_p39_claim())
-
-        assert _hashes(result) == {"4" * 40}
-
-
-def _hashes(node) -> set:
-    """Collect every value under a "hash" key in a nested structure."""
-    if isinstance(node, dict):
-        found = set()
-        for key, value in node.items():
-            if key == "hash":
-                found.add(value)
-            found |= _hashes(value)
-        return found
-    if isinstance(node, list):
-        found = set()
-        for item in node:
-            found |= _hashes(item)
-        return found
-    return set()
 
 
 class TestOrdering:

@@ -1,5 +1,7 @@
 """Tests for the WikidataEntityProcessor class."""
 
+import pytest
+
 from poliloom.models.base import RelationType
 from poliloom.wikidata.entity_processor import WikidataEntityProcessor
 
@@ -74,142 +76,33 @@ class TestWikidataEntityProcessor:
         truthy_claims = entity.get_truthy_claims("P31")
         assert len(truthy_claims) == 2
 
-    def test_date_extraction(self):
-        """Test date extraction with different precisions."""
-        entity_data = {
-            "id": "Q136",
-            "claims": {
-                "P580": [  # start time
-                    {
-                        "rank": "normal",
-                        "mainsnak": {
-                            "datavalue": {
-                                "type": "time",
-                                "value": {
-                                    "time": "+1970-06-15T00:00:00Z",
-                                    "precision": 11,  # day precision
-                                },
-                            }
-                        },
-                    }
-                ]
-            },
+    @pytest.mark.parametrize(
+        ("time_string", "precision", "is_bce"),
+        [
+            pytest.param("+1970-06-15T00:00:00Z", 11, False, id="ce-day"),
+            pytest.param("+1970-00-00T00:00:00Z", 9, False, id="ce-year"),
+            pytest.param("-0347-00-00T00:00:00Z", 9, True, id="bce-year"),
+            pytest.param("-0322-10-07T00:00:00Z", 11, True, id="bce-day"),
+            pytest.param("-0348-00-00T00:00:00Z", 8, True, id="bce-decade"),
+            pytest.param("-0400-00-00T00:00:00Z", 7, True, id="bce-century"),
+            pytest.param("-1000-00-00T00:00:00Z", 6, True, id="bce-millennium"),
+        ],
+    )
+    def test_date_extraction(self, time_string, precision, is_bce):
+        claim = {
+            "mainsnak": {
+                "datavalue": {
+                    "type": "time",
+                    "value": {"time": time_string, "precision": precision},
+                }
+            }
         }
-        entity = WikidataEntityProcessor(entity_data)
+        date = WikidataEntityProcessor({}).extract_date_from_claim(claim)
 
-        claims = entity.get_truthy_claims("P580")
-        date_info = entity.extract_date_from_claim(claims[0])
-
-        assert date_info is not None
-        assert date_info.time_string == "+1970-06-15T00:00:00Z"
-        assert date_info.precision == 11
-        assert not date_info.is_bce
-
-        # Test year precision with actual year precision data
-        entity_data["claims"]["P580"][0]["mainsnak"]["datavalue"]["value"]["time"] = (
-            "+1970-00-00T00:00:00Z"
-        )
-        entity_data["claims"]["P580"][0]["mainsnak"]["datavalue"]["value"][
-            "precision"
-        ] = 9
-        entity = WikidataEntityProcessor(entity_data)
-
-        claims = entity.get_truthy_claims("P580")
-        date_info = entity.extract_date_from_claim(claims[0])
-
-        assert date_info.time_string == "+1970-00-00T00:00:00Z"
-        assert date_info.precision == 9
-
-    def test_bce_date_extraction(self):
-        """Test BCE date extraction (negative years)."""
-        entity_data = {
-            "id": "Q859",  # Plato
-            "claims": {
-                "P570": [  # death date
-                    {
-                        "rank": "normal",
-                        "mainsnak": {
-                            "datavalue": {
-                                "type": "time",
-                                "value": {
-                                    "time": "-0347-00-00T00:00:00Z",  # 347 BCE
-                                    "precision": 9,  # year precision
-                                },
-                            }
-                        },
-                    }
-                ]
-            },
-        }
-        entity = WikidataEntityProcessor(entity_data)
-
-        claims = entity.get_truthy_claims("P570")
-        date_info = entity.extract_date_from_claim(claims[0])
-
-        assert date_info is not None
-        assert date_info.time_string == "-0347-00-00T00:00:00Z"
-        assert date_info.precision == 9
-        assert date_info.is_bce
-
-        # Test BCE date with day precision
-        entity_data["claims"]["P570"][0]["mainsnak"]["datavalue"]["value"] = {
-            "time": "-0322-10-07T00:00:00Z",  # Aristotle's death date
-            "precision": 11,  # day precision
-        }
-        entity = WikidataEntityProcessor(entity_data)
-
-        claims = entity.get_truthy_claims("P570")
-        date_info = entity.extract_date_from_claim(claims[0])
-
-        assert date_info is not None
-        assert date_info.time_string == "-0322-10-07T00:00:00Z"
-        assert date_info.precision == 11
-        assert date_info.is_bce
-
-        # Test BCE date with decade precision (precision 8)
-        entity_data["claims"]["P570"][0]["mainsnak"]["datavalue"]["value"] = {
-            "time": "-0348-00-00T00:00:00Z",  # Plato's preferred death date
-            "precision": 8,  # decade precision
-        }
-        entity = WikidataEntityProcessor(entity_data)
-
-        claims = entity.get_truthy_claims("P570")
-        date_info = entity.extract_date_from_claim(claims[0])
-
-        assert date_info is not None
-        assert date_info.time_string == "-0348-00-00T00:00:00Z"
-        assert date_info.precision == 8
-        assert date_info.is_bce
-
-        # Test BCE date with century precision (precision 7)
-        entity_data["claims"]["P570"][0]["mainsnak"]["datavalue"]["value"] = {
-            "time": "-0400-00-00T00:00:00Z",  # 5th century BCE
-            "precision": 7,  # century precision
-        }
-        entity = WikidataEntityProcessor(entity_data)
-
-        claims = entity.get_truthy_claims("P570")
-        date_info = entity.extract_date_from_claim(claims[0])
-
-        assert date_info is not None
-        assert date_info.time_string == "-0400-00-00T00:00:00Z"
-        assert date_info.precision == 7
-        assert date_info.is_bce
-
-        # Test BCE date with millennium precision (precision 6)
-        entity_data["claims"]["P570"][0]["mainsnak"]["datavalue"]["value"] = {
-            "time": "-1000-00-00T00:00:00Z",  # 2nd millennium BCE
-            "precision": 6,  # millennium precision
-        }
-        entity = WikidataEntityProcessor(entity_data)
-
-        claims = entity.get_truthy_claims("P570")
-        date_info = entity.extract_date_from_claim(claims[0])
-
-        assert date_info is not None
-        assert date_info.time_string == "-1000-00-00T00:00:00Z"
-        assert date_info.precision == 6
-        assert date_info.is_bce
+        assert date is not None
+        assert date.time_string == time_string
+        assert date.precision == precision
+        assert date.is_bce is is_bce
 
     def test_collect_parent_ids(self):
         """Test collecting parent IDs across all relation types."""
