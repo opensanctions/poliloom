@@ -1,6 +1,7 @@
 """Tests for POST /politicians/{qid}/sources endpoint."""
 
 from unittest.mock import AsyncMock, patch
+from uuid import UUID
 
 from poliloom.models import Source, SourceStatus
 
@@ -13,7 +14,7 @@ class TestCreateSource:
             f"/politicians/{sample_politician.wikidata_id}/sources",
             json={"url": "https://example.com"},
         )
-        assert response.status_code in [401, 403]
+        assert response.status_code == 401
 
     def test_not_found_for_unknown_qid(self, client, mock_auth):
         response = client.post(
@@ -24,56 +25,26 @@ class TestCreateSource:
         assert response.status_code == 404
 
     @patch("poliloom.api.politicians.process_source_task", new_callable=AsyncMock)
-    def test_creates_source(
+    def test_creates_links_and_schedules_source(
         self, mock_process, client, mock_auth, db_session, sample_politician
     ):
-        """Test that a source is created and linked to the politician."""
+        url = "https://example.com/article"
         response = client.post(
             f"/politicians/{sample_politician.wikidata_id}/sources",
-            json={"url": "https://example.com/article"},
+            json={"url": url},
             headers=mock_auth,
         )
         assert response.status_code == 202
         data = response.json()
-        assert data["url"] == "https://example.com/article"
+        assert data["url"] == url
         assert data["status"] == "processing"
 
-        # Verify the page exists in DB with correct attributes
-        page = db_session.get(Source, data["id"])
-        assert page is not None
-        assert page.status == SourceStatus.PROCESSING
-        assert page.user_id == "12345"  # from mock_auth fixture
-
-    @patch("poliloom.api.politicians.process_source_task", new_callable=AsyncMock)
-    def test_links_page_to_politician(
-        self, mock_process, client, mock_auth, db_session, sample_politician
-    ):
-        """Test that the source is linked to the politician."""
-        response = client.post(
-            f"/politicians/{sample_politician.wikidata_id}/sources",
-            json={"url": "https://example.com/article"},
-            headers=mock_auth,
-        )
-        assert response.status_code == 202
+        source = db_session.get(Source, UUID(data["id"]))
+        assert source is not None
+        assert source.url == url
+        assert source.status == SourceStatus.PROCESSING
+        assert source.user_id == "12345"  # from mock_auth fixture
 
         db_session.refresh(sample_politician)
-        page_urls = [p.url for p in sample_politician.sources]
-        assert "https://example.com/article" in page_urls
-
-    @patch("poliloom.api.politicians.process_source_task", new_callable=AsyncMock)
-    def test_fires_background_task(
-        self, mock_process, client, mock_auth, db_session, sample_politician
-    ):
-        """Test that process_source_task is launched as a background task."""
-        response = client.post(
-            f"/politicians/{sample_politician.wikidata_id}/sources",
-            json={"url": "https://example.com/article"},
-            headers=mock_auth,
-        )
-        assert response.status_code == 202
-
-        # asyncio.create_task calls process_source_task with source_id and politician_id
-        mock_process.assert_called_once()
-        call_args = mock_process.call_args
-        # First arg is source_id (UUID), second is politician_id
-        assert call_args[0][1] == sample_politician.id
+        assert source in sample_politician.sources
+        mock_process.assert_called_once_with(source.id, sample_politician.id)

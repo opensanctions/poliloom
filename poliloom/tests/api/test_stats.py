@@ -141,113 +141,43 @@ class TestStatsTimeseries:
         )
         assert data["country_coverage"] == []
 
-    def test_timeseries_counts_decisions_by_week(self, client, db_session, mock_auth):
-        """Accepted and discarded actions in the current week are counted."""
-        politician = create_with_entity(
-            Politician, db_session, "Q123", make_terms("Test Politician")
-        )
-        db_session.flush()
-
-        create_action(
-            db_session, politician, is_accepted=True, decided_at=datetime.now(UTC)
-        )
-        create_action(
-            db_session, politician, is_accepted=False, decided_at=datetime.now(UTC)
-        )
-        db_session.commit()
-
-        response = client.get("/stats", headers=mock_auth)
-        assert response.status_code == 200
-
-        data = response.json()
-        weeks_with_data = [
-            w
-            for w in data["decisions_timeseries"]
-            if w["accepted"] > 0 or w["discarded"] > 0
-        ]
-        assert len(weeks_with_data) == 1
-        assert weeks_with_data[0]["accepted"] == 1
-        assert weeks_with_data[0]["discarded"] == 1
-
-    def test_timeseries_separates_weeks(self, client, db_session, mock_auth):
-        """Decisions from different weeks land in different buckets."""
-        politician = create_with_entity(
-            Politician, db_session, "Q123", make_terms("Test Politician")
-        )
-        db_session.flush()
-
-        create_action(
-            db_session, politician, is_accepted=True, decided_at=datetime.now(UTC)
-        )
-        create_action(
-            db_session,
-            politician,
-            is_accepted=False,
-            decided_at=datetime.now(UTC) - timedelta(weeks=2),
-        )
-        db_session.commit()
-
-        response = client.get("/stats", headers=mock_auth)
-        assert response.status_code == 200
-
-        data = response.json()
-        weeks_with_data = [
-            w
-            for w in data["decisions_timeseries"]
-            if w["accepted"] > 0 or w["discarded"] > 0
-        ]
-        assert len(weeks_with_data) == 2
-        by_date = {w["date"]: w for w in weeks_with_data}
-        earlier, current = sorted(by_date)
-        assert by_date[current]["accepted"] == 1
-        assert by_date[current]["discarded"] == 0
-        assert by_date[earlier]["accepted"] == 0
-        assert by_date[earlier]["discarded"] == 1
-
-    def test_timeseries_ignores_pending_actions(self, client, db_session, mock_auth):
-        """Pending actions are not decisions and must not appear."""
-        politician = create_with_entity(
-            Politician, db_session, "Q123", make_terms("Test Politician")
-        )
-        db_session.flush()
-
-        create_action(db_session, politician)
-        db_session.commit()
-
-        response = client.get("/stats", headers=mock_auth)
-        assert response.status_code == 200
-
-        data = response.json()
-        assert all(
-            w["accepted"] == 0 and w["discarded"] == 0
-            for w in data["decisions_timeseries"]
-        )
-
-    def test_timeseries_ignores_decisions_outside_cooldown(
-        self, client, db_session, mock_auth
+    def test_timeseries_counts_recent_decisions_by_week(
+        self, client, db_session, mock_auth, sample_politician
     ):
-        """Decisions older than the cooldown period are not counted."""
-        politician = create_with_entity(
-            Politician, db_session, "Q123", make_terms("Test Politician")
-        )
-        db_session.flush()
-
-        create_action(
-            db_session,
-            politician,
-            is_accepted=True,
-            decided_at=datetime.now(UTC) - timedelta(days=400),
-        )
+        now = datetime.now(UTC)
+        two_weeks = timedelta(weeks=2)
+        for is_accepted, decided_at in [
+            (True, now),
+            (True, now),
+            (False, now),
+            (False, now - two_weeks),
+            (True, now - timedelta(days=400)),  # outside the cooldown
+        ]:
+            create_action(
+                db_session,
+                sample_politician,
+                is_accepted=is_accepted,
+                decided_at=decided_at,
+            )
+        create_action(db_session, sample_politician)  # pending, not a decision
         db_session.commit()
 
         response = client.get("/stats", headers=mock_auth)
         assert response.status_code == 200
 
-        data = response.json()
-        assert all(
-            w["accepted"] == 0 and w["discarded"] == 0
-            for w in data["decisions_timeseries"]
-        )
+        week_start = now.date() - timedelta(days=now.weekday())
+        assert [
+            point
+            for point in response.json()["decisions_timeseries"]
+            if point["accepted"] or point["discarded"]
+        ] == [
+            {
+                "date": (week_start - two_weeks).isoformat(),
+                "accepted": 0,
+                "discarded": 1,
+            },
+            {"date": week_start.isoformat(), "accepted": 2, "discarded": 1},
+        ]
 
 
 class TestStatsCountryCoverage:

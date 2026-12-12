@@ -381,4 +381,4 @@ def test_nonexistent_politician_returns_404(client, mock_auth):
 
 
 def test_requires_authentication(client):
-    assert submit(client, None, []).status_code in [401, 403]
+    assert submit(client, None, []).status_code == 401

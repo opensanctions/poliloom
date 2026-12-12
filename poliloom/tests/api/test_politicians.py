@@ -195,51 +195,41 @@ class TestClaimPoliticianEndpoint:
 
     def test_requires_authentication(self, client):
         """Test that endpoint requires authentication."""
-        response = client.post("/politicians/claim")
-        assert response.status_code in [401, 403]
+        response = client.post("/politicians/claim?languages=Q1860")
+        assert response.status_code == 401
 
-    def test_country_filter_excludes_non_matching(
+    def test_country_filter_requires_matching_citizenship_statement(
         self,
         client,
         mock_auth,
-        politician_with_pending_actions,
-        sample_germany_country,
-    ):
-        """The sample politician has no citizenship statement, so a Germany filter excludes it."""
-        response = client.post(
-            f"/politicians/claim?languages=Q1860&countries={sample_germany_country.wikidata_id}",
-            headers=mock_auth,
-        )
-        assert response.status_code == 200
-        assert response.json()["wikidata_id"] is None
-
-    def test_country_filter_matches_citizenship_statement(
-        self,
-        client,
-        mock_auth,
-        db_session,
         sample_politician,
         sample_country,
         sample_germany_country,
         create_statement,
         create_action,
     ):
-        """Country filters match live P27 citizenship statements."""
+        create_action(sample_politician, birth_date_fact())
+        claim_url = "/politicians/claim?languages=Q1860"
+        us = f"{claim_url}&countries={sample_country.wikidata_id}"
+        germany = f"{claim_url}&countries={sample_germany_country.wikidata_id}"
+
+        response = client.post(us, headers=mock_auth)
+        assert response.status_code == 200
+        assert response.json() == {"wikidata_id": None}
+
         create_statement(
             sample_politician,
             statement_document("Q123456$citizen-1", "P27", sample_country.wikidata_id),
         )
-        create_action(sample_politician, birth_date_fact())
 
-        response = client.post(
-            "/politicians/claim?languages=Q1860&countries=Q30", headers=mock_auth
-        )
-        assert response.json()["wikidata_id"] == "Q123456"
+        # Check the mismatch before the successful request reserves the action.
+        response = client.post(germany, headers=mock_auth)
+        assert response.status_code == 200
+        assert response.json() == {"wikidata_id": None}
 
-        response = client.post(
-            "/politicians/claim?languages=Q1860&countries=Q183", headers=mock_auth
-        )
-        assert response.json()["wikidata_id"] is None
+        response = client.post(us, headers=mock_auth)
+        assert response.status_code == 200
+        assert response.json() == {"wikidata_id": sample_politician.wikidata_id}
 
     def test_second_request_does_not_reserve_own_live_claim(
         self, client, mock_auth, politician_with_pending_actions
@@ -364,8 +354,8 @@ class TestGetPoliticianByQidEndpoint:
 
     def test_requires_authentication(self, client):
         """Test that endpoint requires authentication."""
-        response = client.get("/politicians/Q123456")
-        assert response.status_code in [401, 403]
+        response = client.get("/politicians/Q123456?languages=Q1860")
+        assert response.status_code == 401
 
 
 class TestGetPoliticianStatements:
@@ -800,4 +790,4 @@ class TestSearchPoliticiansEndpoint:
     def test_search_requires_authentication(self, client):
         """Test that search endpoint requires authentication."""
         response = client.get("/politicians/search?q=test")
-        assert response.status_code in [401, 403]
+        assert response.status_code == 401

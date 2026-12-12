@@ -67,13 +67,6 @@ class TestSSE:
         assert payload["politician_ids"] == ["pol-1"]
         assert payload["source_id"] == "page-1"
 
-    def test_fanout_decision_count_event(self):
-        q1 = event_bus.subscribe("user1")
-        event_bus._fanout(asdict(DecisionCountEvent(total=7)))
-        payload = q1.get_nowait()
-        assert payload["type"] == "decision_count"
-        assert payload["total"] == 7
-
     def test_fanout_no_subscribers(self):
         """Should not raise when no subscribers exist."""
         event_bus._fanout(asdict(SourceStatusEvent(source_id="x", status="done")))
@@ -85,30 +78,7 @@ class TestSSEIntegration:
     def setup_method(self):
         event_bus._subscribers.clear()
 
-    async def test_notify_round_trip(self):
-        ready = event_bus.start()
-        try:
-            await asyncio.wait_for(ready.wait(), timeout=2)
-
-            queue = event_bus.subscribe("user1")
-            with Session(get_engine()) as db:
-                event_bus.notify(
-                    SourceStatusEvent(
-                        politician_ids=["pol-1"],
-                        source_id="src-1",
-                        status="done",
-                    ),
-                    db,
-                )
-                db.commit()
-            payload = await asyncio.wait_for(queue.get(), timeout=2)
-            assert payload["type"] == "source_status"
-            assert payload["source_id"] == "src-1"
-            assert payload["politician_ids"] == ["pol-1"]
-        finally:
-            await event_bus.stop()
-
-    async def test_notify_multiple_events(self):
+    async def test_notify_round_trip_for_multiple_events(self):
         ready = event_bus.start()
         try:
             await asyncio.wait_for(ready.wait(), timeout=2)
@@ -118,14 +88,34 @@ class TestSSEIntegration:
                 event_bus.notify(
                     SourceStatusEvent(source_id="a", status="processing"), db
                 )
+                event_bus.notify(
+                    SourceStatusEvent(
+                        politician_ids=["pol-1"], source_id="src-1", status="done"
+                    ),
+                    db,
+                )
                 event_bus.notify(DecisionCountEvent(total=3), db)
                 db.commit()
 
-            p1 = await asyncio.wait_for(queue.get(), timeout=2)
-            p2 = await asyncio.wait_for(queue.get(), timeout=2)
-            types = {p1["type"], p2["type"]}
-            assert types == {"source_status", "decision_count"}
-            decision = next(p for p in (p1, p2) if p["type"] == "decision_count")
-            assert decision["total"] == 3
+            payloads = [
+                await asyncio.wait_for(queue.get(), timeout=2) for _ in range(3)
+            ]
+            assert {
+                "type": "source_status",
+                "politician_ids": [],
+                "source_id": "a",
+                "status": "processing",
+                "error": None,
+                "http_status_code": None,
+            } in payloads
+            assert {
+                "type": "source_status",
+                "politician_ids": ["pol-1"],
+                "source_id": "src-1",
+                "status": "done",
+                "error": None,
+                "http_status_code": None,
+            } in payloads
+            assert {"type": "decision_count", "total": 3} in payloads
         finally:
             await event_bus.stop()

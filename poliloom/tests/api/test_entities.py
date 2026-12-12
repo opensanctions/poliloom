@@ -67,13 +67,10 @@ class TestGetLanguages:
         assert "descriptions" not in english["terms"]
         assert "aliases" not in english["terms"]
 
-    def test_languages_with_wikipedia_links(
+    def test_languages_ordered_by_wikipedia_link_count(
         self,
         client,
         mock_auth,
-        sample_language,
-        sample_german_language,
-        sample_french_language,
         sample_politician,
         sample_wikipedia_project,
         sample_german_wikipedia_project,
@@ -81,56 +78,7 @@ class TestGetLanguages:
         create_wikipedia_link,
         db_session,
     ):
-        """Languages should count Wikipedia links through WikipediaProject relations."""
-        politician2 = create_with_entity(
-            Politician, db_session, "Q999888", make_terms("Second Politician")
-        )
-        politician3 = create_with_entity(
-            Politician, db_session, "Q999777", make_terms("Third Politician")
-        )
-        db_session.flush()
-
-        # English: 3 links
-        create_wikipedia_link(sample_politician, sample_wikipedia_project)
-        create_wikipedia_link(politician2, sample_wikipedia_project)
-        create_wikipedia_link(politician3, sample_wikipedia_project)
-
-        # German: 2 links
-        create_wikipedia_link(sample_politician, sample_german_wikipedia_project)
-        create_wikipedia_link(politician2, sample_german_wikipedia_project)
-
-        # French: 1 link
-        create_wikipedia_link(politician3, sample_french_wikipedia_project)
-
-        db_session.flush()
-
-        response = client.get("/languages", headers=mock_auth)
-        assert response.status_code == 200
-
-        languages = response.json()
-
-        # Verify counts
-        language_counts = {
-            lang["wikidata_id"]: lang["sources_count"] for lang in languages
-        }
-
-        assert language_counts["Q1860"] == 3  # English
-        assert language_counts["Q188"] == 2  # German
-        assert language_counts["Q150"] == 1  # French
-
-    def test_languages_ordered_by_source_count_desc(
-        self,
-        client,
-        mock_auth,
-        sample_language,
-        sample_german_language,
-        sample_politician,
-        sample_wikipedia_project,
-        sample_german_wikipedia_project,
-        create_wikipedia_link,
-        db_session,
-    ):
-        """Languages should be ordered by sources_count descending."""
+        """Count links through WikipediaProject relations and sort by decreasing count."""
         politician2 = create_with_entity(
             Politician, db_session, "Q999888", make_terms("Second Politician")
         )
@@ -147,21 +95,21 @@ class TestGetLanguages:
         create_wikipedia_link(politician2, sample_german_wikipedia_project)
         create_wikipedia_link(politician3, sample_german_wikipedia_project)
 
+        # French: 2 links
+        create_wikipedia_link(politician2, sample_french_wikipedia_project)
+        create_wikipedia_link(politician3, sample_french_wikipedia_project)
+
         db_session.flush()
 
         response = client.get("/languages", headers=mock_auth)
         assert response.status_code == 200
-
-        languages = response.json()
-
-        # Find German and English in the results
-        german = next(lang for lang in languages if lang["wikidata_id"] == "Q188")
-        english = next(lang for lang in languages if lang["wikidata_id"] == "Q1860")
-
-        # German should come before English due to higher count
-        german_index = languages.index(german)
-        english_index = languages.index(english)
-        assert german_index < english_index
+        assert [
+            (lang["wikidata_id"], lang["sources_count"]) for lang in response.json()
+        ] == [
+            ("Q188", 3),  # German
+            ("Q150", 2),  # French
+            ("Q1860", 1),  # English
+        ]
 
     def test_languages_requires_authentication(self, client):
         """Endpoint should require authentication."""
@@ -197,7 +145,7 @@ class TestGetCountries:
         assert "descriptions" not in us["terms"]
         assert "aliases" not in us["terms"]
 
-    def test_countries_count_p27_statements(
+    def test_countries_ordered_by_p27_statement_count(
         self,
         client,
         mock_auth,
@@ -206,7 +154,7 @@ class TestGetCountries:
         sample_germany_country,
         sample_france_country,
     ):
-        """Countries should count live P27 citizenship statements."""
+        """Count live P27 citizenship statements and sort by decreasing count."""
         politician1 = create_with_entity(
             Politician, db_session, "Q999888", make_terms("First Politician")
         )
@@ -218,14 +166,14 @@ class TestGetCountries:
         )
         db_session.flush()
 
-        # US: 3 statements
+        # US: 2 statements
         db_session.add(citizenship_statement(politician1, sample_country, "S1"))
         db_session.add(citizenship_statement(politician2, sample_country, "S2"))
-        db_session.add(citizenship_statement(politician3, sample_country, "S3"))
 
-        # Germany: 2 statements
-        db_session.add(citizenship_statement(politician1, sample_germany_country, "S4"))
-        db_session.add(citizenship_statement(politician2, sample_germany_country, "S5"))
+        # Germany: 3 statements
+        db_session.add(citizenship_statement(politician1, sample_germany_country, "S3"))
+        db_session.add(citizenship_statement(politician2, sample_germany_country, "S4"))
+        db_session.add(citizenship_statement(politician3, sample_germany_country, "S5"))
 
         # France: 1 statement
         db_session.add(citizenship_statement(politician3, sample_france_country, "S6"))
@@ -234,59 +182,14 @@ class TestGetCountries:
 
         response = client.get("/countries", headers=mock_auth)
         assert response.status_code == 200
-
-        countries = response.json()
-
-        country_counts = {
-            ctry["wikidata_id"]: ctry["citizenships_count"] for ctry in countries
-        }
-
-        assert country_counts["Q30"] == 3  # US
-        assert country_counts["Q183"] == 2  # Germany
-        assert country_counts["Q142"] == 1  # France
-
-    def test_countries_ordered_by_citizenship_count_desc(
-        self,
-        client,
-        mock_auth,
-        db_session,
-        sample_country,
-        sample_germany_country,
-    ):
-        """Countries should be ordered by citizenships_count descending."""
-        politician1 = create_with_entity(
-            Politician, db_session, "Q999888", make_terms("First Politician")
-        )
-        politician2 = create_with_entity(
-            Politician, db_session, "Q999777", make_terms("Second Politician")
-        )
-        politician3 = create_with_entity(
-            Politician, db_session, "Q999666", make_terms("Third Politician")
-        )
-        db_session.flush()
-
-        # Germany: 3 statements
-        db_session.add(citizenship_statement(politician1, sample_germany_country, "S1"))
-        db_session.add(citizenship_statement(politician2, sample_germany_country, "S2"))
-        db_session.add(citizenship_statement(politician3, sample_germany_country, "S3"))
-
-        # US: 1 statement
-        db_session.add(citizenship_statement(politician1, sample_country, "S4"))
-
-        db_session.flush()
-
-        response = client.get("/countries", headers=mock_auth)
-        assert response.status_code == 200
-
-        countries = response.json()
-
-        germany = next(ctry for ctry in countries if ctry["wikidata_id"] == "Q183")
-        us = next(ctry for ctry in countries if ctry["wikidata_id"] == "Q30")
-
-        # Germany should come before US due to higher count
-        germany_index = countries.index(germany)
-        us_index = countries.index(us)
-        assert germany_index < us_index
+        assert [
+            (ctry["wikidata_id"], ctry["citizenships_count"])
+            for ctry in response.json()
+        ] == [
+            ("Q183", 3),  # Germany
+            ("Q30", 2),  # US
+            ("Q142", 1),  # France
+        ]
 
     def test_countries_requires_authentication(self, client):
         """Endpoint should require authentication."""
