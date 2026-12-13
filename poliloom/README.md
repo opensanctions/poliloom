@@ -81,9 +81,9 @@ uv run poliloom dump-download --output ./dump.json.bz2
 uv run poliloom dump-extract --input ./dump.json.bz2 --output ./dump.json
 
 # Import in order
-uv run poliloom import-hierarchy      # Build entity relationship trees
-uv run poliloom import-entities       # Import positions, locations, countries
-uv run poliloom import-politicians    # Import politicians
+uv run poliloom import-hierarchy --file ./dump.json
+uv run poliloom import-entities --file ./dump.json
+uv run poliloom import-politicians --file ./dump.json
 ```
 
 ### Extract politician data

@@ -7,7 +7,9 @@ Requires=postgresql.service
 Type=oneshot
 WorkingDirectory=/root/poliloom
 EnvironmentFile=/root/poliloom/.env
-ExecStart=docker compose run --rm api poliloom dump-download --output ${WIKIDATA_DUMP_COMPRESSED}
+# ExecCondition: continue on download, skip on unchanged, fail on any other result.
+ExecCondition=:/bin/sh -c 'docker compose run --rm api poliloom dump-download --output "$WIKIDATA_DUMP_COMPRESSED"; \
+    case $? in 0) exit 0;; 3) exit 1;; *) exit 255;; esac'
 ExecStart=docker compose run --rm api poliloom dump-extract --input ${WIKIDATA_DUMP_COMPRESSED} --output ${WIKIDATA_DUMP_EXTRACTED}
 ExecStart=docker compose run --rm api poliloom import-hierarchy --file ${WIKIDATA_DUMP_EXTRACTED}
 ExecStart=docker compose run --rm api poliloom import-entities --file ${WIKIDATA_DUMP_EXTRACTED}

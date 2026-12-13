@@ -3,6 +3,7 @@
 from datetime import UTC, datetime, timedelta
 
 import httpx2
+import pytest
 from click.testing import CliRunner
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
@@ -389,8 +390,80 @@ class TestCleanupFunctionality:
         assert fresh.politician_id == politician.id
 
 
+def _completed_dump(timestamp):
+    return WikidataDump(
+        url="https://dumps.wikimedia.org/wikidatawiki/entities/latest-all.json.bz2",
+        last_modified=timestamp,
+        created_at=timestamp,
+        downloaded_at=timestamp,
+        extracted_at=timestamp,
+        imported_hierarchy_at=timestamp,
+        imported_entities_at=timestamp,
+        imported_politicians_at=timestamp,
+    )
+
+
 class TestIntegrationWorkflow:
     """Test full import workflow integration."""
+
+    @pytest.mark.parametrize(
+        "missing_stage", ["imported_hierarchy_at", "imported_politicians_at"]
+    )
+    def test_incomplete_latest_import_blocks_cleanup(
+        self, db_session, monkeypatch, missing_stage
+    ):
+        now = datetime.now(UTC)
+        latest = _completed_dump(now)
+        setattr(latest, missing_stage, None)
+        db_session.add_all(
+            [
+                _completed_dump(now - timedelta(days=2)),
+                _completed_dump(now - timedelta(days=1)),
+                latest,
+                WikidataEntity(wikidata_id="Q1", updated_at=now - timedelta(days=3)),
+            ]
+        )
+        db_session.flush()
+        CurrentImportEntity.clear_tracking_table(db_session)
+        db_session.add(WikidataEntity(wikidata_id="Q2"))
+        db_session.add(CurrentImportStatement(statement_id="Q2$tracked"))
+        db_session.flush()
+
+        monkeypatch.setattr(cli, "get_engine", db_session.connection)
+        result = CliRunner().invoke(cli.main, ["garbage-collect"])
+
+        assert result.exit_code == 1, result.output
+        assert "import not completed" in result.output
+        assert db_session.get(WikidataEntity, "Q1") is not None
+        assert db_session.get(CurrentImportEntity, "Q2") is not None
+        assert db_session.get(CurrentImportStatement, "Q2$tracked") is not None
+
+    def test_reimport_invalidates_old_completion_before_work_starts(
+        self, db_session, monkeypatch, tmp_path
+    ):
+        db_session.add(_completed_dump(datetime.now(UTC)))
+        db_session.flush()
+        monkeypatch.setattr(cli, "get_engine", db_session.connection)
+        dump_file = tmp_path / "dump.json"
+        dump_file.touch()
+        runner = CliRunner()
+        args = ["import-entities", "--file", str(dump_file)]
+
+        def fail_import(*args, **kwargs):
+            raise RuntimeError("import interrupted")
+
+        monkeypatch.setattr(cli, "import_entities", fail_import)
+        result = runner.invoke(cli.main, args)
+        assert result.exit_code == 1 and "import interrupted" in result.output
+        result = runner.invoke(cli.main, ["garbage-collect"])
+        assert result.exit_code == 1 and "Entity import not completed" in result.output
+
+        monkeypatch.setattr(cli, "import_entities", lambda *a, **kw: None)
+        assert runner.invoke(cli.main, args).exit_code == 0
+        result = runner.invoke(cli.main, ["garbage-collect"])
+        assert (
+            result.exit_code == 1 and "Politician import not completed" in result.output
+        )
 
     def test_full_import_cleanup_workflow(self, db_session: Session, monkeypatch):
         """Clean up against the previous dump and clear both tracking tables."""
@@ -401,8 +474,14 @@ class TestIntegrationWorkflow:
         between_dumps = previous + timedelta(minutes=30)
         db_session.add_all(
             [
-                WikidataDump(url="previous", last_modified=previous),
-                WikidataDump(url="current", last_modified=current),
+                _completed_dump(previous),
+                # A failed run must not advance the cutoff past Q704.
+                WikidataDump(
+                    url="failed",
+                    last_modified=current - timedelta(minutes=5),
+                    created_at=current - timedelta(minutes=5),
+                ),
+                _completed_dump(current),
                 WikidataEntity(wikidata_id="Q701", created_at=old, updated_at=old),
                 WikidataEntity(wikidata_id="Q702", created_at=old, updated_at=old),
                 WikidataEntity(
@@ -461,8 +540,8 @@ class TestIntegrationWorkflow:
         now = datetime.now(UTC)
         db_session.add_all(
             [
-                WikidataDump(url="previous", last_modified=now - timedelta(days=1)),
-                WikidataDump(url="current", last_modified=now),
+                _completed_dump(now - timedelta(days=1)),
+                _completed_dump(now),
                 WikidataEntity(wikidata_id="Q1", updated_at=now - timedelta(days=2)),
             ]
         )
@@ -494,7 +573,7 @@ class TestIntegrationWorkflow:
         politician = Politician(wikidata_id="Q1")
         db_session.add_all(
             [
-                WikidataDump(url="first", last_modified=now),
+                _completed_dump(now),
                 WikidataEntity(wikidata_id="Q1", created_at=old, updated_at=old),
                 politician,
             ]
@@ -552,6 +631,38 @@ class TestWikidataDumpDownloadManagement:
         assert requests == [("HEAD", USER_AGENT), ("GET", USER_AGENT)]
         assert output.read_bytes() == b"dump"
 
+    @pytest.mark.parametrize(
+        ("status", "imported", "exit_code", "message"),
+        [
+            (200, True, 3, "No new dump"),
+            (403, True, 1, "403"),
+            (200, False, 1, "Politician import not completed"),
+        ],
+    )
+    def test_dump_download_distinguishes_unchanged_from_failure(
+        self, db_session, monkeypatch, tmp_path, status, imported, exit_code, message
+    ):
+        dump = _completed_dump(datetime(2026, 12, 8, 7, 39, 52, tzinfo=UTC))
+        if not imported:
+            dump.imported_politicians_at = None
+        db_session.add(dump)
+        db_session.flush()
+
+        def handle_request(transport, request):
+            assert request.method == "HEAD"
+            return httpx2.Response(
+                status, headers={"Last-Modified": "Tue, 08 Dec 2026 07:39:52 GMT"}
+            )
+
+        monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", handle_request)
+        monkeypatch.setattr(cli, "get_engine", db_session.connection)
+        result = CliRunner().invoke(
+            cli.main, ["dump-download", "--output", str(tmp_path / "dump.bz2")]
+        )
+
+        assert result.exit_code == exit_code, result.output
+        assert message in result.output
+
     def test_prepare_for_download_creates_new_record(self, db_session: Session):
         """Test that prepare_for_download creates a new dump record."""
         url = "https://dumps.wikimedia.org/test.json.bz2"
@@ -581,9 +692,6 @@ class TestWikidataDumpDownloadManagement:
         db_session.add(existing_dump)
         db_session.flush()
 
-        # Should raise DownloadAlreadyCompleteError
-        import pytest
-
         with pytest.raises(DownloadAlreadyCompleteError):
             WikidataDump.prepare_for_download(db_session, url, last_modified)
 
@@ -598,9 +706,6 @@ class TestWikidataDumpDownloadManagement:
         existing_dump = WikidataDump(url=url, last_modified=last_modified)
         db_session.add(existing_dump)
         db_session.flush()
-
-        # Should raise DownloadInProgressError
-        import pytest
 
         with pytest.raises(DownloadInProgressError) as exc_info:
             WikidataDump.prepare_for_download(db_session, url, last_modified)

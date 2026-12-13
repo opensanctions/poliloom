@@ -1,6 +1,7 @@
 """Main CLI interface for PoliLoom."""
 
 import logging
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -8,7 +9,7 @@ import click
 import httpx2
 import meilisearch
 from google.api_core.exceptions import GoogleAPICallError
-from sqlalchemy import exists
+from sqlalchemy import exists, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -42,48 +43,25 @@ from poliloom.storage import StorageFactory
 setup_logging()
 
 
+# In pipeline order; every stage must be complete before cleanup.
+DUMP_STAGES = {
+    "downloaded_at": "Dump download not completed. Check if 'poliloom dump-download' is still running or failed",
+    "extracted_at": "Dump extraction not completed. Run 'poliloom dump-extract' to extract the downloaded dump",
+    "imported_hierarchy_at": "Hierarchy import not completed. Run 'poliloom import-hierarchy' to import entity hierarchies",
+    "imported_entities_at": "Entity import not completed. Run 'poliloom import-entities' to import entities",
+    "imported_politicians_at": "Politician import not completed. Run 'poliloom import-politicians' to import politicians",
+}
+
+
 def ensure_latest_dump(session, required_stage, allow_none=False):
-    """
-    Ensure the latest dump has completed the required stage and all prerequisite stages.
+    """Require the latest dump to have completed every stage through required_stage."""
+    if required_stage not in DUMP_STAGES:
+        raise ValueError(f"Invalid stage: {required_stage}")
 
-    Args:
-        session: Database session
-        required_stage: One of 'downloaded_at', 'extracted_at', 'imported_hierarchy_at',
-                       'imported_entities_at', 'imported_politicians_at'
-        allow_none: If True, returns None when no dump found instead of exiting
-
-    Returns:
-        WikidataDump instance or None (if allow_none=True and no dump found)
-
-    Raises:
-        SystemExit: If validation fails
-    """
-    # Define stage progression with their corresponding error messages
-    stages = {
-        "downloaded_at": "Dump download not completed. Check if 'poliloom dump-download' is still running or failed",
-        "extracted_at": "Dump extraction not completed. Run 'poliloom dump-extract' to extract the downloaded dump",
-        "imported_hierarchy_at": "Hierarchy import not completed. Run 'poliloom import-hierarchy' to import entity hierarchies",
-        "imported_entities_at": "Entity import not completed. Run 'poliloom import-entities' to import entities",
-        "imported_politicians_at": "Politician import not completed. Run 'poliloom import-politicians' to import politicians",
-    }
-
-    # Define stage order for prerequisite checking
-    stage_order = [
-        "downloaded_at",
-        "extracted_at",
-        "imported_hierarchy_at",
-        "imported_entities_at",
-        "imported_politicians_at",
-    ]
-
-    if required_stage not in stages:
-        raise ValueError(
-            f"Invalid stage: {required_stage}. Must be one of: {list(stages.keys())}"
-        )
-
-    # Get the latest dump from the database
-    latest_dump = (
-        session.query(WikidataDump).order_by(WikidataDump.created_at.desc()).first()
+    latest_dump = session.scalar(
+        select(WikidataDump)
+        .order_by(WikidataDump.created_at.desc(), WikidataDump.last_modified.desc())
+        .limit(1)
     )
 
     if not latest_dump:
@@ -95,16 +73,12 @@ def ensure_latest_dump(session, required_stage, allow_none=False):
         click.echo("❌ No dump found. Run 'poliloom dump-download' first")
         raise SystemExit(1)
 
-    # Check all prerequisite stages up to and including the required stage
-    required_index = stage_order.index(required_stage)
-
-    for i in range(required_index + 1):
-        stage = stage_order[i]
-        error_message = stages[stage]
-
+    for stage, message in DUMP_STAGES.items():
         if not getattr(latest_dump, stage):
-            click.echo(f"❌ {error_message}")
+            click.echo(f"❌ {message}")
             raise SystemExit(1)
+        if stage == required_stage:
+            break
 
     return latest_dump
 
@@ -129,7 +103,10 @@ def main(verbose):
     help="Force new download, bypassing existing download check",
 )
 def dump_download(output, force):
-    """Download latest Wikidata dump from Wikidata to specified location."""
+    """Download the latest Wikidata dump.
+
+    Exit 0 after downloading, 3 if already imported, or 1 on failure.
+    """
     url = "https://dumps.wikimedia.org/wikidatawiki/entities/latest-all.json.bz2"
 
     click.echo(f"⏳ Checking for new Wikidata dump at {url}...")
@@ -173,11 +150,10 @@ def dump_download(output, force):
                     )
 
             except DownloadAlreadyCompleteError:
-                click.echo(
-                    f"❌ Dump from {last_modified.strftime('%Y-%m-%d %H:%M:%S')} UTC already downloaded"
-                )
+                # A failed extraction or import still needs operator attention.
+                ensure_latest_dump(session, "imported_politicians_at")
                 click.echo("No new dump available. Use --force to download anyway.")
-                raise SystemExit(1)
+                raise SystemExit(3)
 
             except DownloadInProgressError as e:
                 click.echo(
@@ -296,6 +272,32 @@ def dump_extract(input, output):
         raise SystemExit(1)
 
 
+@contextmanager
+def _track_dump_import(file, stage):
+    """Record completion only after a successful pass, including on reimports."""
+    if not StorageFactory.get_backend(file).exists(file):
+        raise click.ClickException(f"Dump file not found: {file}")
+
+    stages = list(DUMP_STAGES)
+    index = stages.index(stage)
+    with Session(get_engine()) as session, session.begin():
+        dump = ensure_latest_dump(session, stages[index - 1], allow_none=True)
+        dump_id = dump.id if dump is not None else None
+        if dump is not None and getattr(dump, stage):
+            click.echo("⚠️  Reimporting this stage. Subsequent stages must be rerun.")
+            for dependent in stages[index:]:
+                setattr(dump, dependent, None)
+
+    # Commit the reset before workers start writing in their own transactions.
+    click.echo(f"⏳ Importing from dump file: {file}")
+    yield
+
+    if dump_id is not None:
+        with Session(get_engine()) as session, session.begin():
+            dump = session.get_one(WikidataDump, dump_id)
+            setattr(dump, stage, datetime.now(UTC))
+
+
 @main.command("import-hierarchy")
 @click.option(
     "--file",
@@ -311,41 +313,13 @@ def dump_extract(input, output):
 def dump_import_hierarchy(file, batch_size):
     """Import hierarchy trees for positions and locations from Wikidata dump."""
 
-    # Get the latest dump and check its status
-    with Session(get_engine()) as session:
-        latest_dump = ensure_latest_dump(session, "extracted_at", allow_none=True)
-
-        if latest_dump is not None and latest_dump.imported_hierarchy_at:
-            click.echo(
-                f"⚠️  Warning: Hierarchy for dump from {latest_dump.last_modified.strftime('%Y-%m-%d %H:%M:%S')} UTC already imported"
-            )
-            click.echo("Continuing anyway...")
-
-    click.echo(f"⏳ Importing hierarchy trees from dump file: {file}")
-
-    # Check if dump file exists using storage backend
-    backend = StorageFactory.get_backend(file)
-    if not backend.exists(file):
-        click.echo(f"❌ Dump file not found: {file}")
-        click.echo(
-            "Please run 'poliloom dump-download' and 'poliloom dump-extract' first"
-        )
-        raise SystemExit(1)
-
     try:
         click.echo("⏳ Extracting P279 (subclass of) relationships...")
         click.echo("This may take a while for the full dump...")
         click.echo("Press Ctrl+C to interrupt...")
 
-        # Import the trees (always parallel)
-        import_hierarchy_trees(file, batch_size=batch_size)
-
-        # Mark as imported
-        if latest_dump is not None:
-            latest_dump.imported_hierarchy_at = datetime.now(UTC)
-            with Session(get_engine()) as session:
-                session.merge(latest_dump)
-                session.commit()
+        with _track_dump_import(file, "imported_hierarchy_at"):
+            import_hierarchy_trees(file, batch_size=batch_size)
 
         click.echo("✅ Successfully imported hierarchy trees from dump")
 
@@ -379,47 +353,13 @@ def dump_import_hierarchy(file, batch_size):
 def dump_import_entities(file, batch_size):
     """Import supporting entities (positions, locations, countries) from a Wikidata dump file."""
 
-    # Get the latest dump and check its status
-    with Session(get_engine()) as session:
-        latest_dump = ensure_latest_dump(
-            session, "imported_hierarchy_at", allow_none=True
-        )
-
-        if latest_dump is not None and latest_dump.imported_entities_at:
-            click.echo(
-                f"⚠️  Warning: Entities for dump from {latest_dump.last_modified.strftime('%Y-%m-%d %H:%M:%S')} UTC already imported"
-            )
-            click.echo("Continuing anyway...")
-
-    click.echo(f"⏳ Importing supporting entities from dump file: {file}")
-
-    # Check if dump file exists using storage backend
-    backend = StorageFactory.get_backend(file)
-    if not backend.exists(file):
-        click.echo(f"❌ Dump file not found: {file}")
-        click.echo(
-            "Please run 'poliloom dump-download' and 'poliloom dump-extract' first"
-        )
-        raise SystemExit(1)
-
     try:
         click.echo("⏳ Extracting supporting entities from dump...")
         click.echo("This may take a while for the full dump...")
         click.echo("Press Ctrl+C to interrupt...")
 
-        import_entities(file, batch_size=batch_size)
-
-        # Mark as imported
-        if latest_dump is not None:
-            with Session(get_engine()) as session:
-                dump_record = (
-                    session.query(WikidataDump)
-                    .filter(WikidataDump.id == latest_dump.id)
-                    .first()
-                )
-                if dump_record is not None:
-                    dump_record.imported_entities_at = datetime.now(UTC)
-                    session.commit()
+        with _track_dump_import(file, "imported_entities_at"):
+            import_entities(file, batch_size=batch_size)
 
         click.echo("✅ Successfully imported supporting entities from dump")
 
@@ -460,43 +400,13 @@ def dump_import_entities(file, batch_size):
 def dump_import_politicians(file, batch_size):
     """Import politicians from a Wikidata dump file, linking them to existing entities."""
 
-    # Get the latest dump and check its status
-    with Session(get_engine()) as session:
-        latest_dump = ensure_latest_dump(
-            session, "imported_entities_at", allow_none=True
-        )
-
-        if latest_dump is not None and latest_dump.imported_politicians_at:
-            click.echo(
-                f"⚠️  Warning: Politicians for dump from {latest_dump.last_modified.strftime('%Y-%m-%d %H:%M:%S')} UTC already imported"
-            )
-            click.echo("Continuing anyway...")
-
-    click.echo(f"⏳ Importing politicians from dump file: {file}")
-
-    # Check if dump file exists using storage backend
-    backend = StorageFactory.get_backend(file)
-    if not backend.exists(file):
-        click.echo(f"❌ Dump file not found: {file}")
-        click.echo(
-            "Please run 'poliloom dump-download' and 'poliloom dump-extract' first"
-        )
-        raise SystemExit(1)
-
     try:
         click.echo("⏳ Extracting politicians from dump...")
         click.echo("This may take a while for the full dump...")
         click.echo("Press Ctrl+C to interrupt...")
 
-        # Import politicians only
-        import_politicians(file, batch_size=batch_size)
-
-        # Mark as imported
-        if latest_dump is not None:
-            latest_dump.imported_politicians_at = datetime.now(UTC)
-            with Session(get_engine()) as session:
-                session.merge(latest_dump)
-                session.commit()
+        with _track_dump_import(file, "imported_politicians_at"):
+            import_politicians(file, batch_size=batch_size)
 
         click.echo("✅ Successfully imported politicians from dump")
 
@@ -526,19 +436,19 @@ def garbage_collect():
     """
     try:
         with Session(get_engine()) as session, session.begin():
-            dumps = (
-                session.query(WikidataDump)
-                .order_by(WikidataDump.last_modified.desc())
-                .limit(2)
-                .all()
+            latest = ensure_latest_dump(session, "imported_politicians_at")
+            cutoff = session.scalar(
+                select(func.max(WikidataDump.last_modified)).where(
+                    WikidataDump.last_modified < latest.last_modified,
+                    *(
+                        getattr(WikidataDump, stage).is_not(None)
+                        for stage in DUMP_STAGES
+                    ),
+                )
             )
-            if not dumps:
-                raise click.ClickException("No dump found. Import a dump first.")
-
-            if len(dumps) == 1:
-                click.echo("ℹ️  First import: skipping deletion for safety.")
+            if cutoff is None:
+                click.echo("ℹ️  First completed import: skipping deletion for safety.")
             else:
-                cutoff = dumps[1].last_modified
                 click.echo(f"⏳ Cleaning up records missing since {cutoff}...")
                 entities = CurrentImportEntity.cleanup_missing(session, cutoff)
                 counts = CurrentImportStatement.cleanup_missing(session, cutoff)
