@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from .. import __version__
 from ..logging import setup_logging
 from ..sse import event_bus
 from .entities import router as entities_router
@@ -28,7 +29,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="PoliLoom API",
     description="API for extracting politician metadata from Wikipedia and web sources to enrich Wikidata",
-    version="0.1.0",
+    version=__version__,
     lifespan=lifespan,
 )
 
