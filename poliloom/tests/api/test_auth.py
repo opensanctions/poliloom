@@ -25,7 +25,6 @@ class TestMediaWikiOAuth:
         oauth = MediaWikiOAuth()
         assert oauth.consumer_key == "test_key"
         assert oauth.consumer_secret == "test_secret"
-        assert oauth.user_agent == "PoliLoom API/0.1.0"
 
     @patch.dict("os.environ", {}, clear=True)
     def test_init_missing_credentials(self):

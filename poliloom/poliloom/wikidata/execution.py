@@ -15,6 +15,7 @@ import httpx2
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from .. import USER_AGENT
 from ..models import Action, Statement
 from ..proposals import (
     Mutation,
@@ -32,7 +33,6 @@ logger = logging.getLogger(__name__)
 WIKIDATA_API_ROOT = os.getenv(
     "WIKIDATA_API_ROOT", "https://www.wikidata.org/w/rest.php/wikibase/v1"
 )
-USER_AGENT = "PoliLoom API/0.1.0"
 
 
 class _NotApplied(Exception):

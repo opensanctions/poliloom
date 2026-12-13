@@ -2,3 +2,6 @@
 
 __version__ = "0.1.0"
 __repo_url__ = "https://github.com/opensanctions/poliloom"
+
+# Wikimedia requires an identifiable client with contact information.
+USER_AGENT = f"poliloom/{__version__} ({__repo_url__})"

@@ -22,7 +22,6 @@ class MediaWikiOAuth:
     def __init__(self):
         self.consumer_key = os.getenv("MEDIAWIKI_CONSUMER_KEY")
         self.consumer_secret = os.getenv("MEDIAWIKI_CONSUMER_SECRET")
-        self.user_agent = "PoliLoom API/0.1.0"
 
         if not self.consumer_key or not self.consumer_secret:
             raise ValueError("MediaWiki OAuth credentials not configured")

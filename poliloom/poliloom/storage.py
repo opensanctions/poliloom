@@ -16,6 +16,8 @@ from google.auth import default
 from google.auth.exceptions import GoogleAuthError
 from google.cloud import storage
 
+from . import USER_AGENT
+
 logger = logging.getLogger(__name__)
 
 
@@ -311,7 +313,9 @@ class StorageFactory:
         """
         backend = cls.get_backend(destination)
 
-        with httpx2.stream("GET", url, follow_redirects=True) as response:
+        with httpx2.stream(
+            "GET", url, headers={"User-Agent": USER_AGENT}, follow_redirects=True
+        ) as response:
             response.raise_for_status()
 
             with backend.open(destination, "wb") as f:

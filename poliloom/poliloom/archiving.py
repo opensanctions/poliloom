@@ -15,7 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from unmhtml import MHTMLConverter
 
-from . import __repo_url__, __version__
+from . import USER_AGENT
 from .enrichment import extract_and_store
 from .models import (
     Language,
@@ -31,9 +31,6 @@ logger = logging.getLogger(__name__)
 
 # Page fetch timeout in milliseconds (60 seconds)
 PAGE_FETCH_TIMEOUT_MS = 60000
-
-# User agent for web requests
-USER_AGENT = f"poliloom/{__version__} ({__repo_url__})"
 
 
 class PageFetchError(Exception):

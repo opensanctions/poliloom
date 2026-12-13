@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from poliloom import USER_AGENT
 from poliloom.models import (
     Action,
     ActionClaim,
@@ -20,7 +21,6 @@ from poliloom.models import (
 )
 from poliloom.proposals import statement_fact
 from poliloom.wikidata.execution import (
-    USER_AGENT,
     WIKIDATA_API_ROOT,
     apply_action_group,
     group_actions,

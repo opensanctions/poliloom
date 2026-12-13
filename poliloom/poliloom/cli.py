@@ -12,7 +12,7 @@ from sqlalchemy import exists
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from poliloom import search
+from poliloom import USER_AGENT, search
 from poliloom.database import get_engine
 from poliloom.importer.csv_source import MissingPoliticiansError, import_csv_sources
 from poliloom.importer.entity import import_entities
@@ -137,7 +137,9 @@ def dump_download(output, force):
     try:
         # Send HEAD request to get metadata
         with httpx2.Client(timeout=30.0) as client:
-            response = client.head(url, follow_redirects=True)
+            response = client.head(
+                url, headers={"User-Agent": USER_AGENT}, follow_redirects=True
+            )
             response.raise_for_status()
 
             # Parse Last-Modified header

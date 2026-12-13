@@ -2,12 +2,13 @@
 
 from datetime import UTC, datetime, timedelta
 
+import httpx2
 from click.testing import CliRunner
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from poliloom import cli
+from poliloom import USER_AGENT, cli
 from poliloom.models import (
     Action,
     CurrentImportEntity,
@@ -526,6 +527,30 @@ class TestIntegrationWorkflow:
 
 class TestWikidataDumpDownloadManagement:
     """Test WikidataDump download preparation and cleanup."""
+
+    def test_dump_download_identifies_poliloom_on_both_requests(
+        self, db_session, monkeypatch, tmp_path
+    ):
+        requests = []
+
+        def handle_request(transport, request):
+            requests.append((request.method, request.headers["User-Agent"]))
+            return httpx2.Response(
+                200,
+                headers={"Last-Modified": "Tue, 08 Dec 2026 07:39:52 GMT"},
+                content=b"dump" if request.method == "GET" else b"",
+            )
+
+        monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", handle_request)
+        monkeypatch.setattr(cli, "get_engine", db_session.connection)
+        output = tmp_path / "dump.json.bz2"
+        result = CliRunner().invoke(
+            cli.main, ["dump-download", "--output", str(output)]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert requests == [("HEAD", USER_AGENT), ("GET", USER_AGENT)]
+        assert output.read_bytes() == b"dump"
 
     def test_prepare_for_download_creates_new_record(self, db_session: Session):
         """Test that prepare_for_download creates a new dump record."""
