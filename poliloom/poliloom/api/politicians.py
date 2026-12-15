@@ -1,6 +1,7 @@
 """Politicians API endpoints."""
 
 import asyncio
+import logging
 from datetime import UTC, datetime
 
 import httpx2
@@ -58,6 +59,7 @@ from .schemas import (
     TermMaps,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 # =============================================================================
@@ -403,9 +405,12 @@ async def patch_actions(
     for action_group in group_actions(accepted_actions):
         try:
             await apply_action_group(db, action_group, current_user.jwt_token)
-        except (SQLAlchemyError, httpx2.HTTPError, ValueError, KeyError):
+        except (SQLAlchemyError, httpx2.HTTPError, ValueError, KeyError) as exc:
             # The decision is already committed; discard any partial cache update.
             db.rollback()
+            logger.error(
+                "Wikidata application unconfirmed for %s: %s", qid, type(exc).__name__
+            )
 
     return PatchActionsResponse(
         success=not errors,

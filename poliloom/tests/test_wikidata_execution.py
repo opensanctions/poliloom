@@ -2,7 +2,7 @@
 
 import asyncio
 from contextlib import contextmanager
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, patch
 
 import httpx2
 import pytest
@@ -107,9 +107,7 @@ def wikimedia_import_reference():
 
 
 def response(status_code, body=None):
-    result = Mock(status_code=status_code)
-    result.json.return_value = body
-    return result
+    return httpx2.Response(status_code, json=body)
 
 
 @contextmanager
@@ -323,6 +321,73 @@ class TestUntargetedProposal:
         assert sibling.is_accepted is None
         assert approved.is_accepted is True
         assert approved.applied_at is None
+
+    async def test_permission_denied_logs_reason_for_group_without_sensitive_context(
+        self, db_session, create_action, caplog
+    ):
+        actions = [
+            create_action(statement_fact(statement_document())) for _ in range(2)
+        ]
+        db_session.commit()
+        denied = response(
+            403,
+            {
+                "code": "permission-denied",
+                "message": "Access to resource is denied",
+                "context": {
+                    "denial_reason": "blocked-ip",
+                    "denial_context": {"details": "private context"},
+                },
+            },
+        )
+        with mock_api_response(denied) as client:
+            assert not await apply_action_group(db_session, actions, "secret-jwt")
+
+        client.request.assert_awaited_once()
+        assert "Wikidata POST item=Q123456 property=P569" in caplog.text
+        assert all(str(action.id) in caplog.text for action in actions)
+        assert "rejected: HTTP 403" in caplog.text
+        assert "permission-denied" in caplog.text
+        assert "denial_reason='blocked-ip'" in caplog.text
+        assert "Access to resource is denied" in caplog.text
+        assert "private context" not in caplog.text
+        assert "secret-jwt" not in caplog.text
+
+    @pytest.mark.parametrize(
+        "failure, diagnostic",
+        [
+            (
+                httpx2.Response(403, text="<html>private</html>"),
+                "rejected: HTTP 403 non-JSON",
+            ),
+            (
+                response(403, {"errorKey": "rest-forbidden", "message": "private-jwt"}),
+                "rest-forbidden",
+            ),
+            (
+                response(
+                    403,
+                    {"messageTranslations": {"en": "Forbidden\nedit", "de": "private"}},
+                ),
+                r"Forbidden\nedit",
+            ),
+            (response(503, {"message": "Bearer private"}), "unconfirmed: HTTP 503"),
+            (httpx2.Response(201, text="private"), "unconfirmed: HTTP 201"),
+            (httpx2.ConnectError("private"), "not sent: ConnectError"),
+        ],
+    )
+    async def test_create_failure_logs_only_safe_diagnostics(
+        self, db_session, create_action, caplog, failure, diagnostic
+    ):
+        action = create_action(statement_fact(statement_document()))
+        db_session.commit()
+        with mock_api_response(failure) as client:
+            assert not await apply_action_group(db_session, [action], "private-jwt")
+
+        client.request.assert_awaited_once()
+        assert diagnostic in caplog.text
+        assert "private" not in caplog.text
+        assert action.is_accepted and action.applied_at is None
 
     @pytest.mark.parametrize("matches", [1, 2])
     async def test_cached_matches_do_not_change_a_create_into_an_edit(
@@ -684,7 +749,7 @@ class TestTargetedProposal:
 
     @pytest.mark.parametrize("status", [409, 404])
     async def test_patch_failure_leaves_cache_unchanged_without_retrying(
-        self, db_session, create_action, cache_document, status
+        self, db_session, create_action, cache_document, status, caplog
     ):
         cached = cache_document(statement_document())
         fact = statement_fact(cached)
@@ -701,7 +766,10 @@ class TestTargetedProposal:
         with mock_api_response(rejected) as client:
             assert await apply_action_group(db_session, [action], "token") is False
 
-        rejected.json.assert_not_called()
+        assert "Wikidata PATCH" in caplog.text
+        assert cached["id"] in caplog.text
+        assert f"rejected: HTTP {status}" in caplog.text
+        assert "patch-test-failed" in caplog.text
         client.request.assert_awaited_once()
         assert client.request.await_args.args[0] == "PATCH"
         assert action.applied_at is None
@@ -709,7 +777,7 @@ class TestTargetedProposal:
         assert cached_statement(db_session, cached).document == cached
 
     async def test_write_request_failure_leaves_approval_unapplied(
-        self, db_session, create_action, cache_document
+        self, db_session, create_action, cache_document, caplog
     ):
         cached = cache_document(statement_document())
         fact = statement_fact(cached)
@@ -722,9 +790,11 @@ class TestTargetedProposal:
 
         db_session.commit()
 
-        with mock_api_response(httpx2.RequestError("Connection reset")) as client:
+        with mock_api_response(httpx2.ReadTimeout("sensitive details")) as client:
             assert await apply_action_group(db_session, [action], "token") is False
 
+        assert "unconfirmed: ReadTimeout" in caplog.text
+        assert "sensitive details" not in caplog.text
         client.request.assert_awaited_once()
         assert client.request.await_args.args[0] == "PATCH"
         assert action.applied_at is None

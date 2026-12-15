@@ -9,6 +9,7 @@ Equivalent approvals share one request and contribute their references to it.
 import asyncio
 import logging
 import os
+import re
 from datetime import UTC, datetime
 
 import httpx2
@@ -36,7 +37,38 @@ WIKIDATA_API_ROOT = os.getenv(
 
 
 class _NotApplied(Exception):
-    """The proposal could not be applied as approved."""
+    """The proposal could not be confirmed. Only include log-safe details."""
+
+
+def _error_details(response: httpx2.Response, jwt_token: str) -> str:
+    """Extract Wikibase or MediaWiki diagnostics, never the full error context."""
+    try:
+        body = response.json()
+    except (ValueError, RecursionError):
+        return "non-JSON response"
+    if not isinstance(body, dict):
+        return "unexpected error format"
+
+    # Wikibase puts the specific reason for a 403 here, not in the message.
+    # Other context fields can contain statement values and references.
+    context = body.get("context")
+    translations = body.get("messageTranslations")
+    fields = {"code": body.get("code") or body.get("errorKey")}
+    if isinstance(context, dict):
+        fields["denial_reason"] = context.get("denial_reason")
+    fields["message"] = body.get("message")
+    if not fields["message"] and isinstance(translations, dict):
+        fields["message"] = translations.get("en")
+    details = []
+    for key, value in fields.items():
+        if not isinstance(value, str) or not value:
+            continue
+        if (jwt_token and jwt_token in value) or re.search(
+            r"(?i)\b(authorization|bearer|cookie|access_token|refresh_token)\b", value
+        ):
+            value = "[redacted]"
+        details.append(f"{key}={value[:256]!r}")
+    return " ".join(details) or "unrecognized error response"
 
 
 def group_actions(actions: list[Action]) -> list[list[Action]]:
@@ -84,7 +116,7 @@ def _mutation_operation(mutation: Mutation, document: dict) -> dict:
                 None,
             )
             if index is None:
-                raise _NotApplied
+                raise _NotApplied("not sent: cached qualifier missing")
             return {
                 "op": "replace",
                 "path": f"/qualifiers/{index}",
@@ -145,9 +177,19 @@ async def _write(
         json=payload,
         headers=_headers(jwt_token, content_type),
     )
-    if response.status_code != expected_status:
-        raise _NotApplied
-    return response.json()
+    status = response.status_code
+    if status != expected_status:
+        outcome = "rejected" if 400 <= status < 500 else "unconfirmed"
+        raise _NotApplied(
+            f"{outcome}: HTTP {status} {_error_details(response, jwt_token)}"
+        )
+    try:
+        document = response.json()
+    except (ValueError, RecursionError):
+        raise _NotApplied(f"unconfirmed: HTTP {status} invalid JSON") from None
+    if not isinstance(document, dict) or not document.get("id"):
+        raise _NotApplied(f"unconfirmed: HTTP {status} missing statement ID")
+    return document
 
 
 async def _apply_untargeted(
@@ -195,12 +237,12 @@ async def _apply_targeted(
         )
     )
     if target is None:
-        raise _NotApplied
+        raise _NotApplied("not sent: cached target missing")
     cached = target.document
     if cached["rank"] == "deprecated" or fact_key(statement_fact(cached)) != fact_key(
         action.before
     ):
-        raise _NotApplied
+        raise _NotApplied("not sent: cached target deprecated or changed")
 
     mutation = proposal_mutation(action.before, action.after)
     eligible_references = [
@@ -282,7 +324,27 @@ async def apply_action_group(
         if actions[0].target_wikidata_statement_id is None:
             return await _apply_untargeted(db, actions, jwt_token)
         return await _apply_targeted(db, actions, jwt_token)
-    except (_NotApplied, httpx2.RequestError):
+    except (_NotApplied, httpx2.RequestError) as exc:
+        # A transport exception can include request data. Log only its class.
+        if isinstance(
+            exc, (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout)
+        ):
+            reason = f"not sent: {type(exc).__name__}"
+        elif isinstance(exc, httpx2.RequestError):
+            reason = f"unconfirmed: {type(exc).__name__}"
+        else:
+            reason = str(exc)
+        first = actions[0]
+        target = first.target_wikidata_statement_id
+        logger.warning(
+            "Wikidata %s item=%s property=%s target=%s actions=%s %s",
+            "PATCH" if target else "POST",
+            first.politician.wikidata_id,
+            first.after["property"]["id"],
+            target or "-",
+            [str(action.id) for action in actions],
+            reason,
+        )
         db.rollback()
         return False
     except BaseException:
