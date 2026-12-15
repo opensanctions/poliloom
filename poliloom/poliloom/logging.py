@@ -23,9 +23,10 @@ def setup_logging() -> None:
         force=True,  # Override any existing configuration
     )
 
-    # Configure httpx2 logging to respect the same level
     logging.getLogger("httpx2").setLevel(numeric_level)
-    logging.getLogger("httpcore").setLevel(numeric_level)
+    # Transport DEBUG traces include full response headers (e.g. Set-Cookie),
+    # bypassing the allowlist for authenticated Wikidata requests.
+    logging.getLogger("httpcore2").setLevel(max(numeric_level, logging.INFO))
 
     # Configure dicttoxml to only log INFO when in DEBUG mode
     dicttoxml_level = (

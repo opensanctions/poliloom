@@ -110,6 +110,18 @@ def response(status_code, body=None):
     return httpx2.Response(status_code, json=body)
 
 
+def userinfo_response(**overrides):
+    user = {
+        "id": 42,
+        "name": "private-user",
+        "centralids": {"CentralAuth": 987654321},
+        "attachedlocal": {"CentralAuth": True},
+        "rights": ["edit", "skipcaptcha"],
+        **overrides,
+    }
+    return response(200, {"query": {"userinfo": user}})
+
+
 @contextmanager
 def mock_api_response(*responses):
     """Patch the execution module's HTTP client with canned responses."""
@@ -344,6 +356,7 @@ class TestUntargetedProposal:
             assert not await apply_action_group(db_session, actions, "secret-jwt")
 
         client.request.assert_awaited_once()
+        client.get.assert_not_called()
         assert "Wikidata POST item=Q123456 property=P569" in caplog.text
         assert all(str(action.id) in caplog.text for action in actions)
         assert "rejected: HTTP 403" in caplog.text
@@ -352,6 +365,106 @@ class TestUntargetedProposal:
         assert "Access to resource is denied" in caplog.text
         assert "private context" not in caplog.text
         assert "secret-jwt" not in caplog.text
+
+    @pytest.mark.parametrize(
+        "captcha_error, rights, expected",
+        [
+            ("missing-token", ["edit"], "edit=true skipcaptcha=false"),
+            ("forceshowcaptcha", ["edit", "skipcaptcha"], "edit=true skipcaptcha=true"),
+        ],
+    )
+    async def test_captcha_rejection_checks_write_bearer_without_retrying(
+        self, db_session, create_action, caplog, captcha_error, rights, expected
+    ):
+        action = create_action(statement_fact(statement_document()))
+        action.decided_by_user_id = "987654321"
+        db_session.commit()
+        request_id = "ea59c575-6522-4c26-adbd-70627e4ef216"
+        rejected = httpx2.Response(
+            403,
+            headers={"x-request-id": request_id, "Set-Cookie": "private-cookie"},
+            json={
+                "code": "captcha-required",
+                "message": "private challenge",
+                "context": {
+                    "captcha": {
+                        "type": "hcaptcha",
+                        "error": captcha_error,
+                        "key": "private-key",
+                    },
+                    "denial_reason": "private details",
+                },
+            },
+        )
+
+        async def lookup(*args, **kwargs):
+            assert not db_session.in_transaction()
+            return userinfo_response(rights=[*rights, "private-right"])
+
+        with mock_api_response(rejected) as client:
+            client.get = AsyncMock(side_effect=lookup)
+            assert not await apply_action_group(db_session, [action], "private-jwt")
+
+        client.request.assert_awaited_once()
+        client.get.assert_awaited_once()
+        read = client.get.await_args
+        assert read.args == ("https://www.wikidata.org/w/api.php",)
+        assert read.kwargs["params"]["meta"] == "userinfo"
+        assert read.kwargs["params"]["uiprop"] == "rights|centralids"
+        assert read.kwargs["follow_redirects"] is False
+        assert (
+            read.kwargs["headers"]["Authorization"]
+            == client.request.await_args.kwargs["headers"]["Authorization"]
+            == "Bearer private-jwt"
+        )
+        assert "rejected: HTTP 403" in caplog.text
+        assert f"request_id={request_id}" in caplog.text
+        assert f"captcha_type=hcaptcha captcha_error={captcha_error}" in caplog.text
+        assert f"identity_match=true {expected}" in caplog.text
+        assert "private" not in caplog.text
+        assert action.decided_by_user_id not in caplog.text
+        assert action.is_accepted and action.applied_at is None
+
+    @pytest.mark.parametrize(
+        "lookup, match",
+        [
+            (httpx2.ReadTimeout("private timeout"), "unknown"),
+            (response(503, {"message": "private error"}), "unknown"),
+            (response(200, {"error": {"code": "private"}}), "unknown"),
+            (userinfo_response(id=0, anon=True), "unknown"),
+            (userinfo_response(centralids={"CentralAuth": 456}), "false"),
+            (userinfo_response(attachedlocal={"CentralAuth": False}), "unknown"),
+            (userinfo_response(rights="edit"), "true"),
+        ],
+    )
+    async def test_incomplete_captcha_or_lookup_never_implies_missing_rights(
+        self, db_session, create_action, caplog, lookup, match
+    ):
+        action = create_action(statement_fact(statement_document()))
+        action.decided_by_user_id = "987654321"
+        db_session.commit()
+        rejected = httpx2.Response(
+            403,
+            headers={"X-Request-Id": "private-header"},
+            json={
+                "code": "captcha-required",
+                "context": {"captcha": {"type": "private-type", "error": ["private"]}},
+            },
+        )
+        with mock_api_response(rejected) as client:
+            client.get = AsyncMock(side_effect=[lookup])
+            assert not await apply_action_group(db_session, [action], "private-jwt")
+
+        client.request.assert_awaited_once()
+        client.get.assert_awaited_once()
+        assert (
+            "code='captcha-required' captcha_type=unknown captcha_error=unknown"
+            in caplog.text
+        )
+        assert f"identity_match={match} edit=unknown skipcaptcha=unknown" in caplog.text
+        assert "request_id=" not in caplog.text
+        assert "private" not in caplog.text
+        assert action.is_accepted and action.applied_at is None
 
     @pytest.mark.parametrize(
         "failure, diagnostic",
@@ -372,6 +485,10 @@ class TestUntargetedProposal:
                 r"Forbidden\nedit",
             ),
             (response(503, {"message": "Bearer private"}), "unconfirmed: HTTP 503"),
+            (
+                response(403, {"code": "captcha-required"}),
+                "captcha_type=unknown captcha_error=unknown",
+            ),
             (httpx2.Response(201, text="private"), "unconfirmed: HTTP 201"),
             (httpx2.ConnectError("private"), "not sent: ConnectError"),
         ],

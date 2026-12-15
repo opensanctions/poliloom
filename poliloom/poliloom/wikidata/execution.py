@@ -27,6 +27,7 @@ from ..proposals import (
     statement_fact,
     validate_proposal,
 )
+from .diagnostics import captcha_details, reviewer_permissions
 from .references import is_wikimedia_import, missing_references
 
 logger = logging.getLogger(__name__)
@@ -40,20 +41,40 @@ class _NotApplied(Exception):
     """The proposal could not be confirmed. Only include log-safe details."""
 
 
-def _error_details(response: httpx2.Response, jwt_token: str) -> str:
-    """Extract Wikibase or MediaWiki diagnostics, never the full error context."""
+class _CaptchaRequired(_NotApplied):
+    """Only this rejection warrants checking the write bearer's permissions."""
+
+
+def _write_failure(response: httpx2.Response, jwt_token: str) -> _NotApplied:
+    status = response.status_code
+    outcome = "rejected" if 400 <= status < 500 else "unconfirmed"
+    reason = f"{outcome}: HTTP {status}"
+    request_id = response.headers.get("X-Request-Id", "")
+    if (
+        re.fullmatch(
+            r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", request_id, re.IGNORECASE
+        )
+        and request_id != jwt_token
+    ):
+        reason += f" request_id={request_id}"
+
     try:
         body = response.json()
     except (ValueError, RecursionError):
-        return "non-JSON response"
+        return _NotApplied(f"{reason} non-JSON response")
     if not isinstance(body, dict):
-        return "unexpected error format"
+        return _NotApplied(f"{reason} unexpected error format")
+
+    code = body.get("code") or body.get("errorKey")
+    if code == "captcha-required":
+        failure = _CaptchaRequired if status == 403 else _NotApplied
+        return failure(f"{reason} code='captcha-required' {captcha_details(body)}")
 
     # Wikibase puts the specific reason for a 403 here, not in the message.
     # Other context fields can contain statement values and references.
     context = body.get("context")
     translations = body.get("messageTranslations")
-    fields = {"code": body.get("code") or body.get("errorKey")}
+    fields = {"code": code}
     if isinstance(context, dict):
         fields["denial_reason"] = context.get("denial_reason")
     fields["message"] = body.get("message")
@@ -68,7 +89,9 @@ def _error_details(response: httpx2.Response, jwt_token: str) -> str:
         ):
             value = "[redacted]"
         details.append(f"{key}={value[:256]!r}")
-    return " ".join(details) or "unrecognized error response"
+    return _NotApplied(
+        reason + " " + (" ".join(details) or "unrecognized error response")
+    )
 
 
 def group_actions(actions: list[Action]) -> list[list[Action]]:
@@ -179,10 +202,7 @@ async def _write(
     )
     status = response.status_code
     if status != expected_status:
-        outcome = "rejected" if 400 <= status < 500 else "unconfirmed"
-        raise _NotApplied(
-            f"{outcome}: HTTP {status} {_error_details(response, jwt_token)}"
-        )
+        raise _write_failure(response, jwt_token)
     try:
         document = response.json()
     except (ValueError, RecursionError):
@@ -336,16 +356,26 @@ async def apply_action_group(
             reason = str(exc)
         first = actions[0]
         target = first.target_wikidata_statement_id
+        operation = "PATCH" if target else "POST"
+        item = first.politician.wikidata_id
+        prop = first.after["property"]["id"]
+        action_ids = [str(action.id) for action in actions]
+        reviewer = first.decided_by_user_id
+        # Release the advisory lock and connection before any diagnostic GET.
+        db.rollback()
+        if isinstance(exc, _CaptchaRequired):
+            reason += " " + await reviewer_permissions(
+                WIKIDATA_API_ROOT, jwt_token, reviewer
+            )
         logger.warning(
             "Wikidata %s item=%s property=%s target=%s actions=%s %s",
-            "PATCH" if target else "POST",
-            first.politician.wikidata_id,
-            first.after["property"]["id"],
+            operation,
+            item,
+            prop,
             target or "-",
-            [str(action.id) for action in actions],
+            action_ids,
             reason,
         )
-        db.rollback()
         return False
     except BaseException:
         db.rollback()

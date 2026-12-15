@@ -105,6 +105,18 @@ API documentation available at http://localhost:8000/docs
 
 All CLI commands support `--help` for detailed options. See `.env.example` for configuration.
 
+### Diagnosing a rejected Wikidata edit
+
+A saved approval is not proof of a successful Wikidata edit. In [#177](https://github.com/opensanctions/poliloom/issues/177), Wikibase returned `403 captcha-required` even for a reviewer whose **public** account listed `skipcaptcha`. The effective OAuth rights and specific challenge reason for those earlier requests are unknown.
+
+On this rejection, PoliLoom makes one read-only `userinfo` request with the write bearer. It compares the attached central account with the saved reviewer and logs `identity_match`, `edit` and `skipcaptcha`. `unknown` is not `false`. This is a snapshot just after rejection, not proof of what Wikimedia evaluated during the save.
+
+- `captcha_error=missing-token` means a missing **hCaptcha** token, not a missing OAuth bearer.
+- `captcha_error=forceshowcaptcha` means Wikimedia required an explicit challenge. It does not identify which rule triggered it.
+- If present, `request_id` is the **write** response's `X-Request-Id`. Give Wikimedia the ID, UTC time, operation, item and allowlisted diagnostics to correlate the rejection with their logs. Never share credentials, raw headers, profiles or challenge data.
+
+No edit is retried. Do not replay saved approvals or send a test edit to investigate without separate agreement.
+
 ## Development
 
 ```bash
