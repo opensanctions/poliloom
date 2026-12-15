@@ -1,6 +1,6 @@
 {
   "name": "poliloom-gui",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "packageManager": "pnpm@11.25.0",
   "engines": {
