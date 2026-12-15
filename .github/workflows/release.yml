@@ -1,4 +1,4 @@
-name: Build release images
+name: Build and deploy release
 
 on:
   release:
@@ -53,3 +53,28 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,scope=${{ matrix.image }},mode=max
+
+  deploy:
+    name: Deploy to production
+    needs: build
+    if: github.repository == 'opensanctions/poliloom' && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Deploy over SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s\n' "${DEPLOY_SSH_KEY:?Missing deployment key}" > "$dir/key"
+          unset DEPLOY_SSH_KEY
+          echo 'loom.everypolitician.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID+OQjkDwnADqxbqXijgxJDAv94WVCW0fFVOlM4+C6La' > "$dir/known_hosts"
+
+          # The server forces deploy.sh and accepts only the release tag as input.
+          ssh -T -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" \
+            -o GlobalKnownHostsFile=none -o ConnectTimeout=15 \
+            -- root@loom.everypolitician.org "$GITHUB_REF_NAME"
