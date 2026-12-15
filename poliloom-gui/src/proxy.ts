@@ -43,7 +43,8 @@ export function applyFilterCookies(request: NextRequest, response: NextResponse)
 }
 
 export default auth((req) => {
-  const isAuthenticated = !!req.auth && !req.auth.error
+  const wikidataStatus = req.auth?.wikidata?.status
+  const isAuthenticated = !!req.auth && !req.auth.error && wikidataStatus !== 'invalid'
   const pathname = req.nextUrl.pathname
   const isApi = pathname.startsWith('/api/')
 
@@ -65,10 +66,12 @@ export default auth((req) => {
     return NextResponse.redirect(new URL(redirect, req.nextUrl.origin))
   }
 
-  // Authenticated but no linked Wikidata account → setup.
-  if (isAuthenticated && !req.auth?.hasWikidataAccount && pathname !== '/setup') {
+  // A failed check is retryable, not proof that the user needs a new account.
+  if (isAuthenticated && wikidataStatus !== 'linked' && pathname !== '/setup') {
     if (isApi) {
-      return NextResponse.json({ message: 'Wikidata account required' }, { status: 403 })
+      return wikidataStatus === 'missing'
+        ? NextResponse.json({ message: 'Wikidata account required' }, { status: 403 })
+        : NextResponse.json({ message: 'Wikidata verification unavailable' }, { status: 503 })
     }
     const response = NextResponse.redirect(new URL('/setup', req.nextUrl.origin))
     applyFilterCookies(req, response)

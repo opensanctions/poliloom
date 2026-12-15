@@ -8,6 +8,8 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
     globals: true,
+    // Resolve Auth.js imports of next/server and next/headers through Vite.
+    server: { deps: { inline: ['next-auth'] } },
     clearMocks: true,
     restoreMocks: true,
   },

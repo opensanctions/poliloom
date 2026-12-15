@@ -1,12 +1,9 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextRequest, NextResponse } from 'next/server'
+import type { Session } from 'next-auth'
 
-type MockAuth = {
-  accessToken?: string
-  error?: string
-  hasWikidataAccount?: boolean
-} | null
+type MockAuth = Partial<Session> | null
 
 let mockAuthValue: MockAuth = null
 
@@ -33,7 +30,10 @@ function callMiddleware(url: string, headers?: Record<string, string>) {
 }
 
 beforeEach(() => {
-  mockAuthValue = { accessToken: 'tok', hasWikidataAccount: true }
+  mockAuthValue = {
+    accessToken: 'tok',
+    wikidata: { status: 'linked', edit: true, skipCaptcha: true, blocked: false },
+  }
 })
 
 describe('filter cookies', () => {
@@ -204,9 +204,23 @@ describe('middleware auth gating', () => {
     })
   })
 
+  it('requires a new login for an invalid identity', () => {
+    mockAuthValue = { wikidata: { status: 'invalid' } }
+    expect(callMiddleware('http://localhost:3000/').headers.get('location')).toMatch(/\/login/)
+    expect(callMiddleware('http://localhost:3000/api/stats').status).toBe(401)
+    expect(callMiddleware('http://localhost:3000/login').status).toBe(200)
+  })
+
+  it('allows retry and returns 503 rather than missing account when verification fails', () => {
+    mockAuthValue = { wikidata: { status: 'unavailable' } }
+    expect(callMiddleware('http://localhost:3000/').headers.get('location')).toMatch(/\/setup$/)
+    expect(callMiddleware('http://localhost:3000/setup').status).toBe(200)
+    expect(callMiddleware('http://localhost:3000/api/stats').status).toBe(503)
+  })
+
   describe('authenticated without Wikidata account', () => {
     beforeEach(() => {
-      mockAuthValue = { accessToken: 'tok', hasWikidataAccount: false }
+      mockAuthValue = { wikidata: { status: 'missing' } }
     })
 
     it('redirects pages to /setup', () => {
