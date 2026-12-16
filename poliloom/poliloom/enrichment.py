@@ -3,14 +3,14 @@
 import asyncio
 import logging
 import os
+from collections.abc import Awaitable
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from dicttoxml import dicttoxml
-from meilisearch.errors import MeilisearchError
-from openai import AsyncOpenAI, OpenAIError
-from pydantic import BaseModel, Field, create_model, field_validator
-from sqlalchemy.exc import SQLAlchemyError
+from pydantic import BaseModel, Field, TypeAdapter, create_model, field_validator
+from pydantic_ai import Agent, ModelSettings, NativeOutput
+from pydantic_ai.settings import ThinkingLevel
 from sqlalchemy.orm import Session, selectinload
 
 from . import prompts
@@ -29,6 +29,26 @@ from .models import (
 from .wikidata.date import WikidataDate
 
 logger = logging.getLogger(__name__)
+
+
+DEFAULT_MODEL = "openai-responses:gpt-6-luna"
+
+
+extraction_agent = Agent()
+mapping_agent = Agent()
+
+_thinking = TypeAdapter(ThinkingLevel)
+
+
+async def _gather[T](*tasks: Awaitable[T]) -> list[T]:
+    """Finish sibling tasks before propagating errors out of the shared session."""
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+    values = []
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
+        values.append(result)
+    return values
 
 
 class QuotedExtraction(BaseModel):
@@ -75,7 +95,7 @@ class ExtractedBirthplace(QuotedExtraction):
 class PropertyExtractionResult(BaseModel):
     """Response model for property extraction."""
 
-    properties: list[ExtractedProperty] | None
+    properties: list[ExtractedProperty]
 
 
 class FreeFormPosition(QuotedExtraction):
@@ -96,7 +116,7 @@ class FreeFormPosition(QuotedExtraction):
 class FreeFormPositionResult(BaseModel):
     """Response model for free-form position extraction."""
 
-    positions: list[FreeFormPosition] | None
+    positions: list[FreeFormPosition]
 
 
 class FreeFormBirthplace(QuotedExtraction):
@@ -108,7 +128,7 @@ class FreeFormBirthplace(QuotedExtraction):
 class FreeFormBirthplaceResult(BaseModel):
     """Response model for free-form birthplace extraction."""
 
-    birthplaces: list[FreeFormBirthplace] | None
+    birthplaces: list[FreeFormBirthplace]
 
 
 class FreeFormCitizenship(QuotedExtraction):
@@ -120,7 +140,7 @@ class FreeFormCitizenship(QuotedExtraction):
 class FreeFormCitizenshipResult(BaseModel):
     """Response model for free-form citizenship extraction."""
 
-    citizenships: list[FreeFormCitizenship] | None
+    citizenships: list[FreeFormCitizenship]
 
 
 class ExtractedCitizenship(QuotedExtraction):
@@ -152,230 +172,123 @@ class TwoStageExtractionConfig(ExtractionConfig):
 
 
 async def extract_properties_generic(
-    openai_client: AsyncOpenAI,
     content: str,
     politician: Politician,
     config: ExtractionConfig,
-) -> list[Any] | None:
+) -> list[Any]:
     """Generic property extraction using provided configuration."""
-    try:
-        # Build comprehensive politician context
-        politician_context = politician.to_xml_context(
-            focus_property_types=config.property_types,
-        )
+    politician_context = politician.to_xml_context(
+        focus_property_types=config.property_types
+    )
+    analysis_focus = ""
+    if politician.get_statements_by_types(config.property_types):
+        analysis_focus = config.analysis_focus_template
 
-        # Build analysis focus if politician has existing statements of these types
-        analysis_focus = ""
-        existing_statements = politician.get_statements_by_types(config.property_types)
+    politician_name = politician.wikidata_entity.resolved_label
+    user_prompt = config.user_prompt_template.format(
+        politician_name=politician_name,
+        politician_context=politician_context,
+        analysis_focus=analysis_focus,
+        content=content,
+    )
 
-        if existing_statements:
-            analysis_focus = config.analysis_focus_template
-
-        politician_name = politician.wikidata_entity.resolved_label
-        user_prompt = config.user_prompt_template.format(
-            politician_name=politician_name,
-            politician_context=politician_context,
-            analysis_focus=analysis_focus,
-            content=content,
-        )
-
-        logger.debug(f"Extracting {config.property_types} for {politician_name}")
-
-        response = await openai_client.responses.parse(
-            model=os.getenv("OPENAI_MODEL", "gpt-5.4-mini"),
-            input=[
-                {"role": "system", "content": config.system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            text_format=config.result_model,
-            reasoning={"effort": os.getenv("OPENAI_REASONING_EFFORT", "low")},
-        )
-
-        if response.output_parsed is None:
-            logger.error(f"OpenAI extraction returned None for {config.property_types}")
-            return None
-
-        return getattr(response.output_parsed, config.result_field_name)
-
-    except OpenAIError as e:
-        logger.error(f"Error extracting {config.property_types} with LLM: {e}")
-        return None
+    logger.debug(f"Extracting {config.property_types} for {politician_name}")
+    result = await extraction_agent.run(
+        user_prompt,
+        model=os.getenv("EXTRACTION_MODEL", DEFAULT_MODEL),
+        model_settings=ModelSettings(
+            thinking=_thinking.validate_python(os.getenv("EXTRACTION_THINKING", "low"))
+        ),
+        instructions=config.system_prompt,
+        output_type=NativeOutput(config.result_model, strict=True),
+    )
+    return getattr(result.output, config.result_field_name)
 
 
 async def _map_single_item(
-    openai_client: AsyncOpenAI,
     db: Session,
     free_item: Any,
     politician: Politician,
     config: TwoStageExtractionConfig,
 ) -> Any | None:
-    """Helper function to map a single free-form item to Wikidata entity.
-
-    Args:
-        openai_client: Async OpenAI client
-        db: Database session
-        free_item: Free-form extracted item
-        politician: Politician being enriched
-        config: Extraction configuration
-    """
-    try:
-        # Find candidate entities via the search index
-        entity_ids = config.entity_class.find_similar(
-            free_item.name, limit=config.search_limit
-        )
-
-        if not entity_ids:
-            logger.debug(
-                f"No similar {config.entity_class.MAPPING_ENTITY_NAME}s found for '{free_item.name}'"
-            )
-            return None
-
-        # Query the entities with full data
-        similar_entities = (
-            db.query(config.entity_class)
-            .join(
-                WikidataEntity,
-                config.entity_class.wikidata_id == WikidataEntity.wikidata_id,
-            )
-            .filter(config.entity_class.wikidata_id.in_(entity_ids))
-            .options(
-                selectinload(config.entity_class.wikidata_entity)
-                .selectinload(WikidataEntity.parent_relations)
-                .selectinload(WikidataRelation.parent_entity)
-            )
-            .all()
-        )
-
-        if not similar_entities:
-            logger.debug(
-                f"No similar {config.entity_class.MAPPING_ENTITY_NAME}s found for '{free_item.name}'"
-            )
-            return None
-
-        # Use LLM to map to correct entity
-        candidate_entities = [
-            {
-                "qid": entity.wikidata_id,
-                "name": entity.wikidata_entity.resolved_label,
-                "description": entity.description,
-            }
-            for entity in similar_entities
-        ]
-
-        mapped_qid = await map_to_wikidata_entity(
-            openai_client,
-            free_item.name,
-            free_item.supporting_quotes,
-            candidate_entities,
-            politician,
-            config.entity_class.MAPPING_ENTITY_NAME,
-            config.mapping_system_prompt,
-        )
-
-        if not mapped_qid:
-            return None
-
-        # Verify entity exists in database
-        entity = db.query(config.entity_class).filter_by(wikidata_id=mapped_qid).first()
-        if not entity:
-            return None
-
-        # Create result based on entity type
-        if config.entity_class.MAPPING_ENTITY_NAME == "position":
-            result = ExtractedPosition(
-                wikidata_id=entity.wikidata_id,
-                start_date=getattr(free_item, "start_date", None),
-                end_date=getattr(free_item, "end_date", None),
-                supporting_quotes=free_item.supporting_quotes,
-            )
-        elif config.entity_class.MAPPING_ENTITY_NAME == "location":
-            result = ExtractedBirthplace(
-                wikidata_id=entity.wikidata_id,
-                supporting_quotes=free_item.supporting_quotes,
-            )
-        else:  # country
-            result = ExtractedCitizenship(
-                wikidata_id=entity.wikidata_id,
-                supporting_quotes=free_item.supporting_quotes,
-            )
-
-        logger.debug(
-            f"Mapped '{free_item.name}' -> '{entity.wikidata_entity.resolved_label}' ({mapped_qid})"
-        )
-        return result
-
-    except (MeilisearchError, SQLAlchemyError, OpenAIError) as e:
-        logger.error(
-            f"Error mapping single {config.entity_class.MAPPING_ENTITY_NAME}: {e}"
-        )
+    """Resolve one free-form item against its search candidates."""
+    entity_ids = config.entity_class.find_similar(
+        free_item.name, limit=config.search_limit
+    )
+    if not entity_ids:
         return None
+
+    # Query the entities with full data
+    similar_entities = (
+        db.query(config.entity_class)
+        .join(
+            WikidataEntity,
+            config.entity_class.wikidata_id == WikidataEntity.wikidata_id,
+        )
+        .filter(config.entity_class.wikidata_id.in_(entity_ids))
+        .options(
+            selectinload(config.entity_class.wikidata_entity)
+            .selectinload(WikidataEntity.parent_relations)
+            .selectinload(WikidataRelation.parent_entity)
+        )
+        .all()
+    )
+
+    if not similar_entities:
+        return None
+
+    candidate_entities = [
+        {
+            "qid": entity.wikidata_id,
+            "name": entity.wikidata_entity.resolved_label,
+            "description": entity.description,
+        }
+        for entity in similar_entities
+    ]
+
+    mapped_qid = await map_to_wikidata_entity(
+        free_item.name,
+        free_item.supporting_quotes,
+        candidate_entities,
+        politician,
+        config.entity_class.MAPPING_ENTITY_NAME,
+        config.mapping_system_prompt,
+    )
+
+    if mapped_qid is None:
+        return None
+
+    return config.final_model(
+        wikidata_id=mapped_qid, **free_item.model_dump(exclude={"name"})
+    )
 
 
 async def extract_two_stage_generic(
-    openai_client: AsyncOpenAI,
     db: Session,
     content: str,
     politician: Politician,
     config: TwoStageExtractionConfig,
-) -> list[Any] | None:
-    """Generic two-stage extraction (free-form -> mapping).
+) -> list[Any]:
+    """Extract free-form items, then resolve each independently to a Wikidata entity."""
+    items = await extract_properties_generic(content, politician, config)
+    if not items:
+        return []
 
-    Args:
-        openai_client: Async OpenAI client
-        db: Database session
-        content: Text content to extract from
-        politician: Politician being enriched
-        config: Extraction configuration
-    """
-    try:
-        # Stage 1: Free-form extraction
-        free_form_results = await extract_properties_generic(
-            openai_client, content, politician, config
-        )
-
-        politician_name = politician.wikidata_entity.resolved_label
-
-        if not free_form_results:
-            logger.info(
-                f"No {config.entity_class.MAPPING_ENTITY_NAME}s extracted for {politician_name}"
-            )
-            return []
-
-        extracted_names = [r.name for r in free_form_results]
-        logger.info(
-            f"Stage 1: Extracted {len(free_form_results)} free-form {config.entity_class.MAPPING_ENTITY_NAME}s for {politician_name}: {extracted_names}"
-        )
-
-        # Stage 2: Map to Wikidata entities in parallel
-        mapping_tasks = [
-            _map_single_item(
-                openai_client,
-                db,
-                free_item,
-                politician,
-                config,
-            )
-            for free_item in free_form_results
-        ]
-
-        mapping_results = await asyncio.gather(*mapping_tasks)
-
-        mapped_results = [result for result in mapping_results if result is not None]
-
-        logger.info(
-            f"Stage 2: Mapped {len(mapped_results)} of {len(free_form_results)} {config.entity_class.MAPPING_ENTITY_NAME}s for {politician_name}"
-        )
-        return mapped_results
-
-    except (MeilisearchError, SQLAlchemyError, OpenAIError) as e:
-        logger.error(
-            f"Error extracting {config.entity_class.MAPPING_ENTITY_NAME}s: {e}"
-        )
-        return None
+    results = await _gather(
+        *(_map_single_item(db, item, politician, config) for item in items)
+    )
+    mapped = [result for result in results if result is not None]
+    logger.info(
+        "Mapped %d of %d %ss for %s",
+        len(mapped),
+        len(items),
+        config.entity_class.MAPPING_ENTITY_NAME,
+        politician.wikidata_entity.resolved_label,
+    )
+    return mapped
 
 
 async def map_to_wikidata_entity(
-    openai_client: AsyncOpenAI,
     extracted_name: str,
     supporting_quotes: list[str],
     candidate_entities: list[dict],
@@ -383,36 +296,33 @@ async def map_to_wikidata_entity(
     entity_type: str,
     system_prompt: str,
 ) -> str | None:
-    """Generic mapping function for positions and locations."""
-    try:
-        # Create dynamic model with candidate entity QIDs
-        entity_qids = [
-            entity["qid"] for entity in candidate_entities if entity.get("qid")
-        ]
-        EntityQidType = Literal[tuple(entity_qids)] | None
+    """Restrict the model to the retrieved QIDs or an explicit no-match."""
+    # Create dynamic model with candidate entity QIDs
+    entity_qids = [entity["qid"] for entity in candidate_entities if entity.get("qid")]
+    EntityQidType = Literal[tuple(entity_qids)] | None
 
-        field_name = f"wikidata_{entity_type}_qid"
-        DynamicMappingResult = create_model(
-            f"{entity_type.title()}MappingResult", **{field_name: (EntityQidType, None)}
-        )
+    field_name = f"wikidata_{entity_type}_qid"
+    DynamicMappingResult = create_model(
+        f"{entity_type.title()}MappingResult", **{field_name: (EntityQidType, ...)}
+    )
 
-        # Format candidates with XML structure and rich descriptions
-        candidates_xml = dicttoxml(
-            candidate_entities,
-            custom_root="candidates",
-            item_func=lambda x: "entity",
-            attr_type=False,
-            xml_declaration=False,
-        )
-        candidates_text = candidates_xml.decode("utf-8")
+    # Format candidates with XML structure and rich descriptions
+    candidates_xml = dicttoxml(
+        candidate_entities,
+        custom_root="candidates",
+        item_func=lambda x: "entity",
+        attr_type=False,
+        xml_declaration=False,
+    )
+    candidates_text = candidates_xml.decode("utf-8")
 
-        # Build politician context for stage 2 mapping
-        politician_context = politician.to_xml_context()
+    # Build politician context for stage 2 mapping
+    politician_context = politician.to_xml_context()
 
-        # Format supporting quotes as bulleted list
-        quotes_text = "\n".join(f'- "{quote}"' for quote in supporting_quotes)
+    # Format supporting quotes as bulleted list
+    quotes_text = "\n".join(f'- "{quote}"' for quote in supporting_quotes)
 
-        user_prompt = f"""Map this extracted {entity_type} to the correct Wikidata {entity_type}:
+    user_prompt = f"""Map this extracted {entity_type} to the correct Wikidata {entity_type}:
 
 {politician_context}
 
@@ -425,26 +335,16 @@ Candidate Wikidata {entity_type.title()}s:
 
 Select the best matching QID or None if no good match exists."""
 
-        response = await openai_client.responses.parse(
-            model=os.getenv("OPENAI_MODEL", "gpt-5.4-mini"),
-            input=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            text_format=DynamicMappingResult,
-            reasoning={
-                "effort": os.getenv("OPENAI_MAPPING_REASONING_EFFORT", "medium")
-            },
-        )
-
-        if response.output_parsed is None:
-            return None
-
-        return getattr(response.output_parsed, field_name)
-
-    except OpenAIError as e:
-        logger.error(f"Error mapping {entity_type} with LLM: {e}")
-        return None
+    result = await mapping_agent.run(
+        user_prompt,
+        model=os.getenv("MAPPING_MODEL", DEFAULT_MODEL),
+        model_settings=ModelSettings(
+            thinking=_thinking.validate_python(os.getenv("MAPPING_THINKING", "medium"))
+        ),
+        instructions=system_prompt,
+        output_type=NativeOutput(DynamicMappingResult, strict=True),
+    )
+    return getattr(result.output, field_name)
 
 
 # Configuration instances for different extraction types
@@ -515,60 +415,20 @@ async def extract_and_store(
     Returns:
         Number of properties extracted.
     """
-    openai_client = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
     try:
-        (
-            date_properties,
-            positions,
-            birthplaces,
-            citizenships,
-        ) = await asyncio.gather(
-            extract_properties_generic(
-                openai_client,
-                content,
-                politician,
-                DATES_CONFIG,
-            ),
-            extract_two_stage_generic(
-                openai_client,
-                db,
-                content,
-                politician,
-                POSITIONS_CONFIG,
-            ),
-            extract_two_stage_generic(
-                openai_client,
-                db,
-                content,
-                politician,
-                BIRTHPLACES_CONFIG,
-            ),
-            extract_two_stage_generic(
-                openai_client,
-                db,
-                content,
-                politician,
-                CITIZENSHIPS_CONFIG,
-            ),
-        )
-    finally:
-        await openai_client.close()
+        async with extraction_agent, mapping_agent:
+            results = await _gather(
+                extract_properties_generic(content, politician, DATES_CONFIG),
+                extract_two_stage_generic(db, content, politician, POSITIONS_CONFIG),
+                extract_two_stage_generic(db, content, politician, BIRTHPLACES_CONFIG),
+                extract_two_stage_generic(db, content, politician, CITIZENSHIPS_CONFIG),
+            )
+    except ImportError as exc:
+        # Pydantic AI loads optional provider dependencies on the first request.
+        raise RuntimeError(f"Could not load enrichment dependency: {exc}") from exc
 
-    store_extracted_data(
-        db,
-        politician,
-        source,
-        date_properties,
-        positions,
-        birthplaces,
-        citizenships,
-    )
-
-    return sum(
-        len(items)
-        for items in (date_properties, positions, birthplaces, citizenships)
-        if items
-    )
+    store_extracted_data(db, politician, source, *results)
+    return sum(map(len, results))
 
 
 def _entity_candidate(property_id: str, entity_id: str) -> dict:

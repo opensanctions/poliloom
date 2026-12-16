@@ -8,7 +8,7 @@ The Python backend for PoliLoom — processes Wikidata dumps, extracts politicia
 - PostgreSQL
 - Meilisearch
 - Linux or macOS (Windows not supported due to multiprocessing requirements)
-- OpenAI API key
+- OpenAI API key for the default enrichment models
 
 ## Setup
 
@@ -94,6 +94,20 @@ background enrichment tops up
 to one serveable politician per filter combo when the pool runs dry. Each
 (politician, Wikipedia project) gets a fresh snapshot after
 `ENRICHMENT_COOLDOWN_DAYS` (default 365).
+
+Enrichment uses Pydantic AI. Set `OPENAI_API_KEY` for the default model,
+`openai-responses:gpt-6-luna`. `EXTRACTION_MODEL` reads the article and
+`MAPPING_MODEL` selects from Meilisearch candidates. Set either independently
+using a Pydantic AI `provider:model` identifier. Both stages require models
+that support native structured output. The backend installs the
+OpenAI extra of `pydantic-ai-slim`; other providers may require an additional
+extra and their own credentials.
+
+When upgrading, replace `OPENAI_MODEL` with both model settings if you want to
+keep a previous model. Replace `OPENAI_REASONING_EFFORT` and
+`OPENAI_MAPPING_REASONING_EFFORT` with `EXTRACTION_THINKING` (default `low`)
+and `MAPPING_THINKING` (default `medium`), respectively. Use `false` instead
+of `none` to request no thinking where supported.
 
 ### Run the API server
 

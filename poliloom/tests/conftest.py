@@ -1,11 +1,15 @@
 """Test configuration and fixtures for PoliLoom tests."""
 
+import json
 import uuid
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 from unittest.mock import Mock as SyncMock
 
 import pytest
+from pydantic_ai import ModelResponse, TextPart
+from pydantic_ai.models import override_allow_model_requests
+from pydantic_ai.models.function import FunctionModel
 from sqlalchemy.orm import Session
 
 from poliloom.database import (
@@ -70,6 +74,26 @@ def mock_find_similar(db_session, monkeypatch):
         return matches[:limit]
 
     monkeypatch.setattr(WikidataEntityMixin, "find_similar", find_similar)
+
+
+def structured_responses(fields):
+    """Answer concurrent enrichment calls by the field in each native output schema."""
+
+    async def respond(messages, info):
+        output = info.model_request_parameters.output_object
+        (field,) = output.json_schema["properties"]
+        value = fields[field]
+        if isinstance(value, Exception):
+            raise value
+        return ModelResponse(parts=[TextPart(json.dumps({field: value}))])
+
+    return FunctionModel(respond)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def disable_model_requests():
+    with override_allow_model_requests(False):
+        yield
 
 
 @pytest.fixture(autouse=True)

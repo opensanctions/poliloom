@@ -8,7 +8,6 @@ from datetime import UTC, datetime
 import meilisearch.errors
 from bs4 import BeautifulSoup
 from google.api_core.exceptions import GoogleAPICallError
-from openai import OpenAIError
 from playwright.async_api import async_playwright
 from sqlalchemy import or_, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -354,7 +353,6 @@ async def process_source(db: Session, source: Source, politician: Politician) ->
     except (
         SQLAlchemyError,
         meilisearch.errors.MeilisearchError,
-        OpenAIError,
         OSError,
         ValueError,
         RuntimeError,

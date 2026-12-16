@@ -2,216 +2,111 @@
 
 from copy import deepcopy
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import patch
 
 import pytest
-from openai import OpenAIError
+from pydantic_ai import UnexpectedModelBehavior
 from sqlalchemy.exc import SQLAlchemyError
 
 from poliloom.enrichment import (
-    BIRTHPLACES_CONFIG,
-    DATES_CONFIG,
     POSITIONS_CONFIG,
     ExtractedCitizenship,
     ExtractedPosition,
     ExtractedProperty,
-    FreeFormBirthplace,
-    FreeFormBirthplaceResult,
-    FreeFormPosition,
-    FreeFormPositionResult,
     PropertyType,
-    extract_properties_generic,
+    extract_and_store,
     extract_two_stage_generic,
+    extraction_agent,
+    mapping_agent,
     store_extracted_data,
 )
-from poliloom.models import (
-    Action,
-    Location,
-    Position,
-    Source,
-    Statement,
-)
+from poliloom.models import Action, Source, Statement
 from poliloom.proposals import statement_fact
 from poliloom.wikidata.date import WikidataDate
 
-from .conftest import create_with_entity, make_terms
+from .conftest import structured_responses
 
 
-class TestEnrichment:
-    """Test enrichment module functionality."""
-
-    @pytest.fixture
-    def mock_openai_client(self):
-        """Create a mock OpenAI client."""
-        return Mock(responses=Mock(parse=AsyncMock()))
-
-    @pytest.mark.asyncio
-    async def test_extract_properties_generic_returns_parsed_dates(
-        self, mock_openai_client, sample_politician
+@pytest.mark.usefixtures("mock_find_similar")
+async def test_extract_and_store(
+    db_session,
+    sample_source,
+    sample_politician,
+    sample_position,
+    sample_location,
+    sample_country,
+):
+    quote = "Born in Test Location in 1970, the US citizen held Test Position from 2020 to 2024."
+    evidence = {"supporting_quotes": [quote]}
+    extraction = structured_responses(
+        {
+            "properties": [{"type": "P569", "value": "1970", **evidence}],
+            "positions": [
+                {
+                    "name": "Test Position",
+                    "start_date": "2020",
+                    "end_date": "2024",
+                    **evidence,
+                }
+            ],
+            "birthplaces": [{"name": "Test Location", **evidence}],
+            "citizenships": [{"name": "United States", **evidence}],
+        }
+    )
+    mapping = structured_responses(
+        {
+            "wikidata_position_qid": sample_position.wikidata_id,
+            "wikidata_location_qid": sample_location.wikidata_id,
+            "wikidata_country_qid": sample_country.wikidata_id,
+        }
+    )
+    with (
+        extraction_agent.override(model=extraction),
+        mapping_agent.override(model=mapping),
     ):
-        """extract_properties_generic returns the parsed date properties."""
-        # Mock OpenAI response
-        mock_parsed = Mock()
-        mock_parsed.properties = [
-            ExtractedProperty(
-                type=PropertyType.BIRTH_DATE,
-                value="1970-01-15",
-                supporting_quotes=["born January 15, 1970"],
-            ),
-            ExtractedProperty(
-                type=PropertyType.DEATH_DATE,
-                value="2020-05-20",
-                supporting_quotes=["died May 20, 2020"],
-            ),
-        ]
-        mock_openai_client.responses.parse.return_value.output_parsed = mock_parsed
-
-        properties = await extract_properties_generic(
-            mock_openai_client, "test content", sample_politician, DATES_CONFIG
+        count = await extract_and_store(
+            db_session, quote, sample_politician, sample_source
         )
 
-        assert properties is not None
-        assert len(properties) == 2
-        assert properties[0].type == PropertyType.BIRTH_DATE
-        assert properties[0].value == "1970-01-15"
-        assert properties[1].type == PropertyType.DEATH_DATE
+    assert count == 4
+    actions = {a.after["property"]["id"]: a for a in db_session.query(Action)}
+    assert actions["P569"].after["value"]["content"] == time_content("1970")
+    assert actions["P19"].after["value"]["content"] == sample_location.wikidata_id
+    assert actions["P27"].after["value"]["content"] == sample_country.wikidata_id
+    assert actions["P39"].after["value"]["content"] == sample_position.wikidata_id
+    assert [q["value"]["content"] for q in actions["P39"].after["qualifiers"]] == [
+        time_content("2020"),
+        time_content("2024"),
+    ]
+    for action in actions.values():
+        assert action.evidence[0].supporting_quotes == [quote]
 
-    @pytest.mark.asyncio
-    async def test_extract_properties_generic_returns_none_when_nothing_parsed(
-        self, mock_openai_client, sample_politician
-    ):
-        """extract_properties_generic returns None when the LLM parses nothing."""
-        mock_openai_client.responses.parse.return_value.output_parsed = None
 
-        properties = await extract_properties_generic(
-            mock_openai_client, "test content", sample_politician, DATES_CONFIG
-        )
-
-        assert properties is None
-
-    @pytest.mark.asyncio
-    async def test_extract_properties_generic_returns_none_on_error(
-        self, mock_openai_client, sample_politician
-    ):
-        """extract_properties_generic returns None when the LLM call raises."""
-        mock_openai_client.responses.parse.side_effect = OpenAIError("API Error")
-
-        properties = await extract_properties_generic(
-            mock_openai_client, "test content", sample_politician, DATES_CONFIG
-        )
-
-        assert properties is None
-
-    @pytest.mark.usefixtures("mock_find_similar")
-    async def test_extract_two_stage_generic_maps_positions(
-        self, mock_openai_client, db_session, sample_politician
-    ):
-        """extract_two_stage_generic extracts positions free-form and maps them to QIDs."""
-        # Create position in database with labels matching the search query
-        create_with_entity(
-            Position,
-            db_session,
-            "Q30185",
-            make_terms("Mayor of Springfield", aliases=["Mayor"]),
-        )
-        db_session.flush()
-
-        # Mock Stage 1: Free-form extraction (using actual model from enrichment)
-        mock_parsed1 = FreeFormPositionResult(
-            positions=[
-                FreeFormPosition(
-                    name="Mayor of Springfield",
-                    start_date="2020",
-                    end_date="2024",
-                    supporting_quotes=["served as Mayor from 2020 to 2024"],
-                )
+@pytest.mark.usefixtures("mock_find_similar", "sample_position")
+@pytest.mark.parametrize("qid", [None, "Q999999"])
+async def test_mapping_requires_candidate_or_explicit_abstention(
+    db_session, sample_politician, qid
+):
+    extraction = structured_responses(
+        {
+            "positions": [
+                {"name": "Test Position", "supporting_quotes": ["held Test Position"]}
             ]
-        )
-        # Mock Stage 2: Mapping
-        mock_parsed2 = Mock()
-        mock_parsed2.wikidata_position_qid = "Q30185"
-
-        mock_openai_client.responses.parse.side_effect = [
-            Mock(output_parsed=mock_parsed1),
-            Mock(output_parsed=mock_parsed2),
-        ]
-
-        positions = await extract_two_stage_generic(
-            mock_openai_client,
-            db_session,
-            "test content",
-            sample_politician,
-            POSITIONS_CONFIG,
-        )
-
-        assert positions is not None
-        assert len(positions) == 1
-        assert positions[0].wikidata_id == "Q30185"
-        assert positions[0].start_date == "2020"
-        assert positions[0].end_date == "2024"
-
-    @pytest.mark.asyncio
-    async def test_extract_two_stage_generic_returns_empty_when_no_positions_extracted(
-        self, mock_openai_client, db_session, sample_politician
+        }
+    )
+    mapping = structured_responses({"wikidata_position_qid": qid})
+    with (
+        extraction_agent.override(model=extraction),
+        mapping_agent.override(model=mapping),
     ):
-        """extract_two_stage_generic returns an empty list when no positions are extracted."""
-        mock_parsed = Mock()
-        mock_parsed.positions = []
-        mock_openai_client.responses.parse.return_value.output_parsed = mock_parsed
-
-        positions = await extract_two_stage_generic(
-            mock_openai_client,
-            db_session,
-            "test content",
-            sample_politician,
-            POSITIONS_CONFIG,
+        task = extract_two_stage_generic(
+            db_session, "held Test Position", sample_politician, POSITIONS_CONFIG
         )
-
-        assert positions == []
-
-    @pytest.mark.usefixtures("mock_find_similar")
-    async def test_extract_two_stage_generic_maps_birthplaces(
-        self, mock_openai_client, db_session, sample_politician
-    ):
-        """extract_two_stage_generic extracts birthplaces free-form and maps them to QIDs."""
-        # Create location in database with labels for fuzzy search
-        create_with_entity(
-            Location,
-            db_session,
-            "Q28513",
-            make_terms("Springfield, Illinois", aliases=["Springfield"]),
-        )
-        db_session.flush()
-
-        # Mock Stage 1: Free-form extraction (using actual model from enrichment)
-        mock_parsed1 = FreeFormBirthplaceResult(
-            birthplaces=[
-                FreeFormBirthplace(
-                    name="Springfield, Illinois",
-                    supporting_quotes=["born in Springfield, Illinois"],
-                )
-            ]
-        )
-        # Mock Stage 2: Mapping
-        mock_parsed2 = Mock()
-        mock_parsed2.wikidata_location_qid = "Q28513"
-
-        mock_openai_client.responses.parse.side_effect = [
-            Mock(output_parsed=mock_parsed1),
-            Mock(output_parsed=mock_parsed2),
-        ]
-
-        birthplaces = await extract_two_stage_generic(
-            mock_openai_client,
-            db_session,
-            "test content",
-            sample_politician,
-            BIRTHPLACES_CONFIG,
-        )
-
-        assert birthplaces is not None
-        assert len(birthplaces) == 1
-        assert birthplaces[0].wikidata_id == "Q28513"
+        if qid is None:
+            assert await task == []
+        else:
+            with pytest.raises(UnexpectedModelBehavior):
+                await task
 
 
 def time_content(date_string: str) -> dict:

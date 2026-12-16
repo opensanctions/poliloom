@@ -37,7 +37,7 @@ See [poliloom/README.md](./poliloom/README.md) for backend setup and [poliloom-g
 PoliLoom combines large-scale data processing with AI extraction:
 
 - Processes the complete Wikidata dump (100M+ entities)
-- Uses OpenAI to extract politician data from Wikipedia articles
+- Uses Pydantic AI with OpenAI by default to extract politician data from Wikipedia articles
 - Matches extracted text to Wikidata entities using Meilisearch keyword search
 - Proposed changes need human approval before submission to Wikidata
 

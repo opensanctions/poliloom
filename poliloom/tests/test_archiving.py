@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock, patch
 import pytest
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+from pydantic_ai import ModelAPIError
 
 from poliloom.archiving import (
     FetchedPage,
@@ -14,12 +15,15 @@ from poliloom.archiving import (
     fetch_page,
     process_source,
 )
+from poliloom.enrichment import extraction_agent, mapping_agent
 from poliloom.models import (
     Action,
     Source,
     SourceError,
     SourceStatus,
 )
+
+from .conftest import structured_responses
 
 
 @pytest.fixture
@@ -383,6 +387,51 @@ class TestProcessSource:
         assert source.status == SourceStatus.DONE
         assert source.error == expected_error
         assert source.http_status_code == expected_http_status_code
+
+    @pytest.mark.usefixtures("mock_find_similar", "sample_position")
+    @pytest.mark.parametrize("failure", [None, "extraction", "mapping"])
+    async def test_model_failure_is_not_an_empty_extraction(
+        self, db_session, sample_politician, source, failure
+    ):
+        fields = {
+            "properties": [],
+            "positions": [],
+            "birthplaces": [],
+            "citizenships": [],
+        }
+        error = ModelAPIError("test", "Provider unavailable")
+        if failure:
+            fields["properties"] = [
+                {"type": "P569", "value": "1970", "supporting_quotes": ["born 1970"]}
+            ]
+            fields["positions"] = (
+                error
+                if failure == "extraction"
+                else [
+                    {
+                        "name": "Test Position",
+                        "supporting_quotes": ["held Test Position"],
+                    }
+                ]
+            )
+        model = structured_responses(fields)
+        mapping = structured_responses({"wikidata_position_qid": error})
+        with (
+            patch(
+                "poliloom.archiving.fetch_page", AsyncMock(return_value=FETCHED_PAGE)
+            ),
+            patch("poliloom.archiving.save_archived_content"),
+            patch("poliloom.archiving.read_archived_content", return_value=VALID_HTML),
+            extraction_agent.override(model=model),
+            mapping_agent.override(model=mapping),
+        ):
+            count = await process_source(db_session, source, sample_politician)
+
+        assert count == 0
+        db_session.refresh(source)
+        assert source.status == SourceStatus.DONE
+        assert source.error == (SourceError.PIPELINE_ERROR if failure else None)
+        assert db_session.query(Action).all() == []
 
     @pytest.mark.asyncio
     async def test_action_batch_commit_error_rolls_back_and_records_source_error(
