@@ -1,5 +1,12 @@
 export type WikidataAccount =
-  | { status: 'linked'; edit: boolean; skipCaptcha: boolean; blocked: boolean }
+  | {
+      status: 'linked'
+      edit: boolean
+      skipCaptcha: boolean
+      blocked: boolean
+      // Sessions cached before v0.2.3 have no grant information until rechecked.
+      grants?: { basic: boolean; editpage: boolean; createeditmovepage: boolean }
+    }
   | { status: 'missing' | 'invalid' | 'unavailable' }
 
 const profileUrl = 'https://www.wikidata.org/w/rest.php/oauth2/resource/profile'
@@ -51,8 +58,9 @@ export async function checkWikidataAccount(
 
     // Both endpoints use MediaWiki's session-filtered getUserPermissions(). Only
     // query userinfo if the profile omitted rights and we have the basic read grant.
+    const basic = profile.grants.includes('basic')
     let rights: unknown = profile.rights
-    if (rights === undefined && profile.grants.includes('basic')) {
+    if (rights === undefined && basic) {
       const result = await fetch(userInfoUrl, options)
       if (result.status === 401) return { status: 'invalid' }
       if (!result.ok) return { status: 'unavailable' }
@@ -80,6 +88,11 @@ export async function checkWikidataAccount(
       edit: rights.includes('edit'),
       skipCaptcha: rights.includes('skipcaptcha'),
       blocked: profile.blocked,
+      grants: {
+        basic,
+        editpage: profile.grants.includes('editpage'),
+        createeditmovepage: profile.grants.includes('createeditmovepage'),
+      },
     }
   } catch {
     return { status: 'unavailable' }

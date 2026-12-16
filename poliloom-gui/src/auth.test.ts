@@ -28,38 +28,40 @@ const signIn = {
     expires_at: Math.floor(Date.now() / 1000) + 3600,
   },
 }
-function mockLinked(rights: string[]) {
+function mockLinked(rights: string[], grants = ['basic', 'editpage']) {
   mockFetch.mockResolvedValueOnce(
     Response.json({
       sub: '123',
       registered: '20101010121212',
       blocked: false,
-      grants: ['basic', 'editpage'],
+      grants,
       rights,
     }),
   )
 }
 
 it('pins the Meta identity, caches the check and re-evaluates permissions on refresh', async () => {
-  mockLinked(['edit', 'skipcaptcha'])
+  mockLinked(['edit', 'skipcaptcha'], ['basic', 'editpage', 'createeditmovepage', 'unrelated'])
   const token = (await jwt({ ...signIn, token: { ...signIn.token } }))!
   expect(token.wikidata).toEqual({
     status: 'linked',
     edit: true,
     skipCaptcha: true,
     blocked: false,
+    grants: { basic: true, editpage: true, createeditmovepage: true },
   })
   await jwt({ token, user })
   expect(mockFetch).toHaveBeenCalledTimes(1)
 
   mockFetch.mockResolvedValueOnce(Response.json({ access_token: 'replacement', expires_in: 3600 }))
-  mockLinked(['edit'])
+  mockLinked(['edit'], ['editpage'])
   const refreshed = await jwt({ token: { ...token, expires_at: 1 }, user })
   expect(refreshed?.wikidata).toEqual({
     status: 'linked',
     edit: true,
     skipCaptcha: false,
     blocked: false,
+    grants: { basic: false, editpage: true, createeditmovepage: false },
   })
   expect(refreshed?.refresh_token).toBe('refresh')
   expect(mockFetch).toHaveBeenCalledTimes(3)
@@ -90,6 +92,7 @@ it('caches a timeout until Check again, ignoring client-supplied identity and pe
     edit: false,
     skipCaptcha: true,
     blocked: false,
+    grants: { basic: true, editpage: true, createeditmovepage: false },
   })
   expect(checked?.access_token).toBe('original')
 })
@@ -133,7 +136,13 @@ it('keeps bearer credentials out of the browser session while forwarding them to
     access_token: 'server-only',
     refresh_token: 'private-refresh',
     expires_at: signIn.account.expires_at,
-    wikidata: { status: 'linked' as const, edit: true, skipCaptcha: false, blocked: false },
+    wikidata: {
+      status: 'linked' as const,
+      edit: true,
+      skipCaptcha: false,
+      blocked: false,
+      grants: { basic: true, editpage: true, createeditmovepage: true },
+    },
   }
   const cookie = `${salt}=${await encode({ token, salt, secret: 'test-auth-secret' })}`
   const headers = { cookie, host: 'localhost:3000', 'x-forwarded-proto': 'http' }

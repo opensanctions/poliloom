@@ -31,6 +31,7 @@ describe('Wikidata account check', () => {
       edit: true,
       skipCaptcha: false,
       blocked: false,
+      grants: { basic: true, editpage: true, createeditmovepage: false },
     })
     const [first, second] = mockFetch.mock.calls
     expect(first[0]).toBe('https://www.wikidata.org/w/rest.php/oauth2/resource/profile')
@@ -50,6 +51,7 @@ describe('Wikidata account check', () => {
       edit: false,
       skipCaptcha: false,
       blocked: false,
+      grants: { basic: false, editpage: false, createeditmovepage: false },
     })
     expect(mockFetch).toHaveBeenCalledTimes(1)
   })
@@ -63,6 +65,7 @@ describe('Wikidata account check', () => {
     ['server error', {}, 503, 'unavailable'],
     ['missing profile', {}, 200, 'unavailable'],
     ['malformed rights', { ...profile, rights: 'edit' }, 200, 'unavailable'],
+    ['missing grants', { ...profile, grants: undefined }, 200, 'unavailable'],
   ] as const)('handles %s without guessing at permission', async (_, body, status, expected) => {
     mockFetch.mockResolvedValueOnce(Response.json(body, { status }))
     expect(await checkWikidataAccount('test-token', '123')).toEqual({ status: expected })
