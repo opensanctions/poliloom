@@ -64,19 +64,20 @@ class Statement(Base, TimestampMixin, UpsertMixin):
     document = Column(JSONB, nullable=False)  # Canonical REST statement document
     wikidata_statement_id = Column(
         String,
-        Computed("document ->> 'id'"),
+        Computed("document ->> 'id'", persisted=True),
         nullable=False,
     )
     property_id = Column(
         String,
-        Computed("document #>> '{property,id}'"),
+        Computed("document #>> '{property,id}'", persisted=True),
         nullable=False,
     )
     entity_id = Column(
         String,
         Computed(
             "CASE WHEN document #>> '{property,id}' IN ('P19','P27','P39') "
-            "THEN document #>> '{value,content}' END"
+            "THEN document #>> '{value,content}' END",
+            persisted=True,
         ),
         ForeignKey("wikidata_entities.wikidata_id", ondelete="CASCADE"),
         nullable=True,

@@ -69,7 +69,8 @@ class Action(Base, TimestampMixin):
         Computed(
             "CASE WHEN target_wikidata_statement_id IS NULL "
             "AND \"after\" #>> '{property,id}' IN ('P19','P27','P39') "
-            "THEN \"after\" #>> '{value,content}' END"
+            "THEN \"after\" #>> '{value,content}' END",
+            persisted=True,
         ),
         ForeignKey("wikidata_entities.wikidata_id", ondelete="CASCADE"),
         nullable=True,

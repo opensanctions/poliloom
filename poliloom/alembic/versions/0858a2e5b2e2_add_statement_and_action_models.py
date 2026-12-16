@@ -31,6 +31,7 @@ TABLES_WITH_UPDATED_AT = [
 
 def upgrade() -> None:
     """Create statement and action tables with triggers."""
+    # Keep the original STORED columns even where PostgreSQL defaults to VIRTUAL.
     op.create_table(
         "statements",
         sa.Column(
@@ -44,13 +45,13 @@ def upgrade() -> None:
         sa.Column(
             "wikidata_statement_id",
             sa.String(),
-            sa.Computed("document ->> 'id'"),
+            sa.Computed("document ->> 'id'", persisted=True),
             nullable=False,
         ),
         sa.Column(
             "property_id",
             sa.String(),
-            sa.Computed("document #>> '{property,id}'"),
+            sa.Computed("document #>> '{property,id}'", persisted=True),
             nullable=False,
         ),
         sa.Column(
@@ -58,7 +59,8 @@ def upgrade() -> None:
             sa.String(),
             sa.Computed(
                 "CASE WHEN document #>> '{property,id}' IN ('P19','P27','P39') "
-                "THEN document #>> '{value,content}' END"
+                "THEN document #>> '{value,content}' END",
+                persisted=True,
             ),
             nullable=True,
         ),
@@ -125,7 +127,8 @@ def upgrade() -> None:
             sa.Computed(
                 "CASE WHEN target_wikidata_statement_id IS NULL "
                 "AND \"after\" #>> '{property,id}' IN ('P19','P27','P39') "
-                "THEN \"after\" #>> '{value,content}' END"
+                "THEN \"after\" #>> '{value,content}' END",
+                persisted=True,
             ),
             nullable=True,
         ),

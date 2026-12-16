@@ -171,36 +171,34 @@ class TestConvertMhtmlToHtml:
     """Test convert_mhtml_to_html function."""
 
     def test_convert_mhtml_to_html_success(self):
-        """Test successful MHTML to HTML conversion."""
-        mhtml_content = "MHTML content here"
-        expected_html = "<html>Converted content</html>"
+        mhtml_content = (
+            'MIME-Version: 1.0\nContent-Type: multipart/related; boundary="page"\n\n'
+            '--page\nContent-Type: text/html; charset="utf-8"\n'
+            "Content-Location: https://en.wikipedia.org/wiki/Test_Page\n\n"
+            '<html><body><p>Archived text</p><li id="t-permalink">'
+            '<a href="/w/index.php?oldid=123">Permanent link</a>'
+            "</li></body></html>\n--page--\n"
+        )
 
-        with patch("poliloom.archiving.MHTMLConverter") as mock_converter_class:
-            mock_converter = Mock()
-            mock_converter.convert.return_value = expected_html
-            mock_converter_class.return_value = mock_converter
+        html = convert_mhtml_to_html(mhtml_content)
 
-            result = convert_mhtml_to_html(mhtml_content)
+        assert html is not None
+        assert "Archived text" in html
+        assert (
+            extract_permanent_url(html)
+            == "https://en.wikipedia.org/w/index.php?oldid=123"
+        )
 
-            assert result == expected_html
-            mock_converter.convert.assert_called_once_with(mhtml_content)
-
-    def test_convert_mhtml_to_html_none_input(self):
-        """Test that None input returns None."""
-        result = convert_mhtml_to_html(None)
-        assert result is None
-
-    def test_convert_mhtml_to_html_conversion_error(self):
-        """Test that conversion errors return None."""
-        mhtml_content = "MHTML content"
-
-        with patch("poliloom.archiving.MHTMLConverter") as mock_converter_class:
-            mock_converter = Mock()
-            mock_converter.convert.side_effect = ValueError("Conversion failed")
-            mock_converter_class.return_value = mock_converter
-
-            result = convert_mhtml_to_html(mhtml_content)
-            assert result is None
+    @pytest.mark.parametrize(
+        "mhtml_content",
+        [
+            None,
+            "MHTML without an HTML part",
+            'Content-Type: text/html; charset="unknown-encoding"\n\n<html></html>',
+        ],
+    )
+    def test_convert_mhtml_to_html_unusable_input(self, mhtml_content):
+        assert convert_mhtml_to_html(mhtml_content) is None
 
 
 @pytest.fixture

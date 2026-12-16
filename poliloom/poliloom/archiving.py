@@ -13,7 +13,7 @@ from playwright.async_api import async_playwright
 from sqlalchemy import or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
-from unmhtml import MHTMLConverter
+from unmhtml import load_mhtml, to_standalone_html
 
 from . import USER_AGENT
 from .enrichment import extract_and_store
@@ -61,9 +61,8 @@ def convert_mhtml_to_html(mhtml_content: str | None) -> str | None:
         return None
 
     try:
-        converter = MHTMLConverter()
-        return converter.convert(mhtml_content)
-    except ValueError as e:
+        return to_standalone_html(load_mhtml(mhtml_content))
+    except (ValueError, LookupError) as e:
         logger.warning(f"Failed to convert MHTML to HTML: {e}")
         return None
 

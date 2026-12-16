@@ -17,7 +17,7 @@ dependencies = [
     "PyJWT>=2.8.0",
     "psycopg[binary]>=3.1.0",
     "playwright==1.64.1",
-    "unmhtml>=0.2.0",
+    "unmhtml>=0.4.0",
     "google-cloud-storage>=2.10.0",
     "tqdm>=4.66.0",
     "indexed-bzip2>=1.5.0",
@@ -47,6 +47,7 @@ extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.security.
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 env = [
     "DB_HOST=localhost",
     "DB_PORT=5432",

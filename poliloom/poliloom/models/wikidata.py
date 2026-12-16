@@ -162,7 +162,6 @@ class WikidataEntityMixin:
         Returns:
             SQLAlchemy CTE containing all descendant wikidata_ids
         """
-        # Import here to avoid circular imports
         # Base case: select root entities
         base_query = select(
             cast(WikidataEntity.wikidata_id, String).label("wikidata_id")
@@ -172,9 +171,6 @@ class WikidataEntityMixin:
         descendants = base_query.cte(cte_name, recursive=True)
 
         # Recursive case: join with relations to find children
-        # Need to reference WikidataRelation after it's defined
-        from poliloom.models.wikidata import WikidataRelation
-
         recursive_query = select(
             WikidataRelation.child_entity_id.label("wikidata_id")
         ).where(
@@ -288,8 +284,6 @@ class WikidataEntityMixin:
         Returns:
             SQLAlchemy subquery selecting wikidata_ids outside the hierarchy
         """
-        from poliloom.models.wikidata import WikidataRelation
-
         # Build descendants CTE
         descendants = cls._build_descendants_cte(
             root_ids, relation_type, cte_name="descendants"
