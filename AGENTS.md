@@ -8,6 +8,11 @@ PoliLoom extracts politician data from web sources, has people review it, and su
 - `poliloom-gui/` contains the Next.js review interface.
 - Follow the nested `AGENTS.md` in the package you change. For cross-package work, follow both.
 
+## Dependencies
+
+- Prefer upstream ownership. Implement only what’s specific to PoliLoom. Use the documented behavior of our dependencies rather than duplicating it or working around it. Investigate upstream defects upstream.
+- Trust upstream to test its documented behavior. Test what PoliLoom decides at the dependency boundary, not whether a library keeps its promises.
+
 ## Agent Environment
 
 In the configured agent development environment, the backend and frontend dev servers are already running on ports 8000 and 3000. Do not start replacement servers unless the user asks.
