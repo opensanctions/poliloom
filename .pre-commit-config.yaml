@@ -28,14 +28,14 @@ repos:
         name: GUI lint-staged
         entry: bash -c 'cd poliloom-gui && pnpm exec lint-staged'
         language: unsupported
-        files: ^poliloom-gui/.*\.(ts|tsx|js|jsx|json|css|md)$
+        files: ^poliloom-gui/.*\.(ts|mts|tsx|js|jsx|json|css|md)$
         pass_filenames: false
 
       - id: gui-typecheck
         name: GUI TypeScript
         entry: bash -c 'cd poliloom-gui && pnpm typecheck'
         language: unsupported
-        files: ^poliloom-gui/.*\.(ts|tsx)$
+        files: ^poliloom-gui/.*\.(ts|mts|tsx)$
         pass_filenames: false
 
       # ---- Keep deps in sync after branch switches and pulls ----

@@ -1,4 +1,4 @@
-import '@testing-library/jest-dom'
+import '@testing-library/jest-dom/vitest'
 import { vi, beforeEach } from 'vitest'
 import { useSession } from 'next-auth/react'
 import { loadEnvConfig } from '@next/env'

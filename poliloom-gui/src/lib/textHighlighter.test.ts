@@ -14,6 +14,7 @@ describe('textHighlighter with CSS Custom Highlight API', () => {
   beforeEach(() => {
     dom = new JSDOM('<!DOCTYPE html><html><body></body></html>')
     document = dom.window.document
+    Object.assign(dom.window.CSS, { highlights: CSS.highlights })
 
     // Clear highlights before each test
     CSS.highlights.clear()
