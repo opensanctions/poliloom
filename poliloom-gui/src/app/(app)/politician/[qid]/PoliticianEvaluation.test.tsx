@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, fireEvent, waitFor, render, within, act } from '@testing-library/react'
+import { useSession } from 'next-auth/react'
 import '@/test/mocks'
 import { mockRouterPush, mockRouterRefresh, mockFetch, mockUseFilters } from '@/test/mocks'
 import { PoliticianEvaluation } from './PoliticianEvaluation'
@@ -281,6 +282,79 @@ describe('PoliticianEvaluation', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('renders without a session value during the initial Auth.js read', () => {
+    // SessionProvider has no initial server session; data starts undefined at runtime.
+    vi.mocked(useSession).mockReturnValue({ status: 'loading', data: undefined!, update: vi.fn() })
+    render(<PoliticianEvaluation politician={politician} />)
+    expect(screen.getByText('Test Politician')).toBeVisible()
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it('pauses an open review when permissions change and keeps the choices in this tab', async () => {
+    const eligible = vi.mocked(useSession)()
+    const { rerender } = render(<PoliticianEvaluation politician={politician} />)
+    fireEvent.click(within(boxContaining('"was born in Test City"')).getByText('✓ Accept'))
+    vi.mocked(useSession).mockReturnValue({
+      status: 'authenticated',
+      update: eligible.update,
+      data: {
+        expires: '',
+        wikidata: { status: 'linked', edit: true, skipCaptcha: false, blocked: false },
+      },
+    })
+    rerender(<PoliticianEvaluation politician={politician} />)
+    expect(screen.getByRole('heading', { name: /additional verification/i })).toBeVisible()
+    expect(screen.getByRole('alert')).toHaveTextContent(/only in this tab/)
+    expect(
+      screen.queryByRole('button', { name: 'Submit Decisions & Next' }),
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+    expect(eligible.update).toHaveBeenCalledWith({ recheckWikidata: true })
+    vi.mocked(useSession).mockReturnValue(eligible)
+    rerender(<PoliticianEvaluation politician={politician} />)
+    expect(mockFetch).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Submit Decisions & Next' }))
+    await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345'))
+    expect(JSON.parse(mockFetch.mock.calls[0][1]!.body as string).actions).toEqual([
+      { id: 'action-1', is_accepted: true },
+    ])
+  })
+
+  it('preserves a draft when the proxy refuses submission, without automatically resubmitting', async () => {
+    const eligible = vi.mocked(useSession)()
+    mockFetch.mockResolvedValueOnce(Response.json({ code: 'review-paused' }, { status: 503 }))
+    const { rerender } = render(<PoliticianEvaluation politician={politician} />)
+    fireEvent.click(screen.getAllByText('✓ Accept')[0])
+    fireEvent.click(screen.getByText('Submit Decisions & Next'))
+    expect(await screen.findByRole('heading', { name: /verification unavailable/i })).toBeVisible()
+    expect(eligible.update).toHaveBeenCalledExactlyOnceWith()
+    expect(mockRouterRefresh).not.toHaveBeenCalled()
+    expect(mockRouterPush).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+    vi.mocked(useSession).mockReturnValue({
+      status: 'authenticated',
+      data: { ...eligible.data!, expires: 'new' },
+      update: eligible.update,
+    })
+    rerender(<PoliticianEvaluation politician={politician} />)
+    expect(screen.getByRole('alert')).toHaveTextContent(/not submitted/)
+    expect(screen.getByRole('button', { name: 'Submit Decisions & Next' })).toBeEnabled()
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('goes to setup if the next claim is refused after a successful submission', async () => {
+    mockFetch
+      .mockResolvedValueOnce(Response.json({ success: true, errors: [], message: 'OK' }))
+      .mockResolvedValueOnce(Response.json({ code: 'review-paused' }, { status: 403 }))
+    render(<PoliticianEvaluation politician={politician} />)
+    fireEvent.click(screen.getAllByText('✓ Accept')[0])
+    fireEvent.click(screen.getByText('Submit Decisions & Next'))
+    await waitFor(() => expect(mockRouterPush).toHaveBeenCalledExactlyOnceWith('/setup'))
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+    expect(mockRouterRefresh).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('skips all undecided actions when skipping the politician', async () => {
     render(<PoliticianEvaluation politician={politician} />)
 
@@ -393,13 +467,43 @@ describe('PoliticianEvaluation', () => {
     })
   })
 
+  it('keeps unsent decisions if permission loss is discovered by a background source refresh', async () => {
+    const eligible = vi.mocked(useSession)()
+    const { rerender } = render(<PoliticianEvaluation politician={politician} />)
+    fireEvent.click(screen.getAllByText('✓ Accept')[0])
+    mockFetch.mockResolvedValueOnce(Response.json({ code: 'review-paused' }, { status: 403 }))
+    const handler = mockUseEventStream.mock.calls.find(
+      ([eventType]) => eventType === 'source_status',
+    )?.[1] as (event: SourceStatusEvent) => Promise<void>
+    await act(async () => {
+      await handler({
+        type: 'source_status',
+        politician_ids: [politician.id],
+        source_id: testSource.id,
+        status: 'done',
+      })
+    })
+    expect(eligible.update).toHaveBeenCalledExactlyOnceWith()
+    expect(mockRouterRefresh).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent(/only in this tab/)
+    vi.mocked(useSession).mockReturnValue({
+      status: 'authenticated',
+      data: { ...eligible.data!, expires: 'new' },
+      update: eligible.update,
+    })
+    rerender(<PoliticianEvaluation politician={politician} />)
+    expect(screen.getByRole('button', { name: 'Submit Decisions & Next' })).toBeEnabled()
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+  })
+
   it('shows newly extracted actions after a source-status refresh', async () => {
     const processing: Politician = {
       ...politician,
       sources: [{ ...testSource, status: 'processing' }],
       actions: [],
     }
-    const { rerender } = render(<PoliticianEvaluation politician={processing} />)
+    mockUseFilters.mockReturnValue({ languageQids: ['Q1860', 'Q188'], countryQids: [] })
+    render(<PoliticianEvaluation politician={processing} />)
 
     const handler = mockUseEventStream.mock.calls.find(
       ([eventType]) => eventType === 'source_status',
@@ -412,10 +516,10 @@ describe('PoliticianEvaluation', () => {
         status: 'done',
       })
     })
-    rerender(<PoliticianEvaluation politician={politician} />)
-
-    expect(mockRouterRefresh).toHaveBeenCalledOnce()
-    expect(mockFetch).not.toHaveBeenCalledWith('/api/politicians/Q987654')
+    expect(mockRouterRefresh).not.toHaveBeenCalled()
+    expect(mockFetch).toHaveBeenCalledWith(
+      '/api/politicians/Q987654?languages=Q1860&languages=Q188',
+    )
     expect(screen.getByText('Birthplaces')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Skip Politician' })).not.toBeDisabled()
     expect(
@@ -426,29 +530,27 @@ describe('PoliticianEvaluation', () => {
     expect(mockFetch.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(0)
   })
 
-  it('leaves the viewer empty after a failure and selects the next ready source', () => {
+  it('leaves the viewer empty after a failure and selects the next ready source', async () => {
     const failed = { ...testSource, id: 'failed', error: 'TIMEOUT' }
     const processing: Politician = {
       ...politician,
       sources: [{ ...testSource, status: 'processing' }],
       actions: [],
     }
-    const { rerender } = render(<PoliticianEvaluation politician={processing} />)
+    render(<PoliticianEvaluation politician={processing} />)
     const handler = mockUseEventStream.mock.calls.find(
       ([eventType]) => eventType === 'source_status',
-    )?.[1] as (event: SourceStatusEvent) => void
+    )?.[1] as (event: SourceStatusEvent) => Promise<void>
     const done = { type: 'source_status' as const, politician_ids: [politician.id], status: 'done' }
 
-    handler({ ...done, source_id: failed.id, error: failed.error })
-    rerender(
-      <PoliticianEvaluation
-        politician={{ ...processing, sources: [failed, ...processing.sources] }}
-      />,
+    mockFetch.mockResolvedValueOnce(
+      Response.json({ ...processing, sources: [failed, ...processing.sources] }),
     )
+    await act(async () => handler({ ...done, source_id: failed.id, error: failed.error }))
     expect(screen.getByText('Select a Source')).toBeInTheDocument()
 
-    handler({ ...done, source_id: testSource.id })
-    rerender(<PoliticianEvaluation politician={{ ...politician, sources: [failed, testSource] }} />)
+    mockFetch.mockResolvedValueOnce(Response.json({ ...politician, sources: [failed, testSource] }))
+    await act(async () => handler({ ...done, source_id: testSource.id }))
     expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${testSource.id}/html`)
   })
 
@@ -458,7 +560,10 @@ describe('PoliticianEvaluation', () => {
       id: 'archived-2',
       url: 'https://example.org/',
     }
-    const { rerender } = render(<PoliticianEvaluation politician={politician} />)
+    render(<PoliticianEvaluation politician={politician} />)
+    mockFetch.mockResolvedValueOnce(
+      Response.json({ ...politician, sources: [testSource, otherSource] }),
+    )
 
     const handler = mockUseEventStream.mock.calls.find(
       ([eventType]) => eventType === 'source_status',
@@ -471,9 +576,6 @@ describe('PoliticianEvaluation', () => {
         status: 'done',
       })
     })
-    rerender(
-      <PoliticianEvaluation politician={{ ...politician, sources: [testSource, otherSource] }} />,
-    )
 
     expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${testSource.id}/html`)
   })

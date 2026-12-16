@@ -24,8 +24,8 @@ function createRequest(url: string, headers?: Record<string, string>) {
   return new NextRequest(url, headers ? { headers } : undefined)
 }
 
-function callMiddleware(url: string, headers?: Record<string, string>) {
-  const request = createRequest(url, headers)
+function callMiddleware(url: string, headers?: Record<string, string>, method = 'GET') {
+  const request = new NextRequest(url, { headers, method })
   return (middleware as unknown as (req: NextRequest) => NextResponse)(request)
 }
 
@@ -240,6 +240,74 @@ describe('middleware auth gating', () => {
       const response = callMiddleware('http://localhost:3000/setup')
       expect(response.status).not.toBe(307)
     })
+  })
+})
+
+describe('live review permissions', () => {
+  const liveRoutes = [
+    ['POST', '/api/politicians/claim'],
+    ['GET', '/api/politicians/Q123'],
+    ['PATCH', '/api/politicians/Q123'],
+    ['POST', '/api/politicians/Q123'],
+  ]
+
+  it.each([{ edit: false }, { skipCaptcha: false }, { blocked: true }])(
+    'prevents claims and decisions for %o, but allows practice and stats',
+    async (rights) => {
+      mockAuthValue = {
+        accessToken: 'tok',
+        wikidata: {
+          status: 'linked',
+          edit: true,
+          skipCaptcha: true,
+          blocked: false,
+          grants: { basic: true, editpage: true, createeditmovepage: true },
+          ...rights,
+        },
+      }
+      for (const path of ['/', '/politician/Q123']) {
+        const response = callMiddleware(`http://localhost:3000${path}?languages=Q1860`)
+        expect(response.headers.get('location')).toBe('http://localhost:3000/setup')
+        expect(response.cookies.get('poliloom_filter_languages')?.value).toBe('Q1860')
+      }
+      for (const [method, path] of liveRoutes) {
+        const response = callMiddleware(
+          `http://localhost:3000${path}`,
+          { 'x-access-token': 'spoof' },
+          method,
+        )
+        expect(response.status).toBe(403)
+        expect(await response.json()).toMatchObject({ code: 'review-paused' })
+        expect(response.headers.has('x-middleware-request-x-access-token')).toBe(false)
+      }
+      for (const path of [
+        '/setup',
+        '/tutorial',
+        '/stats',
+        '/api/tutorial-pages/tutorial-page-1/html',
+        '/api/stats',
+        '/api/settings',
+        '/api/events',
+        '/api/politicians/search',
+      ]) {
+        const response = callMiddleware(`http://localhost:3000${path}`)
+        expect(response.status).toBe(200)
+        expect(response.headers.get('x-middleware-request-x-access-token')).toBe('tok')
+      }
+    },
+  )
+
+  it.each(liveRoutes)('forwards %s %s only after verification succeeds', async (method, path) => {
+    const eligible = mockAuthValue
+    mockAuthValue = { wikidata: { status: 'unavailable' } }
+    const url = `http://localhost:3000${path}`
+    const paused = callMiddleware(url, undefined, method)
+    expect(paused.status).toBe(503)
+    expect(await paused.json()).toMatchObject({ code: 'review-paused' })
+    mockAuthValue = eligible
+    expect(
+      callMiddleware(url, undefined, method).headers.get('x-middleware-request-x-access-token'),
+    ).toBe('tok')
   })
 })
 

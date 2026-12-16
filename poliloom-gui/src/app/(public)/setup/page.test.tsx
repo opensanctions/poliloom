@@ -17,7 +17,7 @@ function mockSession(data: Session | null) {
 
 const linkedSession: Session = {
   expires: '',
-  wikidata: { status: 'linked', edit: false, skipCaptcha: false, blocked: true },
+  wikidata: { status: 'linked', edit: true, skipCaptcha: true, blocked: false },
 }
 
 it('does not show account setup guidance or redirect while the session loads', () => {
@@ -43,6 +43,15 @@ it('rechecks once on returning after opening Wikidata with an existing Wikimedia
   rerender(<SetupPage />)
   expect(mockUpdate).not.toHaveBeenCalled()
 
+  // Other tabs can cause session updates even while this tab is hidden.
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  mockSession({ ...missingSession })
+  rerender(<SetupPage />)
+  expect(mockUpdate).not.toHaveBeenCalled()
+  visibility.mockRestore()
+  fireEvent(document, new Event('visibilitychange'))
+  expect(mockUpdate).not.toHaveBeenCalled()
+
   // SessionProvider returns a fresh object after the tab regains visibility.
   mockSession({ ...missingSession })
   rerender(<SetupPage />)
@@ -65,7 +74,52 @@ it('offers a retry instead of account setup when verification is unavailable', a
   expect(mockUpdate).toHaveBeenCalledExactlyOnceWith({ recheckWikidata: true })
 })
 
-it('sends linked users home even without editing rights', () => {
+it.each([
+  { edit: false, blocked: true, title: 'Wikidata has restricted your account' },
+  { edit: false, blocked: false, title: 'Wikidata editing permission required' },
+])('explains $title instead of suggesting an edit', ({ edit, blocked, title }) => {
+  mockSession({ expires: '', wikidata: { status: 'linked', edit, blocked, skipCaptcha: false } })
+  render(<SetupPage />)
+  expect(screen.getByRole('heading', { name: title })).toBeVisible()
+  expect(screen.queryByText(/making an edit/i)).not.toBeInTheDocument()
+  expect(mockRouterReplace).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+  expect(mockUpdate).toHaveBeenCalledExactlyOnceWith({ recheckWikidata: true })
+})
+
+it('keeps review paused after activation until verification is no longer required', () => {
+  mockSession({ expires: '', wikidata: { status: 'missing' } })
+  const { rerender } = render(<SetupPage />)
+  fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+  const restricted: Session = {
+    expires: '',
+    wikidata: { status: 'linked', edit: true, blocked: false, skipCaptcha: false },
+  }
+  mockSession(restricted)
+  rerender(<SetupPage />)
+  expect(screen.getByRole('heading', { name: /additional verification/i })).toBeVisible()
+  expect(screen.getByText(/may restore access/)).toBeVisible()
+  expect(screen.getByRole('link', { name: /tutorial/i })).toHaveAttribute('href', '/tutorial')
+  expect(screen.getByRole('link', { name: /statistics/i })).toHaveAttribute('href', '/stats')
+  const link = screen.getByRole('link', { name: 'Go to Wikidata' })
+  expect(link).toHaveAttribute('target', '_blank')
+  mockUpdate.mockClear()
+  fireEvent.click(link)
+  rerender(<SetupPage />)
+  expect(mockUpdate).not.toHaveBeenCalled()
+  fireEvent(document, new Event('visibilitychange'))
+  mockSession({ ...restricted })
+  rerender(<SetupPage />)
+  mockSession({ ...restricted })
+  rerender(<SetupPage />)
+  expect(mockUpdate).toHaveBeenCalledExactlyOnceWith({ recheckWikidata: true })
+  expect(mockRouterReplace).not.toHaveBeenCalled()
+  mockSession(linkedSession)
+  rerender(<SetupPage />)
+  expect(mockRouterReplace).toHaveBeenCalledExactlyOnceWith('/')
+})
+
+it('sends eligible reviewers home', () => {
   mockSession(linkedSession)
   render(<SetupPage />)
 

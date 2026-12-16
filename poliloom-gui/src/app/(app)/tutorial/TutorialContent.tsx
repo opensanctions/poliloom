@@ -57,7 +57,7 @@ type Step = 'welcome' | 'how' | number | 'takeaways' | 'complete'
 
 export function TutorialContent() {
   const { settings, patch } = useSettings()
-  const { claimAndNavigate: startReview, isClaiming } = useClaimPolitician()
+  const { claimAndNavigate: startReview, isClaiming, restriction } = useClaimPolitician()
   const [step, setStep] = useState<Step>('welcome')
   const [phase, setPhase] = useState<'intro' | 'review' | 'success' | 'error'>('intro')
 
@@ -169,6 +169,20 @@ export function TutorialContent() {
           <p>You don&apos;t have to make a decision about every suggestion.</p>
         </div>
         <TutorialActions onSkip={startReview} buttonText="Got It!" onNext={finish} />
+      </CenteredCard>
+    )
+  }
+
+  if (restriction) {
+    return (
+      <CenteredCard emoji="🎉" title="Tutorial complete!">
+        <p className="mb-8">
+          Before you start reviewing, check whether PoliLoom can publish edits through your Wikidata
+          account.
+        </p>
+        <Button href="/setup" size="large" fullWidth>
+          Check Wikidata access
+        </Button>
       </CenteredCard>
     )
   }

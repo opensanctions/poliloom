@@ -71,7 +71,11 @@ vi.stubGlobal('EventSource', MockEventSource)
 // Reset vi.fn() mocks that clearMocks/restoreMocks can't reach.
 beforeEach(() => {
   vi.mocked(useSession).mockReturnValue({
-    data: { user: { name: 'Test' }, expires: '' },
+    data: {
+      user: { name: 'Test' },
+      expires: '',
+      wikidata: { status: 'linked', edit: true, skipCaptcha: true, blocked: false },
+    },
     status: 'authenticated',
     update: vi.fn(),
   })

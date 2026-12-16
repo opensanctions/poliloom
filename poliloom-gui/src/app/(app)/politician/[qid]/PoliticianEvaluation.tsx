@@ -1,6 +1,9 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Activity, useCallback, useEffect, useRef, useState } from 'react'
+import { useSession } from 'next-auth/react'
+import { WikidataSetup } from '@/components/WikidataSetup'
+import { reviewPaused } from '@/lib/wikidata/review'
 import { useRouter } from 'next/navigation'
 import { PatchActionsResponse, Politician, ReviewSubmitPayload, SourceResponse } from '@/types'
 import { useFilters } from '@/contexts/FilterContext'
@@ -20,10 +23,54 @@ interface PoliticianEvaluationProps {
   politician: Politician
 }
 
-export function PoliticianEvaluation({ politician }: PoliticianEvaluationProps) {
+export function PoliticianEvaluation({ politician: initial }: PoliticianEvaluationProps) {
   const router = useRouter()
   const { languageQids } = useFilters()
-  const { claimAndNavigate, isClaiming } = useClaimPolitician()
+  const { claimAndNavigate, isClaiming, restriction } = useClaimPolitician()
+  const { data: session, status, update } = useSession()
+  const [refusal, setRefusal] = useState<{
+    session: typeof session
+    reason: 'invalid' | 'unavailable'
+  }>()
+  const pause =
+    status === 'unauthenticated' || session?.error
+      ? 'invalid'
+      : (restriction ?? (refusal && session === refusal.session ? refusal.reason : null))
+
+  const refused = useCallback(
+    async (response: Response) => {
+      if (response.status !== 401 && !(await reviewPaused(response))) return false
+      // Keep the draft mounted, even if reading the refreshed cookie fails.
+      setRefusal({ session, reason: response.status === 401 ? 'invalid' : 'unavailable' })
+      await update()
+      return true
+    },
+    [session, update],
+  )
+
+  // A page refresh can redirect to /setup and discard unsaved choices if the
+  // token refreshes. Load source updates through the guarded JSON route instead.
+  const [snapshot, setSnapshot] = useState<{ initial: Politician; data: Politician }>()
+  const politician = snapshot?.initial === initial ? snapshot.data : initial
+  const latestRefresh = useRef(0)
+  const refreshSources = async () => {
+    const request = ++latestRefresh.current
+    const params = new URLSearchParams()
+    for (const qid of languageQids) params.append('languages', qid)
+    const query = params.toString()
+    try {
+      const response = await fetch(
+        `/api/politicians/${politician.wikidata_id}${query ? `?${query}` : ''}`,
+      )
+      if (await refused(response)) return
+      if (!response.ok) throw new Error(`Failed to refresh sources: ${response.status}`)
+      const data: Politician = await response.json()
+      if (request === latestRefresh.current) setSnapshot({ initial, data })
+    } catch (error) {
+      console.warn('Could not refresh politician sources', error)
+    }
+  }
+
   const [selection, setSelection] = useState<SourceSelection | null>(() =>
     findInitialSelection(politician, languageQids),
   )
@@ -48,15 +95,15 @@ export function PoliticianEvaluation({ politician }: PoliticianEvaluationProps) 
   useEventStream(
     'source_status',
     (event) => {
-      if (!event.politician_ids.includes(politician.id)) return
+      if (pause || !event.politician_ids.includes(politician.id)) return
       if (isSourceReady(event)) {
         completedSourceIdsRef.current.add(event.source_id)
       } else if (event.error) {
         pendingSourceIdsRef.current.delete(event.source_id)
       }
-      router.refresh()
+      return refreshSources()
     },
-    [politician.id, router],
+    [politician.id],
   )
 
   const submit = useCallback(
@@ -67,6 +114,11 @@ export function PoliticianEvaluation({ politician }: PoliticianEvaluationProps) 
         body: JSON.stringify(payload),
       })
 
+      if (await refused(response)) {
+        throw new Error(
+          'Your decisions were not submitted. Check your choices before submitting again.',
+        )
+      }
       if (!response.ok) {
         throw new Error(`Failed to submit decisions: ${response.statusText}`)
       }
@@ -85,7 +137,7 @@ export function PoliticianEvaluation({ politician }: PoliticianEvaluationProps) 
       }
       return result
     },
-    [politician.wikidata_id, claimAndNavigate, router],
+    [politician.wikidata_id, claimAndNavigate, router, refused],
   )
 
   const footer = ({
@@ -121,26 +173,32 @@ export function PoliticianEvaluation({ politician }: PoliticianEvaluationProps) 
   }
 
   return (
-    <EvaluationView
-      politician={politician}
-      selection={selection}
-      onSelectionChange={setSelection}
-      onSubmit={submit}
-      footer={footer}
-      onAddSource={async (url) => {
-        const response = await fetch(`/api/politicians/${politician.wikidata_id}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url }),
-        })
-        if (!response.ok) {
-          const data = await response.json().catch(() => null)
-          throw new Error(data?.detail || `Failed to add source: ${response.statusText}`)
-        }
-        const created: SourceResponse = await response.json()
-        pendingSourceIdsRef.current.add(created.id)
-        router.refresh()
-      }}
-    />
+    <>
+      {pause && <WikidataSetup reason={pause} inReview />}
+      <Activity mode={pause ? 'hidden' : 'visible'}>
+        <EvaluationView
+          politician={politician}
+          selection={selection}
+          onSelectionChange={setSelection}
+          onSubmit={submit}
+          footer={footer}
+          onAddSource={async (url) => {
+            const response = await fetch(`/api/politicians/${politician.wikidata_id}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url }),
+            })
+            if (await refused(response)) throw new Error('Source not added. Please try again.')
+            if (!response.ok) {
+              const data = await response.json().catch(() => null)
+              throw new Error(data?.detail || `Failed to add source: ${response.statusText}`)
+            }
+            const created: SourceResponse = await response.json()
+            pendingSourceIdsRef.current.add(created.id)
+            await refreshSources()
+          }}
+        />
+      </Activity>
+    </>
   )
 }

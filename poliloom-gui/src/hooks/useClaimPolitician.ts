@@ -1,16 +1,24 @@
 'use client'
 
 import { useCallback, useState } from 'react'
+import { useSession } from 'next-auth/react'
+import { reviewPaused, reviewRestriction } from '@/lib/wikidata/review'
 import { useRouter } from 'next/navigation'
 import { useFilters } from '@/contexts/FilterContext'
 import type { ClaimPoliticianResponse } from '@/types'
 
 export function useClaimPolitician() {
   const router = useRouter()
+  const { data: session, update } = useSession()
+  const restriction = session && reviewRestriction(session.wikidata)
   const { languageQids, countryQids } = useFilters()
   const [isClaiming, setIsClaiming] = useState(false)
 
-  const claimAndNavigate = useCallback(async (): Promise<string | null> => {
+  const claimAndNavigate = useCallback(async () => {
+    if (restriction) {
+      router.push('/setup')
+      return
+    }
     setIsClaiming(true)
     try {
       const searchParams = new URLSearchParams()
@@ -21,6 +29,16 @@ export function useClaimPolitician() {
       const response = await fetch(`/api/politicians/claim${query ? `?${query}` : ''}`, {
         method: 'POST',
       })
+      if (response.status === 401) {
+        router.push('/login')
+        return
+      }
+      if (await reviewPaused(response)) {
+        // The proxy may have refreshed the token since the last session read.
+        await update()
+        router.push('/setup')
+        return
+      }
       if (!response.ok) {
         throw new Error(`Failed to claim politician: ${response.statusText}`)
       }
@@ -31,7 +49,7 @@ export function useClaimPolitician() {
     } finally {
       setIsClaiming(false)
     }
-  }, [router, languageQids, countryQids])
+  }, [router, languageQids, countryQids, restriction, update])
 
-  return { claimAndNavigate, isClaiming }
+  return { claimAndNavigate, isClaiming, restriction }
 }

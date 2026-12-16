@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useSession } from 'next-auth/react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import {
@@ -121,6 +122,24 @@ describe('Tutorial', () => {
     click('Skip Tutorial')
     await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345'))
     expect(mockSettingsPatch).toHaveBeenCalledExactlyOnceWith({ tutorial_completed: true })
+  })
+
+  it('allows practice but sends a restricted reviewer to setup instead of claiming work', () => {
+    vi.mocked(useSession).mockReturnValue({
+      status: 'authenticated',
+      update: vi.fn(),
+      data: {
+        expires: '',
+        wikidata: { status: 'linked', edit: true, skipCaptcha: false, blocked: false },
+      },
+    })
+    render(<TutorialContent />)
+    startPractice()
+    expect(screen.getByRole('button', { name: 'Check Answers' })).toBeDisabled()
+    click('Skip Tutorial')
+    expect(mockSettingsPatch).toHaveBeenCalledExactlyOnceWith({ tutorial_completed: true })
+    expect(mockRouterPush).toHaveBeenCalledExactlyOnceWith('/setup')
+    expect(mockFetch).not.toHaveBeenCalled()
   })
 
   it('does not rewrite an existing completion', async () => {

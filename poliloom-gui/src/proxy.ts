@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { auth } from '@/auth'
+import { reviewRestriction } from '@/lib/wikidata/review'
 import {
   FILTER_LANGUAGES_COOKIE,
   FILTER_COUNTRIES_COOKIE,
@@ -66,9 +67,26 @@ export default auth((req) => {
     return NextResponse.redirect(new URL(redirect, req.nextUrl.origin))
   }
 
-  // A failed check is retryable, not proof that the user needs a new account.
-  if (isAuthenticated && wikidataStatus !== 'linked' && pathname !== '/setup') {
+  // Even GET /politicians/{qid} claims work. Guard both the server-rendered
+  // page and the API, but let linked reviewers use the tutorial and stats.
+  const liveReview =
+    pathname === '/' ||
+    pathname.startsWith('/politician/') ||
+    (pathname.startsWith('/api/politicians/') && pathname !== '/api/politicians/search')
+  const restriction = reviewRestriction(req.auth?.wikidata)
+  if (
+    isAuthenticated &&
+    pathname !== '/setup' &&
+    restriction &&
+    (liveReview || wikidataStatus !== 'linked')
+  ) {
     if (isApi) {
+      if (liveReview) {
+        return NextResponse.json(
+          { code: 'review-paused', message: 'Check your Wikidata account before reviewing.' },
+          { status: restriction === 'unavailable' ? 503 : 403 },
+        )
+      }
       return wikidataStatus === 'missing'
         ? NextResponse.json({ message: 'Wikidata account required' }, { status: 403 })
         : NextResponse.json({ message: 'Wikidata verification unavailable' }, { status: 503 })
