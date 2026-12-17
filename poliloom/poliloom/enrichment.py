@@ -40,6 +40,16 @@ mapping_agent = Agent()
 _thinking = TypeAdapter(ThinkingLevel)
 
 
+def extraction_model() -> str:
+    return os.getenv("EXTRACTION_MODEL", DEFAULT_MODEL)
+
+
+def extraction_settings() -> ModelSettings:
+    return ModelSettings(
+        thinking=_thinking.validate_python(os.getenv("EXTRACTION_THINKING", "low"))
+    )
+
+
 async def _gather[T](*tasks: Awaitable[T]) -> list[T]:
     """Finish sibling tasks before propagating errors out of the shared session."""
     results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -195,10 +205,8 @@ async def extract_properties_generic(
     logger.debug(f"Extracting {config.property_types} for {politician_name}")
     result = await extraction_agent.run(
         user_prompt,
-        model=os.getenv("EXTRACTION_MODEL", DEFAULT_MODEL),
-        model_settings=ModelSettings(
-            thinking=_thinking.validate_python(os.getenv("EXTRACTION_THINKING", "low"))
-        ),
+        model=extraction_model(),
+        model_settings=extraction_settings(),
         instructions=config.system_prompt,
         output_type=NativeOutput(config.result_model, strict=True),
     )

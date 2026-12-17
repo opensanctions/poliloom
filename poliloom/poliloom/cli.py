@@ -28,6 +28,7 @@ from poliloom.models import (
     CurrentImportStatement,
     DownloadAlreadyCompleteError,
     DownloadInProgressError,
+    Extraction,
     Language,
     Location,
     Politician,
@@ -649,6 +650,7 @@ def clean_actions(dry_run):
                             Politician.id.in_(affected_politician_ids)
                         ),
                         ~has_evidence,
+                        ~exists().where(Extraction.source_id == Source.id),
                     )
                     .all()
                 )

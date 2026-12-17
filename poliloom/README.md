@@ -103,6 +103,14 @@ that support native structured output. The backend installs the
 OpenAI extra of `pydantic-ai-slim`; other providers may require an additional
 extra and their own credentials.
 
+For each politician and nonempty source, one additional `EXTRACTION_MODEL`
+run collects passages from the same normalized text, without seeing existing
+statements. Only contiguous source quotations are stored. Whitespace differences
+are repaired only for a unique whole-token match. `extractions` records each
+successful run (including empty results), and `passages` holds its quotations.
+Failures are logged separately and do not block review actions. Review actions
+still use their own supporting quotes.
+
 When upgrading, replace `OPENAI_MODEL` with both model settings if you want to
 keep a previous model. Replace `OPENAI_REASONING_EFFORT` and
 `OPENAI_MAPPING_REASONING_EFFORT` with `EXTRACTION_THINKING` (default `low`)
@@ -153,6 +161,7 @@ uv run alembic revision --autogenerate -m "Description"
 
 - `importer/` — Wikidata dump processing
 - `enrichment.py` — AI-powered data extraction
+- `evidence.py` — Verbatim passage extraction and verification
 - `api/` — FastAPI endpoints for the evaluation interface
 - `models/` — SQLAlchemy database models
 

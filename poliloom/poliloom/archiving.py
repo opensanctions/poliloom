@@ -1,5 +1,6 @@
 """Archiving: page fetching, storage, and source processing pipeline."""
 
+import asyncio
 import logging
 import os
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ from unmhtml import load_mhtml, to_standalone_html
 
 from . import USER_AGENT
 from .enrichment import extract_and_store
+from .evidence import extract_evidence
 from .models import (
     Language,
     Politician,
@@ -279,6 +281,15 @@ def _detect_source_language(source: Source, html: str, db: Session) -> None:
     )
 
 
+async def _process_actions(
+    db: Session, content: str, politician: Politician, source: Source
+) -> int:
+    count = await extract_and_store(db, content, politician, source)
+    source.status = SourceStatus.DONE
+    db.commit()
+    return count
+
+
 async def process_source(db: Session, source: Source, politician: Politician) -> int:
     """Fetch, archive, and extract properties from a source.
 
@@ -333,12 +344,31 @@ async def process_source(db: Session, source: Source, politician: Politician) ->
             db.commit()
             return 0
 
-        # Extract and store properties
-        count = await extract_and_store(db, content, politician, source)
+        # Only the action pipeline uses the session while the agents run.
+        politician_id, source_id = politician.id, source.id
+        name = politician.wikidata_entity.resolved_label or politician.wikidata_id
+        count, evidence = await asyncio.gather(
+            _process_actions(db, content, politician, source),
+            extract_evidence(content, name),
+            return_exceptions=True,
+        )
+        if isinstance(count, BaseException):
+            db.rollback()
 
-        source.status = SourceStatus.DONE
-        db.commit()
+        # Commit evidence independently, even when action generation failed.
+        try:
+            if isinstance(evidence, BaseException):
+                raise evidence
+            evidence.politician_id = politician_id
+            evidence.source_id = source_id
+            db.add(evidence)
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.exception("Evidence extraction failed for source %s", source_id)
 
+        if isinstance(count, BaseException):
+            raise count
         return count
 
     except PageFetchError as e:

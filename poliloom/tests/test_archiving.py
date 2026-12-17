@@ -7,6 +7,7 @@ from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from pydantic_ai import ModelAPIError
 
+from poliloom import __version__
 from poliloom.archiving import (
     FetchedPage,
     PageFetchError,
@@ -16,8 +17,10 @@ from poliloom.archiving import (
     process_source,
 )
 from poliloom.enrichment import extraction_agent, mapping_agent
+from poliloom.evidence import evidence_agent
 from poliloom.models import (
     Action,
+    Extraction,
     Source,
     SourceError,
     SourceStatus,
@@ -226,6 +229,11 @@ VALID_HTML = "<html><body>Some real text content</body></html>"
 class TestProcessSource:
     """Test process_source pipeline."""
 
+    @pytest.fixture(autouse=True)
+    def empty_evidence(self):
+        with evidence_agent.override(model=structured_responses({"quotations": []})):
+            yield
+
     async def _process_html(self, html, db_session, source, sample_politician) -> None:
         fetched = FetchedPage(mhtml="<mhtml>", html=html)
         with (
@@ -238,6 +246,74 @@ class TestProcessSource:
             ),
         ):
             await process_source(db_session, source, sample_politician)
+
+    async def test_stores_verified_passages_without_actions(
+        self, db_session, source, sample_politician, monkeypatch
+    ):
+        monkeypatch.setenv("EXTRACTION_MODEL", "test:extractor")
+        html = "<p>Born in <b>Liège</b></p><p>In office&nbsp;2010–2015</p>"
+        model = structured_responses(
+            {"quotations": ["Born in Liège", "In office\n2010–2015"]}
+        )
+        with evidence_agent.override(model=model):
+            await self._process_html(html, db_session, source, sample_politician)
+
+        extraction = db_session.query(Extraction).one()
+        assert extraction.politician == sample_politician
+        assert extraction.source == source
+        assert extraction.model == "test:extractor"
+        assert extraction.version == __version__
+        assert extraction.usage["requests"] == 1
+        assert [p.quotation for p in extraction.passages] == [
+            "Born in Liège",
+            "In office 2010–2015",
+        ]
+        assert db_session.query(Action).all() == []
+
+    @pytest.mark.parametrize(
+        "quotations",
+        [
+            ["Born 1970", "invented"],
+            ModelAPIError("test", "Provider unavailable"),
+        ],
+    )
+    async def test_evidence_failure_keeps_review_actions(
+        self, db_session, source, sample_politician, quotations, caplog
+    ):
+        html = "<p>Born 1970</p>"
+        model = structured_responses(
+            {
+                "properties": [
+                    {
+                        "type": "P569",
+                        "value": "1970",
+                        "supporting_quotes": ["Born 1970"],
+                    }
+                ],
+                "positions": [],
+                "birthplaces": [],
+                "citizenships": [],
+            }
+        )
+        with (
+            patch("poliloom.archiving.fetch_page", return_value=FetchedPage("", html)),
+            patch("poliloom.archiving.save_archived_content"),
+            patch("poliloom.archiving.read_archived_content", return_value=html),
+            extraction_agent.override(model=model),
+            evidence_agent.override(
+                model=structured_responses({"quotations": quotations})
+            ),
+        ):
+            count = await process_source(db_session, source, sample_politician)
+
+        assert count == 1
+        assert db_session.query(Action).one().evidence[0].supporting_quotes == [
+            "Born 1970"
+        ]
+        assert source.status == SourceStatus.DONE
+        assert source.error is None
+        assert db_session.query(Extraction).all() == []
+        assert "Evidence extraction failed" in caplog.text
 
     @pytest.mark.asyncio
     async def test_non_wikipedia_source_links_detected_language(
@@ -431,6 +507,7 @@ class TestProcessSource:
         db_session.refresh(source)
         assert source.status == SourceStatus.DONE
         assert source.error == (SourceError.PIPELINE_ERROR if failure else None)
+        assert db_session.query(Extraction).one().passages == []
         assert db_session.query(Action).all() == []
 
     @pytest.mark.asyncio
@@ -475,6 +552,9 @@ class TestProcessSource:
                 "poliloom.archiving.extract_and_store",
                 side_effect=store_invalid_action,
             ),
+            evidence_agent.override(
+                model=structured_responses({"quotations": ["Some real text content"]})
+            ),
         ):
             count = await process_source(db_session, source, sample_politician)
 
@@ -483,6 +563,10 @@ class TestProcessSource:
         db_session.refresh(source)
         assert source.status == SourceStatus.DONE
         assert source.error == SourceError.PIPELINE_ERROR
+        assert (
+            db_session.query(Extraction).one().passages[0].quotation
+            == "Some real text content"
+        )
 
     @pytest.mark.asyncio
     @patch(

@@ -16,6 +16,9 @@ from .base import (
 # Supporting entities
 from .entities import Country, Language, Location, Position, WikipediaProject
 
+# Evidence
+from .evidence import Extraction, Passage
+
 # Politician domain
 from .politician import (
     Politician,
@@ -64,10 +67,12 @@ __all__ = [
     "CurrentImportStatement",
     "DownloadAlreadyCompleteError",
     "DownloadInProgressError",
+    "Extraction",
     # User
     "Language",
     "LanguageCodeMixin",
     "Location",
+    "Passage",
     # Politician
     "Politician",
     "PoliticianSource",
