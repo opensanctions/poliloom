@@ -22,15 +22,14 @@ from poliloom.importer.politician import import_politicians
 from poliloom.logging import setup_logging
 from poliloom.models import (
     Action,
-    ActionEvidence,
     Country,
     CurrentImportEntity,
     CurrentImportStatement,
     DownloadAlreadyCompleteError,
     DownloadInProgressError,
-    Extraction,
     Language,
     Location,
+    Passage,
     Politician,
     Position,
     Source,
@@ -641,7 +640,7 @@ def clean_actions(dry_run):
 
                 # Remove only Wikipedia sources no longer used as provenance. ORM
                 # deletion cleans source_languages; the politician_sources FK cascades.
-                has_evidence = exists().where(ActionEvidence.source_id == Source.id)
+                has_passages = exists().where(Passage.source_id == Source.id)
                 sources_to_delete = (
                     session.query(Source)
                     .filter(
@@ -649,8 +648,7 @@ def clean_actions(dry_run):
                         Source.politicians.any(
                             Politician.id.in_(affected_politician_ids)
                         ),
-                        ~has_evidence,
-                        ~exists().where(Extraction.source_id == Source.id),
+                        ~has_passages,
                     )
                     .all()
                 )

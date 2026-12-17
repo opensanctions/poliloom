@@ -43,6 +43,7 @@ def create_action(db_session, sample_politician):
     def create(*, claim="12345", claimed_at=None, released_at=None, **fields):
         action = Action(
             **{
+                "action_key": uuid4().hex,
                 "politician_id": sample_politician.id,
                 "after": birth_date(),
                 **fields,

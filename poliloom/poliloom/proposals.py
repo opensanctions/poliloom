@@ -4,9 +4,11 @@ import hashlib
 import json
 import re
 from collections import Counter
+from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Literal
+from uuid import UUID
 
 from .models import Action
 from .wikidata.date import WikidataDate
@@ -58,6 +60,13 @@ def action_group_key(action: Action) -> str:
             fact_key(action.after),
         )
     )
+    return hashlib.sha256(identity.encode()).hexdigest()
+
+
+def action_key(action: Action, passage_ids: Iterable[UUID]) -> str:
+    """Identify the same change supported by the same set of stored passages."""
+    passages = sorted({str(passage_id) for passage_id in passage_ids})
+    identity = _json((action_group_key(action), passages))
     return hashlib.sha256(identity.encode()).hexdigest()
 
 

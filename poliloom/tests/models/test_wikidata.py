@@ -1,5 +1,7 @@
 """Tests for WikidataEntity model."""
 
+from uuid import uuid4
+
 from sqlalchemy.dialects.postgresql import insert
 
 from poliloom.models import RelationType, WikidataEntity, WikidataRelation
@@ -591,12 +593,14 @@ class TestCleanupOutsideHierarchy:
         # A pending and a decided edit action target the doomed statement
         before = statement_fact(stmt_orphan.document)
         pending_edit = Action(
+            action_key=uuid4().hex,
             politician_id=politician.id,
             target_wikidata_statement_id=stmt_orphan.wikidata_statement_id,
             before=before,
             after=before,
         )
         decided_edit = Action(
+            action_key=uuid4().hex,
             politician_id=politician.id,
             target_wikidata_statement_id=stmt_orphan.wikidata_statement_id,
             before=before,

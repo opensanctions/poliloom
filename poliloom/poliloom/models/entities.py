@@ -45,9 +45,6 @@ class Country(
 
     iso_code = Column(String, index=True)  # ISO 3166-1 alpha-2 code
 
-    # Mapping configuration for two-stage extraction
-    MAPPING_ENTITY_NAME = "country"
-
     @classmethod
     def should_import(
         cls, entity, instance_ids: set, subclass_ids: set
@@ -247,9 +244,6 @@ class Location(
     # Cleanup configuration: property ID whose statements are deleted when cleaning hierarchy
     _cleanup_property_type = "P19"
 
-    # Mapping configuration for two-stage extraction
-    MAPPING_ENTITY_NAME = "location"
-
     @classmethod
     def should_import(
         cls, entity, instance_ids: set, subclass_ids: set
@@ -303,9 +297,6 @@ class Position(
 
     # Cleanup configuration: property ID whose statements are deleted when cleaning hierarchy
     _cleanup_property_type = "P39"
-
-    # Mapping configuration for two-stage extraction
-    MAPPING_ENTITY_NAME = "position"
 
     @classmethod
     def should_import(

@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import contextmanager
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 import httpx2
 import pytest
@@ -15,6 +16,7 @@ from poliloom.models import (
     ActionClaim,
     ActionEvidence,
     ActionSkip,
+    Passage,
     Politician,
     Statement,
     WikidataEntity,
@@ -165,6 +167,7 @@ def create_action(db_session, sample_politician):
         politician=None,
     ):
         action = Action(
+            action_key=uuid4().hex,
             politician_id=(politician or sample_politician).id,
             target_wikidata_statement_id=target,
             before=before,
@@ -288,9 +291,14 @@ class TestUntargetedProposal:
         other_politician_action = create_action(
             after, is_accepted=None, politician=other
         )
+        passage = Passage(
+            politician_id=sibling.politician_id,
+            source_id=sample_source.id,
+            quotation="Held office from 1990 to 2000",
+        )
+        sibling.passages.append(passage)
         db_session.add_all(
             [
-                ActionEvidence(action_id=sibling.id, source_id=sample_source.id),
                 ActionClaim(action_id=sibling.id, user_id="other-reviewer"),
                 ActionSkip(action_id=sibling.id, user_id="skipper"),
                 ActionSkip(action_id=near_match.id, user_id="skipper"),
@@ -315,7 +323,8 @@ class TestUntargetedProposal:
         assert rejected.applied_at is None
         assert list(db_session.scalars(select(ActionSkip.action_id))) == [near_match.id]
         assert db_session.scalar(select(ActionClaim.id)) is None
-        assert db_session.scalar(select(ActionEvidence.id)) is None
+        assert db_session.scalar(select(ActionEvidence.action_id)) is None
+        assert list(db_session.scalars(select(Passage))) == [passage]
 
     async def test_failed_create_does_not_retire_pending_sibling(
         self, db_session, create_action
@@ -939,6 +948,7 @@ class TestConcurrentAdds:
             politician_id = politician.id
             actions = [
                 Action(
+                    action_key=uuid4().hex,
                     politician_id=politician_id,
                     before=None,
                     after=after,

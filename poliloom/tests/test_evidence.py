@@ -7,7 +7,7 @@ from pydantic_ai.models.function import FunctionModel
 
 from poliloom import cli
 from poliloom.evidence import evidence_agent, extract_evidence
-from poliloom.models import Action, Extraction, Source
+from poliloom.models import Action, Passage, Source
 
 from .conftest import structured_responses
 
@@ -39,12 +39,12 @@ async def test_retry_uses_only_corrected_passages():
         return ModelResponse(parts=[TextPart(next(responses))])
 
     with evidence_agent.override(model=FunctionModel(respond)):
-        extraction = await extract_evidence("Born 1956", "Test Politician")
+        quotations = await extract_evidence("Born 1956", "Test Politician")
 
-    assert [p.quotation for p in extraction.passages] == ["Born 1956"]
+    assert quotations == ["Born 1956"]
 
 
-def test_clean_actions_keeps_sources_with_extractions(
+def test_clean_actions_keeps_sources_with_passages(
     db_session, sample_politician, sample_wikipedia_project, monkeypatch
 ):
     kept, unused = [
@@ -56,15 +56,15 @@ def test_clean_actions_keeps_sources_with_extractions(
     ]
     sample_politician.sources.extend([kept, unused])
     db_session.add(
-        Extraction(
+        Passage(
             politician=sample_politician,
             source=kept,
-            model="test",
-            version="test",
-            usage={},
+            quotation="Born 1962",
         )
     )
-    db_session.add(Action(politician_id=sample_politician.id, after={}))
+    db_session.add(
+        Action(politician_id=sample_politician.id, action_key="pending", after={})
+    )
     db_session.flush()
     monkeypatch.setattr(cli, "get_engine", db_session.connection)
     result = CliRunner().invoke(cli.main, ["clean-actions"], input="y\n")

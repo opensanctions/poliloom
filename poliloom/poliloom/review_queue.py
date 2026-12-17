@@ -10,8 +10,8 @@ from sqlalchemy.orm import Session
 from .models import (
     Action,
     ActionClaim,
-    ActionEvidence,
     ActionSkip,
+    Passage,
     Politician,
     SourceLanguage,
     Statement,
@@ -33,28 +33,18 @@ def language_visible(action_model, languages: list[str] | None):
     if languages is None:
         return True
 
-    has_evidence = exists(select(1).where(ActionEvidence.action_id == action_model.id))
-    has_requested_language = exists(
-        select(1)
-        .select_from(ActionEvidence)
-        .join(
-            SourceLanguage,
-            SourceLanguage.source_id == ActionEvidence.source_id,
-        )
-        .where(
-            ActionEvidence.action_id == action_model.id,
-            SourceLanguage.language_id.in_(languages),
-        )
+    source_languages = select(1).where(SourceLanguage.source_id == Passage.source_id)
+    return or_(
+        ~action_model.passages.any(),
+        action_model.passages.any(
+            or_(
+                source_languages.where(
+                    SourceLanguage.language_id.in_(languages)
+                ).exists(),
+                ~source_languages.exists(),
+            )
+        ),
     )
-    has_unknown_language_evidence = exists(
-        select(1).where(
-            ActionEvidence.action_id == action_model.id,
-            ~exists(
-                select(1).where(SourceLanguage.source_id == ActionEvidence.source_id)
-            ),
-        )
-    )
-    return or_(~has_evidence, has_requested_language, has_unknown_language_evidence)
 
 
 def pending(action_model=Action):

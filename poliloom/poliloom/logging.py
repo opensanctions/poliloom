@@ -28,12 +28,6 @@ def setup_logging() -> None:
     # bypassing the allowlist for authenticated Wikidata requests.
     logging.getLogger("httpcore2").setLevel(max(numeric_level, logging.INFO))
 
-    # Configure dicttoxml to only log INFO when in DEBUG mode
-    dicttoxml_level = (
-        logging.WARNING if numeric_level > logging.DEBUG else numeric_level
-    )
-    logging.getLogger("dicttoxml").setLevel(dicttoxml_level)
-
     # Log the configured level
     logger = logging.getLogger(__name__)
     logger.info(f"Logging configured at {log_level} level")

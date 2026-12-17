@@ -24,7 +24,7 @@ class TestCreateSource:
         )
         assert response.status_code == 404
 
-    @patch("poliloom.api.politicians.process_source_task", new_callable=AsyncMock)
+    @patch("poliloom.api.politicians.process_sources", new_callable=AsyncMock)
     def test_creates_links_and_schedules_source(
         self, mock_process, client, mock_auth, db_session, sample_politician
     ):
@@ -47,4 +47,4 @@ class TestCreateSource:
 
         db_session.refresh(sample_politician)
         assert source in sample_politician.sources
-        mock_process.assert_called_once_with(source.id, sample_politician.id)
+        mock_process.assert_called_once_with([source.id], sample_politician.id)

@@ -7,20 +7,18 @@ from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from pydantic_ai import ModelAPIError
 
-from poliloom import __version__
 from poliloom.archiving import (
     FetchedPage,
     PageFetchError,
     convert_mhtml_to_html,
     extract_permanent_url,
+    extract_source,
     fetch_page,
-    process_source,
 )
-from poliloom.enrichment import extraction_agent, mapping_agent
 from poliloom.evidence import evidence_agent
 from poliloom.models import (
     Action,
-    Extraction,
+    Passage,
     Source,
     SourceError,
     SourceStatus,
@@ -226,8 +224,8 @@ FETCHED_PAGE = FetchedPage(mhtml="<mhtml>", html="<html><body>text</body></html>
 VALID_HTML = "<html><body>Some real text content</body></html>"
 
 
-class TestProcessSource:
-    """Test process_source pipeline."""
+class TestExtractSource:
+    """Test extract_source pipeline."""
 
     @pytest.fixture(autouse=True)
     def empty_evidence(self):
@@ -240,80 +238,46 @@ class TestProcessSource:
             patch("poliloom.archiving.fetch_page", AsyncMock(return_value=fetched)),
             patch("poliloom.archiving.save_archived_content"),
             patch("poliloom.archiving.read_archived_content", return_value=html),
-            patch(
-                "poliloom.archiving.extract_and_store",
-                AsyncMock(return_value=0),
-            ),
         ):
-            await process_source(db_session, source, sample_politician)
+            await extract_source(db_session, source, sample_politician)
 
     async def test_stores_verified_passages_without_actions(
-        self, db_session, source, sample_politician, monkeypatch
+        self, db_session, source, sample_politician
     ):
-        monkeypatch.setenv("EXTRACTION_MODEL", "test:extractor")
         html = "<p>Born in <b>Liège</b></p><p>In office&nbsp;2010–2015</p>"
         model = structured_responses(
-            {"quotations": ["Born in Liège", "In office\n2010–2015"]}
+            {"quotations": ["Born in Liège", "Born in Liège", "In office\n2010–2015"]}
         )
         with evidence_agent.override(model=model):
             await self._process_html(html, db_session, source, sample_politician)
 
-        extraction = db_session.query(Extraction).one()
-        assert extraction.politician == sample_politician
-        assert extraction.source == source
-        assert extraction.model == "test:extractor"
-        assert extraction.version == __version__
-        assert extraction.usage["requests"] == 1
-        assert [p.quotation for p in extraction.passages] == [
+        passages = db_session.query(Passage).order_by(Passage.created_at).all()
+        assert [p.quotation for p in passages] == [
             "Born in Liège",
             "In office 2010–2015",
         ]
+        assert all(
+            p.source == source and p.politician == sample_politician for p in passages
+        )
+        assert source.status == SourceStatus.PROCESSING  # Awaiting the editor
         assert db_session.query(Action).all() == []
 
     @pytest.mark.parametrize(
         "quotations",
-        [
-            ["Born 1970", "invented"],
-            ModelAPIError("test", "Provider unavailable"),
-        ],
+        [["Born 1970", "invented"], ModelAPIError("test", "Provider unavailable")],
     )
-    async def test_evidence_failure_keeps_review_actions(
-        self, db_session, source, sample_politician, quotations, caplog
+    async def test_invalid_extraction_leaves_no_partial_passages(
+        self, db_session, source, sample_politician, quotations
     ):
-        html = "<p>Born 1970</p>"
-        model = structured_responses(
-            {
-                "properties": [
-                    {
-                        "type": "P569",
-                        "value": "1970",
-                        "supporting_quotes": ["Born 1970"],
-                    }
-                ],
-                "positions": [],
-                "birthplaces": [],
-                "citizenships": [],
-            }
-        )
-        with (
-            patch("poliloom.archiving.fetch_page", return_value=FetchedPage("", html)),
-            patch("poliloom.archiving.save_archived_content"),
-            patch("poliloom.archiving.read_archived_content", return_value=html),
-            extraction_agent.override(model=model),
-            evidence_agent.override(
-                model=structured_responses({"quotations": quotations})
-            ),
+        with evidence_agent.override(
+            model=structured_responses({"quotations": quotations})
         ):
-            count = await process_source(db_session, source, sample_politician)
-
-        assert count == 1
-        assert db_session.query(Action).one().evidence[0].supporting_quotes == [
-            "Born 1970"
-        ]
+            await self._process_html(
+                "<p>Born 1970</p>", db_session, source, sample_politician
+            )
         assert source.status == SourceStatus.DONE
-        assert source.error is None
-        assert db_session.query(Extraction).all() == []
-        assert "Evidence extraction failed" in caplog.text
+        assert source.error == SourceError.PIPELINE_ERROR
+        assert db_session.query(Passage).all() == []
 
     @pytest.mark.asyncio
     async def test_non_wikipedia_source_links_detected_language(
@@ -394,18 +358,14 @@ class TestProcessSource:
         }
 
     @pytest.mark.asyncio
-    @patch(
-        "poliloom.archiving.extract_and_store", new_callable=AsyncMock, return_value=3
-    )
     @patch("poliloom.archiving.read_archived_content", return_value=VALID_HTML)
     @patch("poliloom.archiving.save_archived_content")
     @patch("poliloom.archiving.fetch_page", new_callable=AsyncMock)
-    async def test_happy_path_sets_done(
+    async def test_empty_result_sets_done(
         self,
         mock_fetch,
         mock_save,
         mock_read,
-        mock_extract,
         db_session,
         sample_politician,
         source,
@@ -415,7 +375,7 @@ class TestProcessSource:
             return FETCHED_PAGE
 
         mock_fetch.side_effect = fetch_while_processing
-        await process_source(db_session, source, sample_politician)
+        await extract_source(db_session, source, sample_politician)
 
         mock_fetch.assert_awaited_once_with(source.url)
         assert source.status == SourceStatus.DONE
@@ -456,7 +416,7 @@ class TestProcessSource:
         expected_http_status_code,
     ):
         with patch("poliloom.archiving.fetch_page", AsyncMock(side_effect=error)):
-            count = await process_source(db_session, source, sample_politician)
+            count = await extract_source(db_session, source, sample_politician)
 
         assert count == 0
         db_session.refresh(source)
@@ -464,114 +424,7 @@ class TestProcessSource:
         assert source.error == expected_error
         assert source.http_status_code == expected_http_status_code
 
-    @pytest.mark.usefixtures("mock_find_similar", "sample_position")
-    @pytest.mark.parametrize("failure", [None, "extraction", "mapping"])
-    async def test_model_failure_is_not_an_empty_extraction(
-        self, db_session, sample_politician, source, failure
-    ):
-        fields = {
-            "properties": [],
-            "positions": [],
-            "birthplaces": [],
-            "citizenships": [],
-        }
-        error = ModelAPIError("test", "Provider unavailable")
-        if failure:
-            fields["properties"] = [
-                {"type": "P569", "value": "1970", "supporting_quotes": ["born 1970"]}
-            ]
-            fields["positions"] = (
-                error
-                if failure == "extraction"
-                else [
-                    {
-                        "name": "Test Position",
-                        "supporting_quotes": ["held Test Position"],
-                    }
-                ]
-            )
-        model = structured_responses(fields)
-        mapping = structured_responses({"wikidata_position_qid": error})
-        with (
-            patch(
-                "poliloom.archiving.fetch_page", AsyncMock(return_value=FETCHED_PAGE)
-            ),
-            patch("poliloom.archiving.save_archived_content"),
-            patch("poliloom.archiving.read_archived_content", return_value=VALID_HTML),
-            extraction_agent.override(model=model),
-            mapping_agent.override(model=mapping),
-        ):
-            count = await process_source(db_session, source, sample_politician)
-
-        assert count == 0
-        db_session.refresh(source)
-        assert source.status == SourceStatus.DONE
-        assert source.error == (SourceError.PIPELINE_ERROR if failure else None)
-        assert db_session.query(Extraction).one().passages == []
-        assert db_session.query(Action).all() == []
-
     @pytest.mark.asyncio
-    async def test_action_batch_commit_error_rolls_back_and_records_source_error(
-        self, db_session, sample_politician, source
-    ):
-        async def store_invalid_action(db, _content, politician, _source):
-            db.add(
-                Action(
-                    politician_id=politician.id,
-                    target_wikidata_statement_id="Q123456$missing-before",
-                    after={
-                        "property": {"id": "P569"},
-                        "value": {
-                            "type": "value",
-                            "content": {
-                                "time": "+1970-01-15T00:00:00Z",
-                                "precision": 11,
-                                "calendarmodel": (
-                                    "http://www.wikidata.org/entity/Q1985727"
-                                ),
-                            },
-                        },
-                        "qualifiers": [],
-                    },
-                    references_to_add=[],
-                )
-            )
-            return 1
-
-        with (
-            patch(
-                "poliloom.archiving.fetch_page",
-                AsyncMock(return_value=FETCHED_PAGE),
-            ),
-            patch("poliloom.archiving.save_archived_content"),
-            patch(
-                "poliloom.archiving.read_archived_content",
-                return_value=VALID_HTML,
-            ),
-            patch(
-                "poliloom.archiving.extract_and_store",
-                side_effect=store_invalid_action,
-            ),
-            evidence_agent.override(
-                model=structured_responses({"quotations": ["Some real text content"]})
-            ),
-        ):
-            count = await process_source(db_session, source, sample_politician)
-
-        assert count == 0
-        assert db_session.query(Action).all() == []
-        db_session.refresh(source)
-        assert source.status == SourceStatus.DONE
-        assert source.error == SourceError.PIPELINE_ERROR
-        assert (
-            db_session.query(Extraction).one().passages[0].quotation
-            == "Some real text content"
-        )
-
-    @pytest.mark.asyncio
-    @patch(
-        "poliloom.archiving.extract_and_store", new_callable=AsyncMock, return_value=0
-    )
     @patch("poliloom.archiving.read_archived_content", return_value=None)
     @patch("poliloom.archiving.save_archived_content")
     @patch(
@@ -584,20 +437,16 @@ class TestProcessSource:
         mock_fetch,
         mock_save,
         mock_read,
-        mock_extract,
         db_session,
         sample_politician,
         source,
     ):
-        await process_source(db_session, source, sample_politician)
+        await extract_source(db_session, source, sample_politician)
 
         assert source.status == SourceStatus.DONE
         assert source.error == SourceError.INVALID_CONTENT
 
     @pytest.mark.asyncio
-    @patch(
-        "poliloom.archiving.extract_and_store", new_callable=AsyncMock, return_value=0
-    )
     @patch(
         "poliloom.archiving.read_archived_content",
         return_value="<html><body>   </body></html>",
@@ -613,20 +462,16 @@ class TestProcessSource:
         mock_fetch,
         mock_save,
         mock_read,
-        mock_extract,
         db_session,
         sample_politician,
         source,
     ):
-        await process_source(db_session, source, sample_politician)
+        await extract_source(db_session, source, sample_politician)
 
         assert source.status == SourceStatus.DONE
         assert source.error == SourceError.INVALID_CONTENT
 
     @pytest.mark.asyncio
-    @patch(
-        "poliloom.archiving.extract_and_store", new_callable=AsyncMock, return_value=3
-    )
     @patch("poliloom.archiving.read_archived_content", return_value=VALID_HTML)
     @patch("poliloom.archiving.save_archived_content")
     @patch(
@@ -644,7 +489,6 @@ class TestProcessSource:
         mock_perm,
         mock_save,
         mock_read,
-        mock_extract,
         db_session,
         sample_politician,
         source,
@@ -653,7 +497,7 @@ class TestProcessSource:
         source.wikipedia_project_id = sample_wikipedia_project.wikidata_id
         db_session.flush()
 
-        await process_source(db_session, source, sample_politician)
+        await extract_source(db_session, source, sample_politician)
 
         assert (
             source.permanent_url

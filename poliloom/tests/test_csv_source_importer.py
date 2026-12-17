@@ -156,21 +156,18 @@ class TestParseCsvFile:
 class TestRunExtractions:
     """Tests for _run_extractions."""
 
-    async def test_calls_process_source_task_for_each_pair(self):
-        task = (uuid.uuid4(), uuid.uuid4())
-        tasks = [task, task]
-
-        with patch(
-            "poliloom.importer.csv_source.process_source_task",
-            new_callable=AsyncMock,
-        ) as mock_process:
+    async def test_batches_sources_by_politician(self):
+        first, second, third, alice, bob = [uuid.uuid4() for _ in range(5)]
+        tasks = [(first, alice), (second, bob), (third, alice)]
+        with patch("poliloom.importer.csv_source.process_sources") as process:
             await _run_extractions(tasks)
-
-        assert mock_process.call_count == 2
+        assert process.await_count == 2
+        process.assert_any_await([first, third], alice)
+        process.assert_any_await([second], bob)
 
     async def test_handles_empty_list(self):
         with patch(
-            "poliloom.importer.csv_source.process_source_task",
+            "poliloom.importer.csv_source.process_sources",
             new_callable=AsyncMock,
         ) as mock_process:
             await _run_extractions([])
@@ -201,7 +198,7 @@ class TestImportCsvSources:
 
         with (
             patch(
-                "poliloom.importer.csv_source.process_source_task",
+                "poliloom.importer.csv_source.process_sources",
                 new_callable=AsyncMock,
             ) as mock_process,
             pytest.raises(MissingPoliticiansError) as exc_info,
@@ -219,7 +216,7 @@ class TestImportCsvSources:
         path.write_text("qid,url\nQ42,https://example.com\n")
 
         with patch(
-            "poliloom.importer.csv_source.process_source_task",
+            "poliloom.importer.csv_source.process_sources",
             new_callable=AsyncMock,
         ) as mock_process:
             assert import_csv_sources(str(path), dry_run=True) == 0
@@ -234,7 +231,7 @@ class TestImportCsvSources:
         path.write_text("qid,url\nQ42,https://example.com\nQ123,https://example.org\n")
 
         with patch(
-            "poliloom.importer.csv_source.process_source_task",
+            "poliloom.importer.csv_source.process_sources",
             new_callable=AsyncMock,
         ) as mock_process:
             assert import_csv_sources(str(path)) == 2

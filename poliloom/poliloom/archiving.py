@@ -1,25 +1,22 @@
 """Archiving: page fetching, storage, and source processing pipeline."""
 
-import asyncio
 import logging
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-import meilisearch.errors
 from bs4 import BeautifulSoup
-from google.api_core.exceptions import GoogleAPICallError
 from playwright.async_api import async_playwright
 from sqlalchemy import or_, select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from unmhtml import load_mhtml, to_standalone_html
 
 from . import USER_AGENT
-from .enrichment import extract_and_store
 from .evidence import extract_evidence
 from .models import (
     Language,
+    Passage,
     Politician,
     Source,
     SourceError,
@@ -281,24 +278,8 @@ def _detect_source_language(source: Source, html: str, db: Session) -> None:
     )
 
 
-async def _process_actions(
-    db: Session, content: str, politician: Politician, source: Source
-) -> int:
-    count = await extract_and_store(db, content, politician, source)
-    source.status = SourceStatus.DONE
-    db.commit()
-    return count
-
-
-async def process_source(db: Session, source: Source, politician: Politician) -> int:
-    """Fetch, archive, and extract properties from a source.
-
-    Handles status transitions and error recording on the source.
-    Caller is responsible for providing the session and loading entities.
-
-    Returns:
-        Number of properties extracted (0 on error or empty content).
-    """
+async def extract_source(db: Session, source: Source, politician: Politician) -> int:
+    """Archive and store passages. Sources with new evidence await the editor."""
     try:
         # Fetch & archive
         fetched = await fetch_page(source.url)
@@ -326,10 +307,14 @@ async def process_source(db: Session, source: Source, politician: Politician) ->
         if fetched.html:
             path = save_archived_content(source.path_root, "html", fetched.html)
             logger.info(f"Saved HTML: {path}")
+        # Release the database connection while waiting for the extractor.
+        source_id, politician_id = source.id, politician.id
+        path_root = source.path_root
+        name = politician.wikidata_entity.resolved_label or politician.wikidata_id
         db.commit()
 
         # Read content and extract text
-        html_content = read_archived_content(source.path_root, "html")
+        html_content = read_archived_content(path_root, "html")
         if not html_content:
             source.status = SourceStatus.DONE
             source.error = SourceError.INVALID_CONTENT
@@ -344,31 +329,28 @@ async def process_source(db: Session, source: Source, politician: Politician) ->
             db.commit()
             return 0
 
-        # Only the action pipeline uses the session while the agents run.
-        politician_id, source_id = politician.id, source.id
-        name = politician.wikidata_entity.resolved_label or politician.wikidata_id
-        count, evidence = await asyncio.gather(
-            _process_actions(db, content, politician, source),
-            extract_evidence(content, name),
-            return_exceptions=True,
-        )
-        if isinstance(count, BaseException):
-            db.rollback()
-
-        # Commit evidence independently, even when action generation failed.
-        try:
-            if isinstance(evidence, BaseException):
-                raise evidence
-            evidence.politician_id = politician_id
-            evidence.source_id = source_id
-            db.add(evidence)
-            db.commit()
-        except Exception:
-            db.rollback()
-            logger.exception("Evidence extraction failed for source %s", source_id)
-
-        if isinstance(count, BaseException):
-            raise count
+        quotations = await extract_evidence(content, name)
+        count = 0
+        if quotations:
+            ids = db.scalars(
+                insert(Passage)
+                .values(
+                    [
+                        {
+                            "politician_id": politician_id,
+                            "source_id": source_id,
+                            "quotation": q,
+                        }
+                        for q in quotations
+                    ]
+                )
+                .on_conflict_do_nothing()
+                .returning(Passage.id)
+            )
+            count = len(ids.all())
+        if not count:
+            source.status = SourceStatus.DONE
+        db.commit()
         return count
 
     except PageFetchError as e:
@@ -380,16 +362,10 @@ async def process_source(db: Session, source: Source, politician: Politician) ->
             source.http_status_code = e.http_status_code
         db.commit()
         return 0
-    except (
-        SQLAlchemyError,
-        meilisearch.errors.MeilisearchError,
-        OSError,
-        ValueError,
-        RuntimeError,
-        GoogleAPICallError,
-    ) as e:
+    except Exception:
+        # An extraction failure must not cancel the rest of the batch.
         db.rollback()
-        logger.error(f"Pipeline error for source {source.id}: {e}")
+        logger.exception("Pipeline error for source %s", source.id)
         source.status = SourceStatus.DONE
         source.error = SourceError.PIPELINE_ERROR
         db.commit()

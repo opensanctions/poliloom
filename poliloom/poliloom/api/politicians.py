@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+from collections import defaultdict
+from collections.abc import Sequence
 from datetime import UTC, datetime
 
 import httpx2
@@ -16,8 +18,8 @@ from ..database import get_db_session
 from ..enrichment_queue import create_enrichment_sources
 from ..models import (
     Action,
-    ActionEvidence,
     ActionSkip,
+    Passage,
     Politician,
     Source,
     SourceLanguage,
@@ -39,7 +41,7 @@ from ..review_queue import (
 from ..scheduling import (
     enrich_until_serveable,
     process_enrichment,
-    process_source_task,
+    process_sources,
     schedule_enrichment,
 )
 from ..sse import DecisionCountEvent, event_bus
@@ -67,20 +69,27 @@ router = APIRouter()
 # =============================================================================
 
 
-def build_politician_response(
-    politician: Politician, db: Session
-) -> PoliticianResponse:
-    """Build PoliticianResponse with context statements and reviewable actions."""
+_ACTION_EVIDENCE_LOAD = (
+    selectinload(Action.passages)
+    .selectinload(Passage.source)
+    .selectinload(Source.source_languages)
+)
 
+
+def _load_value_entities(
+    db: Session, politicians: Sequence[Politician]
+) -> dict[str, WikidataEntity]:
+    """Load terms for statement and action values in one query."""
     entity_ids = {
         entity_id
+        for politician in politicians
         for entity_id in (
             *(statement.entity_id for statement in politician.statements),
             *(statement_entity_id(action.after) for action in politician.actions),
         )
         if entity_id is not None
     }
-    entities_by_id = (
+    return (
         {
             entity.wikidata_id: entity
             for entity in db.execute(
@@ -90,6 +99,28 @@ def build_politician_response(
         if entity_ids
         else {}
     )
+
+
+def _build_action_evidence(action: Action) -> list[ActionEvidenceResponse]:
+    """Group the action's passages into one evidence entry per source."""
+    quotations_by_source: dict[Source, list[str]] = defaultdict(list)
+    for passage in action.passages:
+        quotations_by_source[passage.source].append(passage.quotation)
+
+    return [
+        ActionEvidenceResponse(
+            id=source.id,
+            source=SourceResponse.model_validate(source),
+            supporting_quotes=quotations,
+        )
+        for source, quotations in quotations_by_source.items()
+    ]
+
+
+def build_politician_response(
+    politician: Politician, entities_by_id: dict[str, WikidataEntity]
+) -> PoliticianResponse:
+    """Build PoliticianResponse with context statements and reviewable actions."""
 
     def entity_terms(entity_id: str | None) -> TermMaps | None:
         entity = entities_by_id.get(entity_id)
@@ -120,14 +151,7 @@ def build_politician_response(
                 else "refine"
             ),
             entity_terms=entity_terms(statement_entity_id(action.after)),
-            evidence=[
-                ActionEvidenceResponse(
-                    id=evidence.id,
-                    source=SourceResponse.model_validate(evidence.source),
-                    supporting_quotes=evidence.supporting_quotes,
-                )
-                for evidence in action.evidence
-            ],
+            evidence=_build_action_evidence(action),
         )
         for action in politician.actions
     ]
@@ -222,16 +246,22 @@ async def search_politicians(
         .where(Politician.wikidata_id.in_(entity_ids))
         .order_by(ordering)
         .options(
+            selectinload(Politician.wikidata_entity),
             selectinload(Politician.statements),
             selectinload(Politician.actions.and_(action_filter)).options(
-                selectinload(Action.evidence).selectinload(ActionEvidence.source),
+                _ACTION_EVIDENCE_LOAD,
             ),
+            selectinload(Politician.sources).selectinload(Source.source_languages),
         )
     )
 
     politicians = db.execute(query).scalars().all()
 
-    return [build_politician_response(politician, db) for politician in politicians]
+    entities_by_id = _load_value_entities(db, politicians)
+    return [
+        build_politician_response(politician, entities_by_id)
+        for politician in politicians
+    ]
 
 
 @router.get("/{qid}", response_model=PoliticianResponse)
@@ -276,11 +306,10 @@ async def get_politician(
         Politician.query_base()
         .where(Politician.wikidata_id == qid)
         .options(
+            selectinload(Politician.wikidata_entity),
             selectinload(Politician.statements),
             selectinload(Politician.actions.and_(action_filter)).options(
-                selectinload(Action.evidence)
-                .selectinload(ActionEvidence.source)
-                .selectinload(Source.source_languages),
+                _ACTION_EVIDENCE_LOAD,
             ),
             selectinload(
                 Politician.sources.and_(Source.id.in_(visible_source_ids))
@@ -298,11 +327,13 @@ async def get_politician(
     claim_visible_actions(db, user_id, politician, languages)
     new_sources = create_enrichment_sources(politician, db, languages=languages)
 
-    response = build_politician_response(politician, db)
+    response = build_politician_response(
+        politician, _load_value_entities(db, [politician])
+    )
 
     db.commit()
-    for source in new_sources:
-        asyncio.create_task(process_source_task(source.id, politician.id))
+    if new_sources:
+        asyncio.create_task(process_sources([s.id for s in new_sources], politician.id))
 
     return response
 
@@ -455,8 +486,7 @@ async def create_source(
     politician.sources.append(source)
     db.commit()
 
-    # process_source_task manages its own session
-    asyncio.create_task(process_source_task(source.id, politician.id))
+    asyncio.create_task(process_sources([source.id], politician.id))
 
     return SourceResponse(
         id=source.id,

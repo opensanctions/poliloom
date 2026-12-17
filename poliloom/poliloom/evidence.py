@@ -1,15 +1,12 @@
 """Collect verbatim evidence about one politician from one archived source."""
 
+import os
 import re
 from typing import Annotated
 
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, StringConstraints, TypeAdapter
 from pydantic_ai import Agent, ModelRetry, NativeOutput, RunContext
-from pydantic_core import to_jsonable_python
-
-from . import __version__
-from .enrichment import extraction_model, extraction_settings
-from .models import Extraction, Passage
+from pydantic_ai.settings import ModelSettings, ThinkingLevel
 
 
 class Evidence(BaseModel):
@@ -70,22 +67,17 @@ def verify_passages(ctx: RunContext[str], evidence: Evidence) -> Evidence:
     return Evidence(quotations=quotations)
 
 
-async def extract_evidence(content: str, name: str) -> Extraction:
+async def extract_evidence(content: str, name: str) -> list[str]:
     """Build an extraction without accessing statements or the database session."""
-    model = extraction_model()
     async with evidence_agent:
         result = await evidence_agent.run(
             f"Target politician: {name}\n\nWeb page:\n{content}",
             deps=content,
-            model=model,
-            model_settings=extraction_settings(),
+            model=os.getenv("EXTRACTION_MODEL", "openai-responses:gpt-6-luna"),
+            model_settings=ModelSettings(
+                thinking=TypeAdapter(ThinkingLevel).validate_python(
+                    os.getenv("EXTRACTION_THINKING", "low")
+                )
+            ),
         )
-    return Extraction(
-        model=model,
-        version=__version__,
-        usage=to_jsonable_python(result.usage),
-        passages=[
-            Passage(ordinal=i, quotation=quote)
-            for i, quote in enumerate(result.output.quotations)
-        ],
-    )
+    return result.output.quotations

@@ -1,6 +1,7 @@
 """Tests for import tracking functionality."""
 
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import httpx2
 import pytest
@@ -211,12 +212,14 @@ class TestCleanupFunctionality:
 
         before = statement_fact(document)
         pending_edit = Action(
+            action_key=uuid4().hex,
             politician_id=recent_politician.id,
             target_wikidata_statement_id=statement_id,
             before=before,
             after=before,
         )
         decided_edit = Action(
+            action_key=uuid4().hex,
             politician_id=recent_politician.id,
             target_wikidata_statement_id=statement_id,
             before=before,
@@ -320,12 +323,14 @@ class TestCleanupFunctionality:
         doomed = _add_statement(db_session, politician.id, statement_id, timestamp=old)
         before = statement_fact(doomed.document)
         pending_edit = Action(
+            action_key=uuid4().hex,
             politician_id=politician.id,
             target_wikidata_statement_id=statement_id,
             before=before,
             after=before,
         )
         decided_edit = Action(
+            action_key=uuid4().hex,
             politician_id=politician.id,
             target_wikidata_statement_id=statement_id,
             before=before,

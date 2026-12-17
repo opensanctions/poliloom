@@ -1,14 +1,15 @@
 """Tests for the claim-based action review queue."""
 
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import pytest
 
 from poliloom.models import (
     Action,
     ActionClaim,
-    ActionEvidence,
     ActionSkip,
+    Passage,
 )
 from poliloom.review_queue import claim_next, count_serveable
 
@@ -31,14 +32,19 @@ def create_action(db_session):
 
     def _create(politician, *, sources=(), is_accepted=None):
         action = Action(
+            action_key=uuid4().hex,
             politician_id=politician.id,
             after=birth_date_fact(),
             is_accepted=is_accepted,
         )
-        if sources:
-            action.evidence = [
-                ActionEvidence(source_id=source.id) for source in sources
-            ]
+        action.passages = [
+            Passage(
+                politician_id=politician.id,
+                source_id=source.id,
+                quotation=f"Evidence for action {action.action_key}",
+            )
+            for source in sources
+        ]
         db_session.add(action)
         db_session.flush()
         return action
@@ -85,10 +91,19 @@ class TestReviewQueue:
         assert count_serveable(db_session, ["Q188"]) == 1
 
     def test_unknown_source_language_is_visible_to_everyone(
-        self, db_session, sample_politician, sample_source, create_action
+        self,
+        db_session,
+        sample_politician,
+        sample_source,
+        sample_language,
+        create_source,
+        create_action,
     ):
-        create_action(sample_politician, sources=[sample_source])
+        english = create_source("https://en.example/test", languages=[sample_language])
+        create_action(sample_politician, sources=[english, sample_source])
+
         assert count_serveable(db_session, ["Q188"]) == 1
+        assert count_serveable(db_session, []) == 1
 
     def test_country_filter(
         self,

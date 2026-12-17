@@ -6,6 +6,7 @@ import asyncio
 import csv
 import logging
 import uuid
+from collections import defaultdict
 from pathlib import Path
 
 from sqlalchemy import select
@@ -13,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from ..database import get_engine
 from ..models import Politician, Source
-from ..scheduling import process_source_task
+from ..scheduling import process_sources
 
 logger = logging.getLogger(__name__)
 
@@ -82,15 +83,15 @@ def parse_csv_file(path: str) -> list[tuple[str, str]]:
 
 
 async def _run_extractions(tasks: list[tuple[uuid.UUID, uuid.UUID]]) -> None:
-    """Run ``process_source_task`` for every (source_id, politician_id) pair.
-
-    Logs progress every ``_EXTRACTION_PROGRESS_INTERVAL`` items.
-    """
-    total = len(tasks)
-    for idx, (source_id, politician_id) in enumerate(tasks, start=1):
-        await process_source_task(source_id, politician_id)
+    """Run one editor per politician, even for nonadjacent CSV rows."""
+    batches = defaultdict(list)
+    for source_id, politician_id in tasks:
+        batches[politician_id].append(source_id)
+    total = len(batches)
+    for idx, (politician_id, source_ids) in enumerate(batches.items(), start=1):
+        await process_sources(source_ids, politician_id)
         if idx % _EXTRACTION_PROGRESS_INTERVAL == 0 or idx == total:
-            logger.info("Extraction progress: %d/%d", idx, total)
+            logger.info("Enriched %d/%d politicians", idx, total)
 
 
 def import_csv_sources(

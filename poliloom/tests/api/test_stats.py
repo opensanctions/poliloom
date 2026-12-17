@@ -1,6 +1,7 @@
 """Tests for the stats API endpoint."""
 
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 from poliloom.models import (
     Action,
@@ -28,6 +29,7 @@ def birth_date_fact():
 def create_action(db_session, politician, *, is_accepted=None, decided_at=None):
     """Create an action with an optional decision."""
     action = Action(
+        action_key=uuid4().hex,
         politician_id=politician.id,
         after=birth_date_fact(),
         is_accepted=is_accepted,

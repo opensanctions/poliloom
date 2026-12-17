@@ -1,5 +1,7 @@
 """Tests for the Action models."""
 
+from uuid import uuid4
+
 import pytest
 from sqlalchemy.exc import IntegrityError
 
@@ -8,6 +10,7 @@ from poliloom.models import (
     ActionClaim,
     ActionEvidence,
     ActionSkip,
+    Passage,
     Statement,
     WikidataEntity,
 )
@@ -44,6 +47,7 @@ def create_action(db_session, sample_politician):
 
     def _create(after, *, target_wikidata_statement_id=None, before=None):
         action = Action(
+            action_key=uuid4().hex,
             politician_id=sample_politician.id,
             target_wikidata_statement_id=target_wikidata_statement_id,
             before=before,
@@ -173,33 +177,42 @@ class TestActionGeneratedEntityId:
 
 
 class TestActionEvidence:
-    """Evidence pairs are unique per (action, source)."""
+    """Evidence pairs are unique per (action, passage)."""
 
-    def test_multiple_sources_allowed(self, db_session, create_action, create_source):
+    def test_multiple_passages_from_same_source_allowed(
+        self, db_session, create_action, sample_source
+    ):
         action = create_action(fact("P569"))
-        source_a = create_source("https://example.org/a")
-        source_b = create_source("https://example.org/b")
-
-        db_session.add_all(
-            [
-                ActionEvidence(
-                    action_id=action.id,
-                    source_id=source_a.id,
-                    supporting_quotes=["quote a"],
-                ),
-                ActionEvidence(action_id=action.id, source_id=source_b.id),
-            ]
-        )
+        other_action = create_action(fact("P570"))
+        first, second = [
+            Passage(
+                politician_id=action.politician_id,
+                source_id=sample_source.id,
+                quotation=quote,
+            )
+            for quote in ("quote a", "quote b")
+        ]
+        action.passages.extend([first, second])
+        other_action.passages.append(first)
         db_session.flush()
+        db_session.expire_all()
 
-        assert len(action.evidence) == 2
-        assert action.evidence[0].supporting_quotes == ["quote a"]
+        assert {passage.quotation for passage in action.passages} == {
+            "quote a",
+            "quote b",
+        }
+        assert other_action.passages == [first]
 
     def test_duplicate_pair_rejected(self, db_session, create_action, sample_source):
         action = create_action(fact("P569"))
-        db_session.add(ActionEvidence(action_id=action.id, source_id=sample_source.id))
+        passage = Passage(
+            politician_id=action.politician_id,
+            source_id=sample_source.id,
+            quotation="quote",
+        )
+        action.passages.append(passage)
         db_session.flush()
-        db_session.add(ActionEvidence(action_id=action.id, source_id=sample_source.id))
+        db_session.add(ActionEvidence(action_id=action.id, passage_id=passage.id))
 
         with pytest.raises(IntegrityError):
             db_session.flush()

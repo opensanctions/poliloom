@@ -3,19 +3,25 @@
 import asyncio
 import logging
 from dataclasses import dataclass
-from typing import Any
+from uuid import UUID
 
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
-from .archiving import process_source
+from .archiving import extract_source
 from .database import get_engine
-from .enrichment_queue import create_enrichment_sources, enrichment_candidates_query
+from .enrichment import enrich_politician
+from .enrichment_queue import (
+    MAX_ENRICHMENT_SOURCES,
+    create_enrichment_sources,
+    enrichment_candidates_query,
+)
 from .models import (
     Politician,
     Source,
+    SourceStatus,
 )
 from .review_queue import count_serveable
 
@@ -26,9 +32,9 @@ logger = logging.getLogger(__name__)
 class ScheduledEnrichment:
     """Result of scheduling a politician for enrichment."""
 
-    politician_id: Any
+    politician_id: UUID
     wikidata_id: str
-    source_ids: list
+    source_ids: list[UUID]
 
 
 def schedule_enrichment(
@@ -84,43 +90,51 @@ def schedule_enrichment(
         return None
 
 
-async def process_source_task(source_id, politician_id) -> int:
-    """Background task entry point: opens a session and processes a source.
-
-    Args:
-        source_id: Source UUID
-        politician_id: Politician UUID to extract properties for
-
-    Returns:
-        Number of properties extracted.
-    """
+async def _extract_source(source_id: UUID, politician_id: UUID) -> int:
     with Session(get_engine()) as db:
-        source = db.execute(
+        source = db.get_one(Source, source_id)
+        politician = db.get_one(Politician, politician_id)
+        return await extract_source(db, source, politician)
+
+
+async def process_sources(source_ids: list[UUID], politician_id: UUID) -> int:
+    """Capture a batch concurrently, then run one editor on all available evidence."""
+    # A CSV or multilingual Wikipedia batch can contain many pages. Bound
+    # concurrent browsers and extraction requests for this politician.
+    slots = asyncio.Semaphore(MAX_ENRICHMENT_SOURCES)
+
+    async def extract(source_id: UUID) -> int:
+        async with slots:
+            return await _extract_source(source_id, politician_id)
+
+    counts = await asyncio.gather(*(extract(sid) for sid in source_ids))
+    ready = [sid for sid, count in zip(source_ids, counts, strict=True) if count]
+    if not ready:
+        return 0
+
+    with Session(get_engine()) as db:
+        try:
+            count = await enrich_politician(db, politician_id)
+        except Exception:
+            db.rollback()
+            logger.exception("Editor failed for politician %s", politician_id)
+            count = 0
+
+        # A failed edit doesn't invalidate archived sources or their passages.
+        # Emit DONE only once any new actions will also be visible to SSE clients.
+        sources = db.scalars(
             select(Source)
-            .where(Source.id == source_id)
+            .where(Source.id.in_(ready))
             .options(selectinload(Source.politicians))
-        ).scalar_one()
-
-        politician = db.execute(
-            select(Politician)
-            .where(Politician.id == politician_id)
-            .options(
-                selectinload(Politician.wikidata_entity),
-                selectinload(Politician.statements),
-            )
-        ).scalar_one()
-
-        return await process_source(db, source, politician)
+        )
+        for source in sources:
+            source.status = SourceStatus.DONE
+        db.commit()
+        return count
 
 
 async def process_enrichment(scheduled: ScheduledEnrichment) -> None:
-    """Process all sources for a scheduled politician concurrently."""
-    await asyncio.gather(
-        *(
-            process_source_task(source_id, scheduled.politician_id)
-            for source_id in scheduled.source_ids
-        )
-    )
+    await process_sources(scheduled.source_ids, scheduled.politician_id)
 
 
 def _schedule_unless_serveable(

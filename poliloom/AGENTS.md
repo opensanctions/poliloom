@@ -31,7 +31,7 @@ Preserve these unless the task explicitly changes them:
 - Language filtering applies to action evidence; actions without evidence and evidence with unknown source language remain reviewable according to `review_queue.py`.
 - On-demand enrichment maintains a floor of one serveable politician for each language/country filter combination.
 - Enrichment freshness is tracked per politician and Wikipedia project and is governed by `ENRICHMENT_COOLDOWN_DAYS`.
-- Entity-linked extraction is intentionally two-stage: extract free-form text, search Meilisearch for candidates, then ask the model to map to a Wikidata entity. This avoids passing unbounded entity enums to the model.
+- The extractor collects source passages. The editor cites them by local ID and may use only entity IDs from relevant statements or bounded searches. Neither agent writes to Wikidata.
 - Wikidata dump import order is hierarchy, supporting entities, then politicians. Politicians link to entities imported by the earlier passes.
 - Wikidata entity relationships use QIDs directly. Do not introduce a surrogate QID translation layer without an explicit design change.
 - Date properties use Wikidata time strings together with explicit `value_precision`. Use `poliloom.wikidata.date.WikidataDate` rather than introducing ad-hoc date formats.

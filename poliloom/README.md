@@ -95,27 +95,32 @@ to one serveable politician per filter combo when the pool runs dry. Each
 (politician, Wikipedia project) gets a fresh snapshot after
 `ENRICHMENT_COOLDOWN_DAYS` (default 365).
 
-Enrichment uses Pydantic AI. Set `OPENAI_API_KEY` for the default model,
-`openai-responses:gpt-6-luna`. `EXTRACTION_MODEL` reads the article and
-`MAPPING_MODEL` selects from Meilisearch candidates. Set either independently
-using a Pydantic AI `provider:model` identifier. Both stages require models
-that support native structured output. The backend installs the
-OpenAI extra of `pydantic-ai-slim`; other providers may require an additional
-extra and their own credentials.
+Enrichment uses two Pydantic AI agents. Set `OPENAI_API_KEY` for the default
+model, `openai-responses:gpt-6-luna`.
 
-For each politician and nonempty source, one additional `EXTRACTION_MODEL`
-run collects passages from the same normalized text, without seeing existing
-statements. Only contiguous source quotations are stored. Whitespace differences
-are repaired only for a unique whole-token match. `extractions` records each
-successful run (including empty results), and `passages` holds its quotations.
-Failures are logged separately and do not block review actions. Review actions
-still use their own supporting quotes.
+- `EXTRACTION_MODEL` (native structured output, `EXTRACTION_THINKING=low`)
+  collects passages per source, without seeing Wikidata statements. Quotations
+  must match the normalized source text. Whitespace is repaired only for a
+  unique whole-token match.
+- `EDITOR_MODEL` (function tools, `EDITOR_THINKING=medium`) reads the
+  politician's accumulated passages and cached statements once per batch of
+  new evidence. It can search Meilisearch for positions, locations and
+  countries. Edits cite passages by local ID. Only a successful run creates
+  review actions; no tools write to Wikidata. If editing fails the evidence
+  remains available for the next run.
 
-When upgrading, replace `OPENAI_MODEL` with both model settings if you want to
-keep a previous model. Replace `OPENAI_REASONING_EFFORT` and
-`OPENAI_MAPPING_REASONING_EFFORT` with `EXTRACTION_THINKING` (default `low`)
-and `MAPPING_THINKING` (default `medium`), respectively. Use `false` instead
-of `none` to request no thinking where supported.
+Identical changes backed by the same set of passages are stored once, even
+across reviews. Different evidence creates a separate action. The review UI
+continues to group equivalent changes and display quotations by source.
+
+**Upgrading from 0.2.6:** back up PostgreSQL before `alembic upgrade head`.
+Revision `2210003f3103` is one-way. It replaces the transitional extractions
+and their passages with the original quotations from action evidence. These
+are carried over as recorded, without re-extraction. Exact duplicate pending
+actions are consolidated. The migration stops for source links without quotes
+or duplicate actions with multiple decisions, multiple unreleased claims or
+conflicting references. `EDITOR_MODEL` and `EDITOR_THINKING` replace the old
+`MAPPING_*` settings.
 
 ### Run the API server
 
@@ -160,7 +165,8 @@ uv run alembic revision --autogenerate -m "Description"
 **Key components**:
 
 - `importer/` — Wikidata dump processing
-- `enrichment.py` — AI-powered data extraction
+- `enrichment.py` — action persistence and deduplication
+- `editor.py` — politician-level Wikidata editor and search tools
 - `evidence.py` — Verbatim passage extraction and verification
 - `api/` — FastAPI endpoints for the evaluation interface
 - `models/` — SQLAlchemy database models

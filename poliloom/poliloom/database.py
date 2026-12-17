@@ -89,7 +89,6 @@ def create_timestamp_triggers(engine: Engine):
             "wikipedia_links",
             "statements",
             "actions",
-            "action_evidence",
             "action_claims",
             "action_skips",
         ]

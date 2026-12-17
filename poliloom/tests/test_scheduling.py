@@ -85,9 +85,7 @@ class TestProcessEnrichment:
         scheduled = ScheduledEnrichment(
             politician_id="p1", wikidata_id="Q1", source_ids=["s1", "s2"]
         )
-        with patch(
-            "poliloom.scheduling.process_source_task", new_callable=AsyncMock
-        ) as process:
+        with patch("poliloom.scheduling._extract_source", return_value=0) as process:
             await process_enrichment(scheduled)
 
         assert process.await_count == 2

@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from unittest.mock import ANY, Mock, patch
+from uuid import uuid4
 
 import pytest
 
@@ -9,8 +10,8 @@ from poliloom.api.politicians import claim_politician
 from poliloom.models import (
     Action,
     ActionClaim,
-    ActionEvidence,
     ActionSkip,
+    Passage,
     Politician,
     Statement,
 )
@@ -95,16 +96,19 @@ def create_action(db_session):
         is_accepted=None,
     ):
         action = Action(
+            action_key=uuid4().hex,
             politician_id=politician.id,
             target_wikidata_statement_id=target_wikidata_statement_id,
             before=before,
             after=after,
             is_accepted=is_accepted,
         )
-        for source in sources:
-            action.evidence.append(
-                ActionEvidence(source_id=source.id, supporting_quotes=supporting_quotes)
-            )
+        quotes = supporting_quotes or [f"Evidence for action {action.action_key}"]
+        action.passages = [
+            Passage(politician_id=politician.id, source_id=source.id, quotation=quote)
+            for source in sources
+            for quote in quotes
+        ]
         db_session.add(action)
         db_session.flush()
         return action
@@ -143,6 +147,7 @@ def politician_with_pending_actions(
         sample_politician,
         birth_date_fact(),
         sources=[sample_source],
+        supporting_quotes=["Born on January 15, 1970"],
     )
     create_action(
         sample_politician,
@@ -397,8 +402,9 @@ class TestGetPoliticianActions:
         assert birth["entity_terms"] is None
         assert len(birth["evidence"]) == 1
         assert set(birth["evidence"][0]) == {"id", "source", "supporting_quotes"}
+        assert birth["evidence"][0]["id"] == str(sample_source.id)
         assert birth["evidence"][0]["source"]["id"] == str(sample_source.id)
-        assert birth["evidence"][0]["supporting_quotes"] is None
+        assert birth["evidence"][0]["supporting_quotes"] == ["Born on January 15, 1970"]
 
     def test_action_entity_terms_joined_via_generated_entity_id(
         self, client, mock_auth, politician_with_pending_actions
@@ -712,6 +718,66 @@ class TestGetPoliticianSources:
         ).json()
         source_ids = {s["id"] for s in data["sources"]}
         assert source_ids == {str(own.id), str(own_languageless.id)}
+
+
+@pytest.mark.usefixtures("mock_find_similar")
+@pytest.mark.parametrize("search", [False, True], ids=["get", "search"])
+def test_action_evidence_groups_passages_by_source(
+    client,
+    mock_auth,
+    db_session,
+    sample_politician,
+    sample_language,
+    sample_german_language,
+    create_source,
+    create_action,
+    search,
+):
+    english = create_source("https://en.example/test", languages=[sample_language])
+    german = create_source(
+        "https://de.example/test", languages=[sample_german_language]
+    )
+    english_quotes = [
+        "Born on January 15, 1970",
+        "His date of birth is 15 January 1970",
+    ]
+    german_quote = "Geboren am 15. Januar 1970"
+    action = create_action(
+        sample_politician,
+        birth_date_fact(),
+        sources=[english],
+        supporting_quotes=english_quotes,
+    )
+    action.passages.append(
+        Passage(
+            politician_id=sample_politician.id,
+            source_id=german.id,
+            quotation=german_quote,
+        )
+    )
+    db_session.flush()
+
+    path = (
+        "/politicians/search?q=Test%20Politician"
+        if search
+        else "/politicians/Q123456?languages=Q1860"
+    )
+    response = client.get(path, headers=mock_auth)
+
+    assert response.status_code == 200
+    politician = response.json()[0] if search else response.json()
+    [returned_action] = politician["actions"]
+    evidence = returned_action["evidence"]
+    assert len(evidence) == 2
+    by_id = {entry["id"]: entry for entry in evidence}
+    for source, language, quotes in [
+        (english, sample_language, english_quotes),
+        (german, sample_german_language, [german_quote]),
+    ]:
+        entry = by_id[str(source.id)]
+        assert entry["source"]["id"] == str(source.id)
+        assert entry["source"]["language_qids"] == [language.wikidata_id]
+        assert sorted(entry["supporting_quotes"]) == sorted(quotes)
 
 
 @pytest.mark.usefixtures("mock_find_similar")

@@ -13,7 +13,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import relationship
 
 from .base import Base, TimestampMixin
@@ -28,6 +28,7 @@ class Action(Base, TimestampMixin):
 
     __tablename__ = "actions"
     __table_args__ = (
+        UniqueConstraint("action_key", name="uq_actions_action_key"),
         Index(
             "idx_actions_politician_pending",
             "politician_id",
@@ -57,6 +58,7 @@ class Action(Base, TimestampMixin):
         nullable=False,
         index=True,
     )
+    action_key = Column(String(64), nullable=False)
     target_wikidata_statement_id = Column(String, nullable=True)
     before = Column(JSONB(none_as_null=True), nullable=True)
     after = Column(JSONB(none_as_null=True), nullable=False)
@@ -84,39 +86,26 @@ class Action(Base, TimestampMixin):
 
     # Relationships
     politician = relationship("Politician", back_populates="actions")
-    evidence = relationship(
-        "ActionEvidence", back_populates="action", cascade="all, delete-orphan"
+    passages = relationship(
+        "Passage",
+        secondary="action_evidence",
+        order_by="(Passage.created_at, Passage.id)",
     )
 
 
-class ActionEvidence(Base, TimestampMixin):
-    """Evidence linking an Action to a Source."""
+class ActionEvidence(Base):
+    """The passages cited by an individual action."""
 
     __tablename__ = "action_evidence"
-    __table_args__ = (
-        UniqueConstraint("action_id", "source_id", name="uq_action_evidence_pair"),
-        Index("idx_action_evidence_action_id", "action_id"),
-        Index("idx_action_evidence_source_id", "source_id"),
-    )
 
-    id = Column(
-        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
-    )
     action_id = Column(
         UUID(as_uuid=True),
         ForeignKey("actions.id", ondelete="CASCADE"),
-        nullable=False,
+        primary_key=True,
     )
-    source_id = Column(
-        UUID(as_uuid=True),
-        ForeignKey("sources.id"),
-        nullable=False,
+    passage_id = Column(
+        UUID(as_uuid=True), ForeignKey("passages.id"), primary_key=True, index=True
     )
-    supporting_quotes = Column(ARRAY(String), nullable=True)
-
-    # Relationships
-    action = relationship("Action", back_populates="evidence")
-    source = relationship("Source")
 
 
 class ActionClaim(Base, TimestampMixin):
