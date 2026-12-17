@@ -8,6 +8,7 @@ PoliLoom extracts politician data from web sources, has people review it, and su
 - `poliloom-gui/` contains the Next.js review interface.
 - Follow the nested `AGENTS.md` in the package you change. For cross-package work, follow both.
 - If you uncover a design decision outside the agreed scope, explain it and ask before acting.
+- Prefer migrating existing data to the new model over maintaining parallel representations.
 
 ## Dependencies
 
