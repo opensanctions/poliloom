@@ -7,6 +7,7 @@ PoliLoom extracts politician data from web sources, has people review it, and su
 - `poliloom/` contains the Python API, CLI, import, and enrichment backend.
 - `poliloom-gui/` contains the Next.js review interface.
 - Follow the nested `AGENTS.md` in the package you change. For cross-package work, follow both.
+- If you uncover a design decision outside the agreed scope, explain it and ask before acting.
 
 ## Dependencies
 
