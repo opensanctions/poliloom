@@ -744,7 +744,7 @@ describe('findInitialSelection', () => {
   it('skips failed and processing evidence even when the language matches', () => {
     const politician = makePolitician([
       createAction('a1', 'P569', timeContent('+1990-01-01T00:00:00Z'), [
-        evidence('e1', { ...frSource, error: 'TIMEOUT' }, ['failed']),
+        evidence('e1', { ...frSource, status: 'enrichment_error' }, ['failed']),
         evidence('e2', { ...frSource, id: 'pending', status: 'processing' }, ['pending']),
         evidence('e3', enSource, ['en quote']),
       ]),
@@ -837,7 +837,7 @@ describe('findSelectionForSource', () => {
   it('returns null for failed or still-processing sources', () => {
     const politician = makePolitician([])
     politician.sources = [
-      { ...src, error: 'TIMEOUT' },
+      { ...src, status: 'enrichment_error' },
       { ...otherSrc, status: 'processing' },
     ]
     expect(findSelectionForSource(politician, src.id)).toBeNull()

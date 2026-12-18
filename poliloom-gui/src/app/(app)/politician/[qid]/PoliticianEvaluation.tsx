@@ -9,7 +9,7 @@ import { PatchActionsResponse, Politician, ReviewSubmitPayload, SourceResponse }
 import { useFilters } from '@/contexts/FilterContext'
 import { useClaimPolitician } from '@/hooks/useClaimPolitician'
 import { useEventStream } from '@/contexts/EventStreamContext'
-import { isSourceReady } from '@/components/evaluation/sourceStatus'
+import { isProcessingInterruption } from '@/components/evaluation/sourceStatus'
 import { Button } from '@/components/ui/Button'
 import {
   EvaluationView,
@@ -48,24 +48,46 @@ export function PoliticianEvaluation({ politician: initial }: PoliticianEvaluati
     [session, update],
   )
 
+  const pendingSourceIdsRef = useRef<Set<string>>(new Set())
+  const completedSourceIdsRef = useRef<Set<string>>(new Set())
+  const [sourceProcessingFailed, setSourceProcessingFailed] = useState(false)
+
+  // Only surface failures observed during this review; historical attempts
+  // keep their per-source labels, but do not imply an ongoing problem.
+  const noteSourceOutcome = (
+    sourceId: string,
+    source: Pick<SourceResponse, 'status' | 'http_status_code'>,
+  ) => {
+    if (source.status === 'done') {
+      completedSourceIdsRef.current.add(sourceId)
+      setSourceProcessingFailed(false)
+    } else if (source.status !== 'processing') {
+      pendingSourceIdsRef.current.delete(sourceId)
+      if (isProcessingInterruption(source)) setSourceProcessingFailed(true)
+    }
+  }
+
   // A page refresh can redirect to /setup and discard unsaved choices if the
   // token refreshes. Load source updates through the guarded JSON route instead.
   const [snapshot, setSnapshot] = useState<{ initial: Politician; data: Politician }>()
   const politician = snapshot?.initial === initial ? snapshot.data : initial
   const latestRefresh = useRef(0)
-  const refreshSources = async () => {
+  const refreshSources = async (addedSourceId?: string) => {
     const request = ++latestRefresh.current
-    const params = new URLSearchParams()
+    // Automatic reads must not start another enrichment attempt.
+    const params = new URLSearchParams({ enrich: 'false' })
     for (const qid of languageQids) params.append('languages', qid)
-    const query = params.toString()
     try {
-      const response = await fetch(
-        `/api/politicians/${politician.wikidata_id}${query ? `?${query}` : ''}`,
-      )
+      const response = await fetch(`/api/politicians/${politician.wikidata_id}?${params}`)
       if (await refused(response)) return
       if (!response.ok) throw new Error(`Failed to refresh sources: ${response.status}`)
       const data: Politician = await response.json()
-      if (request === latestRefresh.current) setSnapshot({ initial, data })
+      if (request !== latestRefresh.current) return
+      // The added source may finish before the first refresh, even without SSE.
+      const addedSource =
+        addedSourceId && data.sources.find((source) => source.id === addedSourceId)
+      if (addedSource) noteSourceOutcome(addedSource.id, addedSource)
+      setSnapshot({ initial, data })
     } catch (error) {
       console.warn('Could not refresh politician sources', error)
     }
@@ -74,8 +96,6 @@ export function PoliticianEvaluation({ politician: initial }: PoliticianEvaluati
   const [selection, setSelection] = useState<SourceSelection | null>(() =>
     findInitialSelection(politician, languageQids),
   )
-  const pendingSourceIdsRef = useRef<Set<string>>(new Set())
-  const completedSourceIdsRef = useRef<Set<string>>(new Set())
 
   useEffect(() => {
     for (const sourceId of completedSourceIdsRef.current) {
@@ -96,11 +116,7 @@ export function PoliticianEvaluation({ politician: initial }: PoliticianEvaluati
     'source_status',
     (event) => {
       if (pause || !event.politician_ids.includes(politician.id)) return
-      if (isSourceReady(event)) {
-        completedSourceIdsRef.current.add(event.source_id)
-      } else if (event.error) {
-        pendingSourceIdsRef.current.delete(event.source_id)
-      }
+      noteSourceOutcome(event.source_id, event)
       return refreshSources()
     },
     [politician.id],
@@ -182,6 +198,7 @@ export function PoliticianEvaluation({ politician: initial }: PoliticianEvaluati
           onSelectionChange={setSelection}
           onSubmit={submit}
           footer={footer}
+          sourceProcessingFailed={sourceProcessingFailed}
           onAddSource={async (url) => {
             const response = await fetch(`/api/politicians/${politician.wikidata_id}`, {
               method: 'POST',
@@ -195,7 +212,7 @@ export function PoliticianEvaluation({ politician: initial }: PoliticianEvaluati
             }
             const created: SourceResponse = await response.json()
             pendingSourceIdsRef.current.add(created.id)
-            await refreshSources()
+            await refreshSources(created.id)
           }}
         />
       </Activity>

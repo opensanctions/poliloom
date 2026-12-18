@@ -1,6 +1,13 @@
 import type { Action, Statement, TermLabels, TermMaps } from './wikibase'
 
-export type SourceStatus = 'processing' | 'done'
+export type SourceStatus =
+  | 'processing'
+  | 'done'
+  | 'fetch_error'
+  | 'invalid_content'
+  | 'browser_error'
+  | 'enrichment_error'
+  | 'internal_error'
 
 export interface SourceResponse {
   id: string
@@ -8,7 +15,6 @@ export interface SourceResponse {
   url_hash: string | null
   fetch_timestamp: string | null
   status: SourceStatus
-  error?: string | null
   http_status_code?: number | null
   language_qids: string[]
 }
@@ -96,9 +102,8 @@ export interface SourceStatusEvent {
   type: 'source_status'
   politician_ids: string[]
   source_id: string
-  status: string
-  error?: string
-  http_status_code?: number
+  status: SourceStatus
+  http_status_code?: number | null
 }
 
 export interface DecisionCountEvent {

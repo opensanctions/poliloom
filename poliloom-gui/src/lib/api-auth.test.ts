@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextRequest, NextResponse } from 'next/server'
+import { GET as getPolitician } from '@/app/api/politicians/[qid]/route'
 
 const mockHeadersGet = vi.fn<(name: string) => string | null>()
 vi.mock('next/headers', () => ({
@@ -99,7 +100,7 @@ describe('api-auth', () => {
       expect(response.status).toBe(200)
     })
 
-    it('forwards query parameters', async () => {
+    it('forwards enrichment opt-out and language filters through the politician route', async () => {
       mockHeadersGet.mockReturnValue('tok')
       mockFetch.mockResolvedValue(
         new Response('{}', {
@@ -108,12 +109,14 @@ describe('api-auth', () => {
         }),
       )
 
-      const request = new NextRequest('http://localhost:3000/api/test?page=2&limit=10')
-      await proxyToBackend(request, '/api/v1/test')
+      const request = new NextRequest(
+        'http://localhost:3000/api/politicians/Q123?enrich=false&languages=Q1860&languages=Q188',
+      )
+      await getPolitician(request, { params: Promise.resolve({ qid: 'Q123' }) })
 
       expect(mockFetch).toHaveBeenCalledWith(
-        `${process.env.API_BASE_URL}/api/v1/test?page=2&limit=10`,
-        expect.anything(),
+        `${process.env.API_BASE_URL}/politicians/Q123?enrich=false&languages=Q1860&languages=Q188`,
+        { method: 'GET', headers: { Authorization: 'Bearer tok' } },
       )
     })
 

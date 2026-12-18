@@ -1,7 +1,7 @@
 import { SourceResponse } from '@/types'
 import { Button } from '@/components/ui/Button'
 import { Spinner } from '@/components/ui/Spinner'
-import { formatSourceError, isSourceReady } from './sourceStatus'
+import { formatSourceFailure } from './sourceStatus'
 
 interface SourceItemProps {
   page: SourceResponse
@@ -20,8 +20,8 @@ export function SourceItem({
   activeLabel = 'Viewing',
   children,
 }: SourceItemProps) {
-  const isReady = isSourceReady(page)
-  const isProcessing = !isReady && !page.error
+  const canView = page.status === 'done' || page.status === 'enrichment_error'
+  const failure = formatSourceFailure(page)
 
   return (
     <div>
@@ -32,7 +32,7 @@ export function SourceItem({
           active={isActive}
           onClick={onView}
           className="flex-shrink-0"
-          disabled={!isReady}
+          disabled={!canView}
         >
           {isActive ? activeLabel : label}
         </Button>
@@ -45,18 +45,14 @@ export function SourceItem({
         >
           {page.url}
         </a>
-        {isProcessing && (
-          <span className="ml-auto flex-shrink-0">
+        {page.status === 'processing' && (
+          <div className="ml-auto flex shrink-0 items-center gap-2 text-sm">
             <Spinner />
-          </span>
+            Processing
+          </div>
         )}
-        {page.error && (
-          <span
-            className="ml-auto flex-shrink-0 text-sm text-danger-foreground"
-            title={formatSourceError(page.error, page.http_status_code)}
-          >
-            {formatSourceError(page.error, page.http_status_code)}
-          </span>
+        {failure && (
+          <span className="ml-auto shrink-0 text-sm text-danger-foreground">{failure}</span>
         )}
       </div>
       {children}

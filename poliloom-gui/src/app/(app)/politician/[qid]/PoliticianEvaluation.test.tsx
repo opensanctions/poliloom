@@ -12,6 +12,7 @@ import type {
   RestStatement,
   RestValue,
   SourceResponse,
+  SourceStatus,
   SourceStatusEvent,
   Statement,
   StatementFact,
@@ -156,6 +157,21 @@ const politician: Politician = {
 
 function mockApiResponse(body: unknown, ok = true) {
   return Promise.resolve({ ok, json: async () => body } as Response)
+}
+
+function notifySource(source: Pick<SourceResponse, 'id' | 'status' | 'http_status_code'>) {
+  const handler = mockUseEventStream.mock.calls.findLast(
+    ([eventType]) => eventType === 'source_status',
+  )?.[1] as (event: SourceStatusEvent) => Promise<void>
+  return act(async () => {
+    await handler({
+      type: 'source_status',
+      politician_ids: [politician.id],
+      source_id: source.id,
+      status: source.status,
+      http_status_code: source.http_status_code,
+    })
+  })
 }
 
 function boxContaining(text: string): HTMLElement {
@@ -518,7 +534,7 @@ describe('PoliticianEvaluation', () => {
     })
     expect(mockRouterRefresh).not.toHaveBeenCalled()
     expect(mockFetch).toHaveBeenCalledWith(
-      '/api/politicians/Q987654?languages=Q1860&languages=Q188',
+      '/api/politicians/Q987654?enrich=false&languages=Q1860&languages=Q188',
     )
     expect(screen.getByText('Birthplaces')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Skip Politician' })).not.toBeDisabled()
@@ -530,28 +546,77 @@ describe('PoliticianEvaluation', () => {
     expect(mockFetch.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(0)
   })
 
-  it('leaves the viewer empty after a failure and selects the next ready source', async () => {
-    const failed = { ...testSource, id: 'failed', error: 'TIMEOUT' }
+  it('clears the processing notice after success without hiding the older failure label', async () => {
+    const failed: SourceResponse = { ...testSource, id: 'failed', status: 'enrichment_error' }
     const processing: Politician = {
       ...politician,
       sources: [{ ...testSource, status: 'processing' }],
       actions: [],
     }
     render(<PoliticianEvaluation politician={processing} />)
-    const handler = mockUseEventStream.mock.calls.find(
-      ([eventType]) => eventType === 'source_status',
-    )?.[1] as (event: SourceStatusEvent) => Promise<void>
-    const done = { type: 'source_status' as const, politician_ids: [politician.id], status: 'done' }
 
     mockFetch.mockResolvedValueOnce(
       Response.json({ ...processing, sources: [failed, ...processing.sources] }),
     )
-    await act(async () => handler({ ...done, source_id: failed.id, error: failed.error }))
+    await notifySource(failed)
+    expect(screen.getByRole('status')).toHaveTextContent(/couldn't finish processing/)
     expect(screen.getByText('Select a Source')).toBeInTheDocument()
 
     mockFetch.mockResolvedValueOnce(Response.json({ ...politician, sources: [failed, testSource] }))
-    await act(async () => handler({ ...done, source_id: testSource.id }))
+    await notifySource(testSource)
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+    expect(screen.getByText('Enrichment failed')).toBeVisible()
     expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${testSource.id}/html`)
+  })
+
+  it.each<[SourceStatus, number | null, string, boolean]>([
+    ['browser_error', null, 'Browser error', true],
+    ['internal_error', null, 'Internal error', true],
+    ['invalid_content', null, 'No readable content', false],
+    ['fetch_error', 408, 'Could not load page (HTTP 408)', true],
+    ['fetch_error', 429, 'Could not load page (HTTP 429)', true],
+    ['fetch_error', 503, 'Could not load page (HTTP 503)', true],
+    ['fetch_error', 404, 'Could not load page (HTTP 404)', false],
+    ['fetch_error', null, 'Could not load page', false],
+  ])(
+    'labels %s with HTTP code %s and only flags processing interruptions',
+    async (status, code, label, interrupted) => {
+      const failed = { ...testSource, id: 'failed', status, http_status_code: code }
+      render(<PoliticianEvaluation politician={politician} />)
+      mockFetch.mockResolvedValueOnce(
+        Response.json({ ...politician, sources: [testSource, failed] }),
+      )
+      await notifySource(failed)
+
+      expect(screen.getByText(label)).toBeVisible()
+      expect(screen.getByRole('button', { name: 'View' })).toBeDisabled()
+      expect(screen.getByRole('status')).toHaveTextContent(
+        interrupted ? /couldn't finish processing/ : /^$/,
+      )
+      expect(screen.getByRole('button', { name: 'Skip Politician' })).toBeEnabled()
+      fireEvent.click(screen.getAllByRole('button', { name: '✓ Accept' })[0])
+      expect(screen.getByRole('button', { name: 'Submit Decisions & Next' })).toBeEnabled()
+    },
+  )
+
+  it('re-reads a new source without enrichment and lets the user open its archive after enrichment fails', async () => {
+    const failed: SourceResponse = { ...testSource, status: 'enrichment_error' }
+    const empty = { ...politician, sources: [], actions: [] }
+    render(<PoliticianEvaluation politician={empty} />)
+    mockFetch
+      .mockResolvedValueOnce(Response.json({ ...failed, status: 'processing' }, { status: 202 }))
+      .mockResolvedValueOnce(Response.json({ ...empty, sources: [failed] }))
+
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Source' }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: failed.url } })
+    fireEvent.click(screen.getByRole('button', { name: '+ Add' }))
+
+    expect(await screen.findByText('Enrichment failed')).toBeVisible()
+    expect(mockFetch).toHaveBeenNthCalledWith(2, '/api/politicians/Q987654?enrich=false')
+    expect(screen.getByRole('status')).toHaveTextContent(/couldn't finish processing/)
+    expect(screen.queryByTitle('Source')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'View' }))
+    expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${failed.id}/html`)
   })
 
   it('keeps the current selection when another source finishes ingesting', async () => {

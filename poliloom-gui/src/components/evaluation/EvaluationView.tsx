@@ -26,7 +26,6 @@ import { HeaderedBox } from '@/components/ui/HeaderedBox'
 import { GroupTitle } from './GroupTitle'
 import { StatementItemView } from './StatementItemView'
 import { PoliticianHeader } from './PoliticianHeader'
-import { isSourceReady } from './sourceStatus'
 import { SourceViewer } from './SourceViewer'
 import { SourcesSection } from './SourcesSection'
 
@@ -41,7 +40,7 @@ export function findInitialSelection(
 ): SourceSelection | null {
   const ready = politician.actions
     .flatMap((action) => action.evidence)
-    .filter(({ source }) => isSourceReady(source))
+    .filter(({ source }) => source.status === 'done')
   const evidence =
     ready.find(({ source }) => source.language_qids.some((qid) => languageQids.includes(qid))) ??
     ready[0]
@@ -53,7 +52,7 @@ export function findSelectionForSource(
   sourceId: string,
 ): SourceSelection | null {
   const source = politician.sources.find((s) => s.id === sourceId)
-  if (!source || !isSourceReady(source)) return null
+  if (source?.status !== 'done') return null
 
   for (const action of politician.actions) {
     const evidence = action.evidence.find((e) => e.source.id === sourceId)
@@ -79,6 +78,7 @@ interface EvaluationViewProps {
   onSubmit?: (payload: ReviewSubmitPayload) => Promise<PatchActionsResponse | void>
   footer: (context: FooterContext) => ReactNode
   sourcesApiPath?: string
+  sourceProcessingFailed?: boolean
   onAddSource?: (url: string) => Promise<void>
 }
 
@@ -89,6 +89,7 @@ export function EvaluationView({
   onSubmit,
   footer,
   sourcesApiPath = '/api/sources',
+  sourceProcessingFailed,
   onAddSource,
 }: EvaluationViewProps) {
   const labelLanguages = useLabelLanguages()
@@ -192,6 +193,7 @@ export function EvaluationView({
           <SourcesSection
             sources={politician.sources}
             activeSourceId={activeSourceId}
+            processingFailed={sourceProcessingFailed}
             onViewSource={handleViewSource}
             onAddSource={onAddSource && politician.wikidata_id ? onAddSource : undefined}
           />

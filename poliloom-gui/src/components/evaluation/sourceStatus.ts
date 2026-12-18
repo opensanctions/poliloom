@@ -1,20 +1,30 @@
-export function isSourceReady(source: { status: string; error?: string | null }): boolean {
-  return source.status === 'done' && !source.error
+import type { SourceResponse, SourceStatus } from '@/types'
+
+type SourceOutcome = Pick<SourceResponse, 'status' | 'http_status_code'>
+
+const failureDescriptions: Record<Exclude<SourceStatus, 'processing' | 'done'>, string> = {
+  fetch_error: 'Could not load page',
+  invalid_content: 'No readable content',
+  browser_error: 'Browser error',
+  enrichment_error: 'Enrichment failed',
+  internal_error: 'Internal error',
 }
 
-const errorDescriptions: Record<string, string> = {
-  FETCH_ERROR: 'Fetch failed',
-  TIMEOUT: 'Timed out',
-  NO_RESPONSE: 'No response',
-  BROWSER_ERROR: 'Browser error',
-  INVALID_CONTENT: 'No readable content',
-  PIPELINE_ERROR: 'Processing error',
+export function formatSourceFailure({ status, http_status_code: code }: SourceOutcome) {
+  if (status === 'processing' || status === 'done') return null
+  const description = failureDescriptions[status]
+  return code == null ? description : `${description} (HTTP ${code})`
 }
 
-export function formatSourceError(error: string, httpStatusCode?: number | null): string {
-  const description = errorDescriptions[error] ?? error
-  if (error === 'FETCH_ERROR' && httpStatusCode) {
-    return `${description} (HTTP ${httpStatusCode})`
+export function isProcessingInterruption({ status, http_status_code: code }: SourceOutcome) {
+  switch (status) {
+    case 'browser_error':
+    case 'enrichment_error':
+    case 'internal_error':
+      return true
+    case 'fetch_error':
+      return code === 408 || code === 429 || (code != null && code >= 500 && code < 600)
+    default:
+      return false
   }
-  return description
 }
