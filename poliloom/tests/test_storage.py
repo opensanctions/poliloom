@@ -2,7 +2,7 @@
 
 import bz2
 
-from poliloom.storage import LocalStorage
+from poliloom.storage import extract_bz2
 
 
 def test_extract_bz2_to_local_storage(tmp_path):
@@ -10,8 +10,7 @@ def test_extract_bz2_to_local_storage(tmp_path):
     source = tmp_path / "dump.json.bz2"
     source.write_bytes(bz2.compress(content))
     destination = tmp_path / "extracted" / "dump.json"
-    storage = LocalStorage()
 
-    storage.extract_bz2_to(str(source), storage, str(destination))
+    extract_bz2(str(source), str(destination))
 
     assert destination.read_bytes() == content

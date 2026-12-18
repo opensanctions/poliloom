@@ -6,9 +6,9 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import click
+import fsspec
 import httpx2
 import meilisearch
-from google.api_core.exceptions import GoogleAPICallError
 from sqlalchemy import exists, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -36,7 +36,7 @@ from poliloom.models import (
 )
 from poliloom.models.wikidata import delete_stale_records
 from poliloom.search import INDEX_NAME, SearchDocument
-from poliloom.storage import StorageFactory
+from poliloom.storage import download_from_url, extract_bz2
 
 # Configure logging
 setup_logging()
@@ -170,7 +170,7 @@ def dump_download(output, force):
         )
 
         try:
-            StorageFactory.download_from_url(url, output)
+            download_from_url(url, output)
 
             # Mark as downloaded
             with Session(get_engine()) as session:
@@ -179,30 +179,19 @@ def dump_download(output, force):
 
             click.echo(f"✅ Successfully downloaded dump to {output}")
 
-        except (
-            httpx2.HTTPError,
-            OSError,
-            ValueError,
-            RuntimeError,
-            GoogleAPICallError,
-            SQLAlchemyError,
-        ) as download_error:
-            # Clean up the dump record on failure to allow retries
-            click.echo(f"❌ Download failed: {download_error}")
-            click.echo("   Cleaning up dump record to allow retry...")
+        except Exception:
+            # Filesystem backends raise different errors. Always allow a retry.
+            click.echo("❌ Download failed. Cleaning up dump record to allow retry...")
             with Session(get_engine()) as session:
                 new_dump.cleanup_failed_download(session)
                 session.commit()
-            raise SystemExit(1)
+            raise
 
-    except SystemExit:
-        raise
     except (
         httpx2.HTTPError,
         OSError,
         ValueError,
         RuntimeError,
-        GoogleAPICallError,
         SQLAlchemyError,
     ) as e:
         click.echo(f"❌ Error: {e}")
@@ -236,8 +225,8 @@ def dump_extract(input, output):
     click.echo(f"⏳ Extracting {input} to {output}...")
 
     # Check if source exists
-    backend = StorageFactory.get_backend(input)
-    if not backend.exists(input):
+    fs, path = fsspec.core.url_to_fs(input)
+    if not fs.exists(path):
         click.echo(f"❌ Source file not found: {input}")
         click.echo("Run 'poliloom dump-download' first")
         raise SystemExit(1)
@@ -246,12 +235,7 @@ def dump_extract(input, output):
         click.echo("⏳ Extracting dump file...")
         click.echo("This will produce a file ~10x larger than the compressed version.")
 
-        # Get storage backends for source and destination
-        source_backend = StorageFactory.get_backend(input)
-        dest_backend = StorageFactory.get_backend(output)
-
-        # Extract using source backend
-        source_backend.extract_bz2_to(input, dest_backend, output)
+        extract_bz2(input, output)
 
         # Mark as extracted
         latest_dump.extracted_at = datetime.now(UTC)
@@ -264,7 +248,6 @@ def dump_extract(input, output):
         OSError,
         ValueError,
         RuntimeError,
-        GoogleAPICallError,
         SQLAlchemyError,
     ) as e:
         click.echo(f"❌ Extraction failed: {e}")
@@ -274,7 +257,8 @@ def dump_extract(input, output):
 @contextmanager
 def _track_dump_import(file, stage):
     """Record completion only after a successful pass, including on reimports."""
-    if not StorageFactory.get_backend(file).exists(file):
+    fs, path = fsspec.core.url_to_fs(file)
+    if not fs.exists(path):
         raise click.ClickException(f"Dump file not found: {file}")
 
     stages = list(DUMP_STAGES)
@@ -330,7 +314,6 @@ def dump_import_hierarchy(file, batch_size):
         OSError,
         ValueError,
         RuntimeError,
-        GoogleAPICallError,
         SQLAlchemyError,
     ) as e:
         click.echo(f"❌ Error importing hierarchy trees: {e}")
@@ -377,7 +360,6 @@ def dump_import_entities(file, batch_size):
         OSError,
         ValueError,
         RuntimeError,
-        GoogleAPICallError,
         SQLAlchemyError,
     ) as e:
         click.echo(f"❌ Error importing supporting entities: {e}")
@@ -420,7 +402,6 @@ def dump_import_politicians(file, batch_size):
         OSError,
         ValueError,
         RuntimeError,
-        GoogleAPICallError,
         SQLAlchemyError,
     ) as e:
         click.echo(f"❌ Error importing politicians: {e}")

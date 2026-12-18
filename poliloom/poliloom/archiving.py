@@ -5,6 +5,7 @@ import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+import fsspec
 from bs4 import BeautifulSoup
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import async_playwright
@@ -24,7 +25,6 @@ from .models import (
     SourceLanguage,
     SourceStatus,
 )
-from .storage import StorageFactory
 
 logger = logging.getLogger(__name__)
 
@@ -108,11 +108,7 @@ def read_archived_content(path_root: str, extension: str) -> str:
 
     file_path = os.path.join(archive_root, f"{path_root}.{extension}")
 
-    backend = StorageFactory.get_backend(file_path)
-    if not backend.exists(file_path):
-        raise FileNotFoundError(f"Archived file not found: {file_path}")
-
-    with backend.open(file_path, "r") as f:
+    with fsspec.open(file_path, "rt", encoding="utf-8") as f:
         return f.read()
 
 
@@ -135,8 +131,7 @@ def save_archived_content(
 
     file_path = os.path.join(archive_root, f"{path_root}.{extension}")
 
-    backend = StorageFactory.get_backend(file_path)
-    with backend.open(file_path, "w") as f:
+    with fsspec.open(file_path, "wt", encoding="utf-8") as f:
         f.write(content)
 
     return file_path

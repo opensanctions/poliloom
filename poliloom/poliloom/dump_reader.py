@@ -3,11 +3,12 @@
 import logging
 import multiprocessing as mp
 from collections.abc import Iterator
+from io import BufferedReader
 from typing import Any
 
+import fsspec
 import orjson
 
-from .storage import StorageFactory
 from .wikidata.entity_processor import WikidataEntityProcessor
 
 logger = logging.getLogger(__name__)
@@ -32,9 +33,8 @@ def calculate_file_chunks(
     if num_workers is None:
         num_workers = mp.cpu_count()
 
-    # Get the appropriate storage backend
-    backend = StorageFactory.get_backend(dump_file_path)
-    file_size = backend.get_size(dump_file_path)
+    fs, path = fsspec.core.url_to_fs(dump_file_path)
+    file_size = fs.size(path)
 
     # For small files, don't create more chunks than needed
     if file_size < num_workers * 1024 * 1024:  # Less than 1MB per worker
@@ -60,8 +60,8 @@ def calculate_file_chunks(
             if target_pos < file_size:
                 # Read up to 1KB to find the next newline
                 buffer_size = min(1024, file_size - target_pos)
-                buffer = backend.read_range(
-                    dump_file_path, target_pos, target_pos + buffer_size
+                buffer = fs.cat_file(
+                    path, start=target_pos, end=target_pos + buffer_size
                 )
 
                 # Find newline in buffer
@@ -127,11 +127,15 @@ def read_chunk_entities(
     Yields:
         WikidataEntityProcessor instances
     """
-    # Get the appropriate storage backend
-    backend = StorageFactory.get_backend(dump_file_path)
-
-    # Stream lines from the byte range
-    for line in backend.stream_lines_range(dump_file_path, start_byte, end_byte):
-        entity_dict = _process_dump_line(line)
-        if entity_dict is not None:
-            yield WikidataEntityProcessor.from_raw(entity_dict)
+    with (
+        fsspec.open(dump_file_path, "rb") as raw,
+        BufferedReader(raw, 256 * 1024) as stream,
+    ):
+        stream.seek(start_byte)
+        while stream.tell() < end_byte:
+            line = stream.readline()
+            if not line:
+                break
+            entity_dict = _process_dump_line(line)
+            if entity_dict is not None:
+                yield WikidataEntityProcessor.from_raw(entity_dict)
