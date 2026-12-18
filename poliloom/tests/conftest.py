@@ -8,21 +8,14 @@ from unittest.mock import Mock as SyncMock
 
 import pytest
 from alembic.config import Config
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
-from alembic.script import ScriptDirectory
 from pydantic_ai import ModelResponse, TextPart
 from pydantic_ai.models import override_allow_model_requests
 from pydantic_ai.models.function import FunctionModel
 from sqlalchemy.orm import Session
 
-from poliloom.database import (
-    create_import_tracking_triggers,
-    create_timestamp_triggers,
-    get_engine,
-)
+from alembic import command
+from poliloom.database import get_engine
 from poliloom.models import (
-    Base,
     Country,
     Language,
     Location,
@@ -112,23 +105,18 @@ def mock_search():
 
 @pytest.fixture(scope="session")
 def setup_test_database():
-    """Setup test database once for the entire test session."""
+    """Run the real migrations once, in the test search_path set by pytest."""
     engine = get_engine()
-
-    # Create all tables once at the start of the test session
-    Base.metadata.create_all(engine)
-
-    # Create triggers once for all tests
-    create_timestamp_triggers(engine)
-    create_import_tracking_triggers(engine)
-    scripts = ScriptDirectory.from_config(Config("alembic.ini"))
-    with engine.begin() as conn, Operations.context(MigrationContext.configure(conn)):
-        scripts.get_revision("c44115367a72").module.create_score_triggers()
-
-    yield engine
-
-    # Clean up after all tests complete - drop all tables
-    Base.metadata.drop_all(engine)
+    config = Config()
+    config.set_main_option("script_location", "alembic")
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE SCHEMA poliloom_tests")
+    try:
+        command.upgrade(config, "head")
+        yield engine
+    finally:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("DROP SCHEMA poliloom_tests CASCADE")
 
 
 @pytest.fixture

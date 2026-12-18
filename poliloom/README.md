@@ -12,6 +12,15 @@ The Python backend for PoliLoom — processes Wikidata dumps, extracts politicia
 
 ## Setup
 
+**Upgrading an existing database?** Back up PostgreSQL first. If your database
+predates v0.2.7, run `alembic upgrade head` using the
+[v0.2.7 release](https://github.com/opensanctions/poliloom/tree/v0.2.7/poliloom)
+before upgrading with the current release. That version contains the historical
+data migrations. Do not use `alembic stamp` to skip them.
+
+Fresh installations and databases already at v0.2.7 (`2210003f3103`) or later
+can upgrade directly.
+
 ```bash
 # Install dependencies
 uv sync
@@ -113,15 +122,6 @@ model, `openai-responses:gpt-6-luna`.
 Identical changes backed by the same set of passages are stored once, even
 across reviews. Different evidence creates a separate action. The review UI
 continues to group equivalent changes and display quotations by source.
-
-**Upgrading from 0.2.6:** back up PostgreSQL before `alembic upgrade head`.
-Revision `2210003f3103` is one-way. It replaces the transitional extractions
-and their passages with the original quotations from action evidence. These
-are carried over as recorded, without re-extraction. Exact duplicate pending
-actions are consolidated. The migration stops for source links without quotes
-or duplicate actions with multiple decisions, multiple unreleased claims or
-conflicting references. `EDITOR_MODEL` and `EDITOR_THINKING` replace the old
-`MAPPING_*` settings.
 
 ### Run the API server
 
