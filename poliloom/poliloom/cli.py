@@ -23,8 +23,6 @@ from poliloom.logging import setup_logging
 from poliloom.models import (
     Action,
     Country,
-    CurrentImportEntity,
-    CurrentImportStatement,
     DownloadAlreadyCompleteError,
     DownloadInProgressError,
     Language,
@@ -36,6 +34,7 @@ from poliloom.models import (
     WikidataDump,
     WikidataEntity,
 )
+from poliloom.models.wikidata import delete_stale_records
 from poliloom.search import INDEX_NAME, SearchDocument
 from poliloom.storage import StorageFactory
 
@@ -448,20 +447,16 @@ def garbage_collect():
             )
             if cutoff is None:
                 click.echo("ℹ️  First completed import: skipping deletion for safety.")
-            else:
-                click.echo(f"⏳ Cleaning up records missing since {cutoff}...")
-                entities = CurrentImportEntity.cleanup_missing(session, cutoff)
-                counts = CurrentImportStatement.cleanup_missing(session, cutoff)
-                click.echo(f"  • Deleted {entities} entities")
-                click.echo(f"  • Deleted {counts['statements_deleted']} statements")
-                click.echo(f"  • Deleted {counts['relations_deleted']} relations")
+                return
 
-            CurrentImportEntity.clear_tracking_table(session)
-            CurrentImportStatement.clear_tracking_table(session)
+            click.echo(f"⏳ Cleaning up records not refreshed since {cutoff}...")
+            counts = delete_stale_records(session, cutoff)
     except SQLAlchemyError as e:
         raise click.ClickException(f"Error during garbage collection: {e}") from e
 
-    click.echo("✅ Garbage collection completed and tracking tables cleared")
+    for name, count in counts.items():
+        click.echo(f"  • Deleted {count} {name}")
+    click.echo("✅ Garbage collection completed")
 
 
 # Entity classes to clean, in order

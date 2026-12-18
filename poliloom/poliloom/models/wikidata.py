@@ -812,150 +812,36 @@ class WikidataDump(Base, TimestampMixin):
         session.flush()
 
 
-class CurrentImportEntity(Base):
-    """Temporary tracking table for entities seen during current import."""
+def delete_stale_records(session: Session, cutoff: datetime) -> dict[str, int]:
+    """Delete rows not refreshed since the previous completed dump's publication.
 
-    __tablename__ = "current_import_entities"
+    Import upserts refresh updated_at even for unchanged data. Using the previous
+    dump protects live writes made while the latest snapshot was being published.
+    """
+    stale_entities = WikidataEntity.updated_at <= cutoff
+    stale_statements = Statement.updated_at <= cutoff
 
-    entity_id = Column(
-        String,
-        ForeignKey("wikidata_entities.wikidata_id", ondelete="CASCADE"),
-        primary_key=True,
+    # Retire pending edits before their targets disappear, including statements
+    # that will cascade when their value entity is deleted.
+    targets = (
+        select(Statement.wikidata_statement_id)
+        .outerjoin(WikidataEntity)
+        .where(or_(stale_statements, stale_entities))
     )
-
-    @classmethod
-    def cleanup_missing(
-        cls,
-        session: Session,
-        previous_dump_timestamp: datetime,
-    ) -> int:
-        """
-        Hard-delete entities using two-dump validation strategy.
-        Only deletes entities missing from current dump AND older than previous dump.
-        This prevents race conditions from incorrectly deleting recently added entities.
-
-        Referencing rows (politicians and their statements/actions/links, entity
-        subclass rows, relations, source_languages, statements and untargeted
-        proposals pointing at the entity) cascade via foreign keys. Pending
-        proposals whose targets are removed by the cascade are retired first.
-
-        Args:
-            session: Database session
-            previous_dump_timestamp: Last modified timestamp of the previous dump.
-
-        Returns:
-            Number of entities that were deleted
-        """
-        # Only delete if: NOT in current dump AND older than previous dump
-        session.execute(
-            text(
-                """
-            DELETE FROM actions
-            WHERE is_accepted IS NULL
-            AND target_wikidata_statement_id IN (
-                SELECT statements.wikidata_statement_id FROM statements
-                WHERE statements.entity_id IN (
-                    SELECT wikidata_id FROM wikidata_entities
-                    WHERE wikidata_id NOT IN (SELECT entity_id FROM current_import_entities)
-                    AND updated_at <= :previous_dump_timestamp
-                )
-            )
-        """
-            ),
-            {"previous_dump_timestamp": previous_dump_timestamp},
+    session.execute(
+        delete(Action).where(
+            Action.is_accepted.is_(None),
+            Action.target_wikidata_statement_id.in_(targets),
         )
-
-        deleted_result = session.execute(
-            text(
-                """
-            DELETE FROM wikidata_entities
-            WHERE wikidata_id NOT IN (SELECT entity_id FROM current_import_entities)
-            AND updated_at <= :previous_dump_timestamp
-        """
-            ),
-            {"previous_dump_timestamp": previous_dump_timestamp},
-        )
-
-        return deleted_result.rowcount
-
-    @classmethod
-    def clear_tracking_table(cls, session: Session) -> None:
-        """Clear the entity tracking table."""
-        session.execute(text("TRUNCATE current_import_entities"))
-
-
-class CurrentImportStatement(Base):
-    """Temporary tracking table for statements seen during current import."""
-
-    __tablename__ = "current_import_statements"
-
-    statement_id = Column(String, primary_key=True)
-
-    @classmethod
-    def cleanup_missing(
-        cls, session: Session, previous_dump_timestamp: datetime
-    ) -> dict:
-        """
-        Hard-delete statements and relations using two-dump validation strategy.
-        Only deletes statements missing from current dump AND older than previous dump.
-        This prevents race conditions from incorrectly deleting recently added statements.
-
-        Pending proposals targeting doomed statements are deleted first;
-        decided proposals retain their Wikidata target and result IDs.
-
-        Args:
-            session: Database session
-            previous_dump_timestamp: Last modified timestamp of the previous dump.
-
-        Returns:
-            dict: Counts of statements and relations that were deleted
-        """
-        # A pending edit can never apply once its target statement is gone
-        session.execute(
-            text(
-                """
-            DELETE FROM actions
-            WHERE is_accepted IS NULL
-            AND target_wikidata_statement_id IN (
-                SELECT wikidata_statement_id FROM statements
-                WHERE wikidata_statement_id NOT IN (SELECT statement_id FROM current_import_statements)
-                AND updated_at <= :previous_dump_timestamp
-            )
-        """
-            ),
-            {"previous_dump_timestamp": previous_dump_timestamp},
-        )
-
-        # Only delete statements if: NOT in current dump AND older than previous dump
-        statements_deleted_result = session.execute(
-            text(
-                """
-            DELETE FROM statements
-            WHERE wikidata_statement_id NOT IN (SELECT statement_id FROM current_import_statements)
-            AND updated_at <= :previous_dump_timestamp
-        """
-            ),
-            {"previous_dump_timestamp": previous_dump_timestamp},
-        )
-
-        # Only delete relations if: NOT in current dump AND older than previous dump
-        relations_deleted_result = session.execute(
-            text(
-                """
-            DELETE FROM wikidata_relations
-            WHERE statement_id NOT IN (SELECT statement_id FROM current_import_statements)
-            AND updated_at <= :previous_dump_timestamp
-        """
-            ),
-            {"previous_dump_timestamp": previous_dump_timestamp},
-        )
-
-        return {
-            "statements_deleted": statements_deleted_result.rowcount,
-            "relations_deleted": relations_deleted_result.rowcount,
-        }
-
-    @classmethod
-    def clear_tracking_table(cls, session: Session) -> None:
-        """Clear the statement tracking table."""
-        session.execute(text("TRUNCATE current_import_statements"))
+    )
+    return {
+        "entities": session.execute(
+            delete(WikidataEntity).where(stale_entities)
+        ).rowcount,
+        "statements": session.execute(
+            delete(Statement).where(stale_statements)
+        ).rowcount,
+        "relations": session.execute(
+            delete(WikidataRelation).where(WikidataRelation.updated_at <= cutoff)
+        ).rowcount,
+    }

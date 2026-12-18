@@ -83,7 +83,8 @@ class UpsertMixin:
         if cls._upsert_index_where is not None:
             conflict_kwargs["index_where"] = cls._upsert_index_where
 
-        # Update specified columns on conflict
+        # Do not skip identical updates: dump GC relies on the updated_at trigger
+        # to mark unchanged entities, statements and relations as seen.
         if cls._upsert_update_columns:
             update_dict = {
                 col: getattr(stmt.excluded, col) for col in cls._upsert_update_columns

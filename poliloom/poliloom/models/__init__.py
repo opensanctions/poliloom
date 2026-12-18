@@ -42,8 +42,6 @@ from .user import UserSettings
 
 # Wikidata infrastructure
 from .wikidata import (
-    CurrentImportEntity,
-    CurrentImportStatement,
     DownloadAlreadyCompleteError,
     DownloadInProgressError,
     WikidataDump,
@@ -63,8 +61,6 @@ __all__ = [
     # Entities
     "Country",
     # Wikidata
-    "CurrentImportEntity",
-    "CurrentImportStatement",
     "DownloadAlreadyCompleteError",
     "DownloadInProgressError",
     # User
