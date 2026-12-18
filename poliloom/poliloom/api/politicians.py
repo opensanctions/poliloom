@@ -31,7 +31,6 @@ from ..review_queue import (
     claim_cutoff,
     claim_next,
     claim_visible_actions,
-    count_serveable,
     language_visible,
     live_claim,
     not_skipped,
@@ -178,7 +177,7 @@ async def claim_politician(
     db: Session = Depends(get_db_session),
     current_user: User = Depends(get_current_user),
 ):
-    """Return a review candidate, scheduling its enrichment when necessary.
+    """Return a review candidate and top up the shared queue in the background.
 
     When no actions are serveable, the returned politician has newly created
     processing sources. Its page displays source progress while extraction runs.
@@ -187,22 +186,18 @@ async def claim_politician(
     qid = await run_in_threadpool(
         claim_next, db, str(current_user.user_id), languages, country_filter
     )
-    if qid:
-        serveable = await run_in_threadpool(
-            count_serveable, db, languages, country_filter
+    if qid is None:
+        scheduled = await run_in_threadpool(
+            schedule_enrichment, db, languages, country_filter
         )
-        if serveable == 0:
-            asyncio.create_task(enrich_until_serveable(languages, country_filter))
-        return ClaimPoliticianResponse(wikidata_id=qid)
+        if scheduled is None:
+            return ClaimPoliticianResponse()
 
-    scheduled = await run_in_threadpool(
-        schedule_enrichment, db, languages, country_filter
-    )
-    if scheduled is None:
-        return ClaimPoliticianResponse()
+        asyncio.create_task(process_enrichment(scheduled))
+        qid = scheduled.wikidata_id
 
-    asyncio.create_task(process_enrichment(scheduled))
-    return ClaimPoliticianResponse(wikidata_id=scheduled.wikidata_id)
+    asyncio.create_task(enrich_until_serveable(languages, country_filter))
+    return ClaimPoliticianResponse(wikidata_id=qid)
 
 
 @router.get("/search", response_model=list[PoliticianResponse])

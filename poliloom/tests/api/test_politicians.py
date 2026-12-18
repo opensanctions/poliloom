@@ -1,12 +1,11 @@
 """Tests for the /politicians endpoints (claim/get/search)."""
 
 from datetime import UTC, datetime, timedelta
-from unittest.mock import ANY, Mock, patch
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
 
-from poliloom.api.politicians import claim_politician
 from poliloom.models import (
     Action,
     ActionClaim,
@@ -16,7 +15,6 @@ from poliloom.models import (
     Statement,
 )
 from poliloom.proposals import statement_fact
-from poliloom.scheduling import ScheduledEnrichment
 from poliloom.wikidata.date import WikidataDate
 
 from ..conftest import create_with_entity, make_terms
@@ -174,25 +172,51 @@ def politician_with_pending_actions(
 class TestClaimPoliticianEndpoint:
     """Test the POST /politicians/claim endpoint."""
 
-    def test_returns_next_politician_qid(
+    def test_claims_ready_politician_and_tops_up_queue(
         self, client, mock_auth, politician_with_pending_actions
     ):
-        """Test that endpoint returns the next politician with pending actions."""
-        response = client.post("/politicians/claim?languages=Q1860", headers=mock_auth)
+        with patch("poliloom.api.politicians.enrich_until_serveable") as top_up:
+            response = client.post(
+                "/politicians/claim?languages=Q1860", headers=mock_auth
+            )
 
         assert response.status_code == 200
-        data = response.json()
+        assert response.json() == {"wikidata_id": "Q123456"}
+        top_up.assert_awaited_once_with(["Q1860"], None)
 
-        assert data == {"wikidata_id": "Q123456"}
+    def test_empty_pool_enriches_current_politician_and_tops_up_queue(
+        self,
+        client,
+        mock_auth,
+        sample_politician,
+        sample_wikipedia_link,
+        sample_country,
+        create_citizenship,
+    ):
+        create_citizenship(sample_politician, sample_country)
+        with (
+            patch("poliloom.api.politicians.process_enrichment") as process,
+            patch("poliloom.api.politicians.enrich_until_serveable") as top_up,
+        ):
+            response = client.post(
+                "/politicians/claim?languages=Q1860&countries=Q30", headers=mock_auth
+            )
+
+        assert response.status_code == 200
+        assert response.json() == {"wikidata_id": sample_politician.wikidata_id}
+        process.assert_awaited_once()
+        assert process.await_args.args[0].politician_id == sample_politician.id
+        top_up.assert_awaited_once_with(["Q1860"], ["Q30"])
 
     def test_returns_null_when_no_politicians(self, client, mock_auth):
-        """Test that endpoint returns null when no politicians available."""
-        response = client.post("/politicians/claim?languages=Q1860", headers=mock_auth)
+        with patch("poliloom.api.politicians.enrich_until_serveable") as top_up:
+            response = client.post(
+                "/politicians/claim?languages=Q1860", headers=mock_auth
+            )
 
         assert response.status_code == 200
-        data = response.json()
-
-        assert data == {"wikidata_id": None}
+        assert response.json() == {"wikidata_id": None}
+        top_up.assert_not_called()
 
     def test_languages_are_required(self, client, mock_auth):
         response = client.post("/politicians/claim", headers=mock_auth)
@@ -243,75 +267,6 @@ class TestClaimPoliticianEndpoint:
         second = client.post("/politicians/claim?languages=Q1860", headers=mock_auth)
         assert first.json()["wikidata_id"] == "Q123456"
         assert second.json()["wikidata_id"] is None
-
-    @pytest.mark.asyncio
-    async def test_pool_hit_only_enriches_when_floor_is_empty(self):
-        user = Mock(user_id="user")
-        with (
-            patch("poliloom.api.politicians.claim_next", return_value="Q1"),
-            patch("poliloom.api.politicians.count_serveable", return_value=1),
-            patch("poliloom.api.politicians.asyncio.create_task") as create_task,
-        ):
-            response = await claim_politician(
-                languages=["Q1860"], countries=[], db=Mock(), current_user=user
-            )
-        assert response.wikidata_id == "Q1"
-        create_task.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_last_pool_candidate_starts_floor_prefetch(self):
-        user = Mock(user_id="user")
-        task = Mock()
-        with (
-            patch("poliloom.api.politicians.claim_next", return_value="Q1"),
-            patch("poliloom.api.politicians.count_serveable", return_value=0),
-            patch(
-                "poliloom.api.politicians.asyncio.create_task", return_value=task
-            ) as create_task,
-        ):
-            response = await claim_politician(
-                languages=["Q1860"], countries=["Q30"], db=Mock(), current_user=user
-            )
-            create_task.call_args.args[0].close()
-        assert response.wikidata_id == "Q1"
-        create_task.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_empty_pool_returns_politician_whose_sources_are_processing(self):
-        user = Mock(user_id="user")
-        scheduled = ScheduledEnrichment(
-            politician_id="p1", wikidata_id="Q2", source_ids=["s1", "s2"]
-        )
-        with (
-            patch("poliloom.api.politicians.claim_next", return_value=None),
-            patch(
-                "poliloom.api.politicians.schedule_enrichment", return_value=scheduled
-            ) as schedule,
-            patch("poliloom.api.politicians.asyncio.create_task") as create_task,
-        ):
-            response = await claim_politician(
-                languages=["Q1860"], countries=["Q30"], db=Mock(), current_user=user
-            )
-            for call in create_task.call_args_list:
-                call.args[0].close()
-
-        assert response.wikidata_id == "Q2"
-        schedule.assert_called_once_with(ANY, ["Q1860"], ["Q30"])
-        create_task.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_empty_pool_with_no_candidates_is_all_caught_up(self):
-        user = Mock(user_id="user")
-        with (
-            patch("poliloom.api.politicians.claim_next", return_value=None),
-            patch("poliloom.api.politicians.schedule_enrichment", return_value=None),
-            patch("poliloom.api.politicians.asyncio.create_task") as create_task,
-        ):
-            response = await claim_politician(
-                languages=["Q1860"], countries=[], db=Mock(), current_user=user
-            )
-        assert response.wikidata_id is None
-        create_task.assert_not_called()
 
 
 class TestGetPoliticianByQidEndpoint:
