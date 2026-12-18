@@ -12,6 +12,8 @@ from poliloom.models import (
     ActionSkip,
     Passage,
     Politician,
+    Source,
+    SourceStatus,
     Statement,
 )
 from poliloom.proposals import statement_fact
@@ -182,7 +184,7 @@ class TestClaimPoliticianEndpoint:
 
         assert response.status_code == 200
         assert response.json() == {"wikidata_id": "Q123456"}
-        top_up.assert_awaited_once_with("12345", ["Q1860"], None)
+        top_up.assert_awaited_once_with("12345", ["Q1860"], None, None)
 
     def test_empty_pool_enriches_current_politician_and_tops_up_queue(
         self,
@@ -194,19 +196,17 @@ class TestClaimPoliticianEndpoint:
         create_citizenship,
     ):
         create_citizenship(sample_politician, sample_country)
-        with (
-            patch("poliloom.api.politicians.process_enrichment") as process,
-            patch("poliloom.api.politicians.enrich_until_serveable") as top_up,
-        ):
+        with patch("poliloom.api.politicians.enrich_until_serveable") as top_up:
             response = client.post(
                 "/politicians/claim?languages=Q1860&countries=Q30", headers=mock_auth
             )
 
         assert response.status_code == 200
         assert response.json() == {"wikidata_id": sample_politician.wikidata_id}
-        process.assert_awaited_once()
-        assert process.await_args.args[0].politician_id == sample_politician.id
-        top_up.assert_awaited_once_with("12345", ["Q1860"], ["Q30"])
+        top_up.assert_awaited_once()
+        user, languages, countries, scheduled = top_up.await_args.args
+        assert (user, languages, countries) == ("12345", ["Q1860"], ["Q30"])
+        assert scheduled.politician_id == sample_politician.id
 
     def test_returns_null_when_no_politicians(self, client, mock_auth):
         with patch("poliloom.api.politicians.enrich_until_serveable") as top_up:
@@ -611,6 +611,34 @@ class TestGetPoliticianActions:
 
 class TestGetPoliticianSources:
     """Source filtering behavior retained by GET /politicians/{qid}."""
+
+    def test_only_page_visits_retry_interrupted_enrichment(
+        self, client, mock_auth, db_session, sample_politician, sample_wikipedia_link
+    ):
+        sample_politician.sources.append(
+            Source(
+                url=sample_wikipedia_link.url,
+                wikipedia_project_id=sample_wikipedia_link.wikipedia_project_id,
+                status=SourceStatus.ENRICHMENT_ERROR,
+            )
+        )
+        db_session.commit()
+        url = f"/politicians/{sample_politician.wikidata_id}?languages=Q1860"
+        with patch("poliloom.api.politicians.process_sources") as process:
+            refresh = client.get(f"{url}&enrich=false", headers=mock_auth)
+            process.assert_not_called()
+            (failed,) = refresh.json()["sources"]
+            assert failed["status"] == "enrichment_error"
+            assert "error" not in failed
+
+            visit = client.get(url, headers=mock_auth)
+            process.assert_awaited_once()
+            assert {s["status"] for s in visit.json()["sources"]} == {
+                "processing",
+                "enrichment_error",
+            }
+            client.get(url, headers=mock_auth)
+            process.assert_awaited_once()
 
     def test_sources_filtered_by_language(
         self,

@@ -13,7 +13,7 @@ from pydantic import (
     field_validator,
 )
 
-from ..models import WikidataEntity
+from ..models import SourceStatus, WikidataEntity
 
 
 class UUIDBaseModel(BaseModel):
@@ -33,8 +33,7 @@ class SourceResponse(UUIDBaseModel):
     url: str
     url_hash: str | None = None
     fetch_timestamp: datetime | None = None
-    status: str
-    error: str | None = None
+    status: SourceStatus
     http_status_code: int | None = None
     language_qids: list[str] = Field(
         default_factory=list,
@@ -48,15 +47,6 @@ class SourceResponse(UUIDBaseModel):
             return []
         if isinstance(v, list) and v and hasattr(v[0], "language_id"):
             return [link.language_id for link in v]
-        return v
-
-    @field_validator("status", "error", mode="before")
-    @classmethod
-    def coerce_enum_value(cls, v):
-        if v is None:
-            return None
-        if hasattr(v, "value"):
-            return v.value
         return v
 
 

@@ -13,7 +13,7 @@ from poliloom.archiving import FetchedPage
 from poliloom.editor import editor_agent
 from poliloom.enrichment import store_actions
 from poliloom.evidence import evidence_agent
-from poliloom.models import Action, Passage, Source, SourceError, SourceStatus
+from poliloom.models import Action, Passage, Source, SourceStatus
 from poliloom.proposals import action_group_key, action_key
 from poliloom.scheduling import process_sources
 
@@ -40,21 +40,18 @@ def test_exact_duplicate_ignored_but_new_evidence_is_reviewable(
             passages=list(passages),
         )
 
-    assert store_actions(db_session, sample_politician, [candidate(first, second)]) == 1
+    store_actions(db_session, sample_politician, [candidate(first, second)])
     original = db_session.query(Action).one()
     original.is_accepted = decision
     db_session.commit()
-    assert (
-        store_actions(
-            db_session,
-            sample_politician,
-            [
-                candidate(second, first, second),
-                candidate(first, second, third),
-                candidate(first, second, third),
-            ],
-        )
-        == 1
+    store_actions(
+        db_session,
+        sample_politician,
+        [
+            candidate(second, first, second),
+            candidate(first, second, third),
+            candidate(first, second, third),
+        ],
     )
     db_session.commit()
     new = db_session.query(Action).filter(Action.id != original.id).one()
@@ -120,19 +117,18 @@ async def test_batch_uses_all_passages_and_commits_actions_only_after_editor_suc
         ),
         editor_agent.override(model=FunctionModel(respond)),
     ):
-        count = await process_sources([failed_id, *ids], politician_id)
+        await process_sources([failed_id, *ids], politician_id)
     db_session.expire_all()
-    assert failed.status == SourceStatus.DONE
-    assert failed.error == SourceError.PIPELINE_ERROR
+    assert failed.status == SourceStatus.INTERNAL_ERROR
     assert len(prompts) == 1
     assert len(prompts[0]["evidence"]) == 3
     assert db_session.query(Passage).count() == 3
-    assert all(s.status == SourceStatus.DONE for s in sources)
+    expected = SourceStatus.ENRICHMENT_ERROR if fail else SourceStatus.DONE
+    assert all(s.status == expected for s in sources)
     actions = db_session.scalars(select(Action)).all()
-    assert all(s.error is None for s in sources)
     if fail:
-        assert count == 0 and not actions
+        assert not actions
     else:
-        assert count == len(actions) == 1
+        assert len(actions) == 1
         assert {p.source_id for p in actions[0].passages} == {sample_source.id, *ids}
         assert len(actions[0].references_to_add) == 3

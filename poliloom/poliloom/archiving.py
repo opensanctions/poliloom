@@ -6,7 +6,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from bs4 import BeautifulSoup
+from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import async_playwright
+from pydantic_ai import AgentRunError
 from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
@@ -19,7 +21,6 @@ from .models import (
     Passage,
     Politician,
     Source,
-    SourceError,
     SourceLanguage,
     SourceStatus,
 )
@@ -34,15 +35,9 @@ PAGE_FETCH_TIMEOUT_MS = 60000
 class PageFetchError(Exception):
     """Error fetching a web page."""
 
-    def __init__(
-        self,
-        message: str,
-        http_status_code: int | None = None,
-        error_type: str | None = None,
-    ):
+    def __init__(self, message: str, http_status_code: int | None = None):
         super().__init__(message)
         self.http_status_code = http_status_code
-        self.error_type = error_type
 
 
 @dataclass
@@ -66,77 +61,31 @@ def convert_mhtml_to_html(mhtml_content: str | None) -> str | None:
 
 
 async def fetch_page(url: str) -> FetchedPage:
-    """Fetch a web page and return its content as MHTML and HTML.
-
-    Connects to the Playwright browser server at PLAYWRIGHT_WS_ENDPOINT to
-    render the page fully (including JavaScript) and captures a complete MHTML
-    snapshot.
-
-    Args:
-        url: The URL to fetch
-
-    Returns:
-        FetchedPage with mhtml and html content
-
-    Raises:
-        PageFetchError: If the page cannot be fetched (timeout, network error, HTTP error)
-    """
-    from playwright.async_api import (
-        Error as PlaywrightError,
-    )
-    from playwright.async_api import (
-        TimeoutError as PlaywrightTimeoutError,
-    )
-
-    async with async_playwright() as p:
-        browser = await p.chromium.connect(os.environ["PLAYWRIGHT_WS_ENDPOINT"])
+    """Keep navigation failures distinct from faults in the browser service."""
+    async with (
+        async_playwright() as p,
+        await p.chromium.connect(os.environ["PLAYWRIGHT_WS_ENDPOINT"]) as browser,
+    ):
         context = await browser.new_context(user_agent=USER_AGENT)
         page = await context.new_page()
-
         try:
             response = await page.goto(
-                url,
-                wait_until="load",
-                timeout=PAGE_FETCH_TIMEOUT_MS,
+                url, wait_until="load", timeout=PAGE_FETCH_TIMEOUT_MS
             )
+        except PlaywrightError as exc:
+            if not browser.is_connected():
+                raise
+            raise PageFetchError(str(exc)) from exc
 
-            if not response:
-                raise PageFetchError(
-                    f"No response received: {url}",
-                    error_type="NO_RESPONSE",
-                )
+        if response is None:
+            raise PageFetchError(f"No response received: {url}")
+        if not response.ok:
+            raise PageFetchError(f"HTTP {response.status}: {url}", response.status)
 
-            if not response.ok:
-                raise PageFetchError(
-                    f"HTTP {response.status} for {url}",
-                    http_status_code=response.status,
-                    error_type="FETCH_ERROR",
-                )
-
-            # Capture MHTML using CDP
-            cdp_session = await context.new_cdp_session(page)
-            mhtml_result = await cdp_session.send(
-                "Page.captureSnapshot", {"format": "mhtml"}
-            )
-            mhtml_content = mhtml_result.get("data")
-
-            # Convert MHTML to HTML
-            html_content = convert_mhtml_to_html(mhtml_content)
-
-            return FetchedPage(mhtml=mhtml_content, html=html_content)
-
-        except PlaywrightTimeoutError:
-            raise PageFetchError(
-                f"Timeout after {PAGE_FETCH_TIMEOUT_MS}ms: {url}",
-                error_type="TIMEOUT",
-            )
-        except PlaywrightError as e:
-            raise PageFetchError(
-                f"Browser error for {url}: {e}",
-                error_type="BROWSER_ERROR",
-            )
-        finally:
-            await browser.close()
+        cdp_session = await context.new_cdp_session(page)
+        snapshot = await cdp_session.send("Page.captureSnapshot", {"format": "mhtml"})
+        mhtml = snapshot["data"]
+        return FetchedPage(mhtml=mhtml, html=convert_mhtml_to_html(mhtml))
 
 
 # --- Archived content storage ---
@@ -278,7 +227,7 @@ def _detect_source_language(source: Source, html: str, db: Session) -> None:
     )
 
 
-async def extract_source(db: Session, source: Source, politician: Politician) -> int:
+async def extract_source(db: Session, source: Source, politician: Politician) -> None:
     """Archive and store passages. Sources with new evidence await the editor."""
     try:
         # Fetch & archive
@@ -313,60 +262,39 @@ async def extract_source(db: Session, source: Source, politician: Politician) ->
         name = politician.wikidata_entity.resolved_label or politician.wikidata_id
         db.commit()
 
-        # Read content and extract text
-        html_content = read_archived_content(path_root, "html")
-        if not html_content:
-            source.status = SourceStatus.DONE
-            source.error = SourceError.INVALID_CONTENT
-            db.commit()
-            return 0
-        soup = BeautifulSoup(html_content, "html.parser")
-        text = soup.get_text(separator=" ")
-        content = " ".join(text.split())
-        if not content.strip():
-            source.status = SourceStatus.DONE
-            source.error = SourceError.INVALID_CONTENT
-            db.commit()
-            return 0
-
-        quotations = await extract_evidence(content, name)
-        count = 0
-        if quotations:
-            ids = db.scalars(
-                insert(Passage)
-                .values(
-                    [
-                        {
-                            "politician_id": politician_id,
-                            "source_id": source_id,
-                            "quotation": q,
-                        }
-                        for q in quotations
-                    ]
-                )
-                .on_conflict_do_nothing()
-                .returning(Passage.id)
+        html = read_archived_content(path_root, "html") if fetched.html else None
+        content = (
+            " ".join(BeautifulSoup(html, "html.parser").get_text(" ").split())
+            if html
+            else ""
+        )
+        if not content:
+            source.status = SourceStatus.INVALID_CONTENT
+        elif quotations := await extract_evidence(content, name):
+            db.execute(
+                insert(Passage).on_conflict_do_nothing(),
+                [
+                    {
+                        "politician_id": politician_id,
+                        "source_id": source_id,
+                        "quotation": q,
+                    }
+                    for q in quotations
+                ],
             )
-            count = len(ids.all())
-        if not count:
+        else:
             source.status = SourceStatus.DONE
-        db.commit()
-        return count
-
-    except PageFetchError as e:
+    except PageFetchError as exc:
+        logger.warning("Fetch error for source %s: %s", source.id, exc)
+        source.status = SourceStatus.FETCH_ERROR
+        source.http_status_code = exc.http_status_code
+    except Exception as exc:
         db.rollback()
-        logger.error(f"Fetch error for source {source.id}: {e}")
-        source.status = SourceStatus.DONE
-        source.error = SourceError(e.error_type)
-        if e.http_status_code is not None:
-            source.http_status_code = e.http_status_code
-        db.commit()
-        return 0
-    except Exception:
-        # An extraction failure must not cancel the rest of the batch.
-        db.rollback()
-        logger.exception("Pipeline error for source %s", source.id)
-        source.status = SourceStatus.DONE
-        source.error = SourceError.PIPELINE_ERROR
-        db.commit()
-        return 0
+        logger.exception("Processing failed for source %s", source.id)
+        if isinstance(exc, PlaywrightError):
+            source.status = SourceStatus.BROWSER_ERROR
+        elif isinstance(exc, AgentRunError):
+            source.status = SourceStatus.ENRICHMENT_ERROR
+        else:
+            source.status = SourceStatus.INTERNAL_ERROR
+    db.commit()

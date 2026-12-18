@@ -11,9 +11,8 @@ from .models import Action, ActionEvidence, Passage, Politician
 from .proposals import action_key, validate_proposal
 
 
-def store_actions(db: Session, politician: Politician, actions: list[Action]) -> int:
+def store_actions(db: Session, politician: Politician, actions: list[Action]) -> None:
     """Keep a change with different evidence separate, even after a decision."""
-    count = 0
     for action in actions:
         if action.politician_id != politician.id or any(
             p.politician_id != politician.id for p in action.passages
@@ -43,11 +42,9 @@ def store_actions(db: Session, politician: Politician, actions: list[Action]) ->
             insert(ActionEvidence),
             [{"action_id": action_id, "passage_id": pid} for pid in passage_ids],
         )
-        count += 1
-    return count
 
 
-async def enrich_politician(db: Session, politician_id: UUID) -> int:
+async def enrich_politician(db: Session, politician_id: UUID) -> None:
     politician = db.get_one(Politician, politician_id)
     passages = list(
         db.scalars(
@@ -58,4 +55,4 @@ async def enrich_politician(db: Session, politician_id: UUID) -> int:
         )
     )
     actions = await edit(db, politician, passages)
-    return store_actions(db, politician, actions)
+    store_actions(db, politician, actions)

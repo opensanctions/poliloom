@@ -70,22 +70,16 @@ class SourceLanguage(Base, TimestampMixin):
     language_entity = relationship("WikidataEntity")
 
 
-class SourceError(str, Enum):
-    """Error type for a source that failed processing."""
-
-    FETCH_ERROR = "FETCH_ERROR"
-    TIMEOUT = "TIMEOUT"
-    NO_RESPONSE = "NO_RESPONSE"
-    BROWSER_ERROR = "BROWSER_ERROR"
-    INVALID_CONTENT = "INVALID_CONTENT"
-    PIPELINE_ERROR = "PIPELINE_ERROR"
-
-
 class SourceStatus(str, Enum):
-    """Status of a source through the processing pipeline."""
+    """One attempt: processing, success, or a terminal failure."""
 
     PROCESSING = "processing"
     DONE = "done"
+    FETCH_ERROR = "fetch_error"
+    INVALID_CONTENT = "invalid_content"
+    BROWSER_ERROR = "browser_error"
+    ENRICHMENT_ERROR = "enrichment_error"
+    INTERNAL_ERROR = "internal_error"
 
 
 class Source(Base, TimestampMixin):
@@ -120,14 +114,10 @@ class Source(Base, TimestampMixin):
         nullable=False,
         server_default="PROCESSING",
     )
-    error = Column(
-        SQLEnum(SourceError, name="sourceerror"),
-        nullable=True,
-    )
     http_status_code = Column(Integer, nullable=True)
     __table_args__ = (
         CheckConstraint(
-            "(error = 'FETCH_ERROR') = (http_status_code IS NOT NULL)",
+            "http_status_code IS NULL OR status = 'FETCH_ERROR'",
             name="ck_sources_http_status_code_requires_fetch_error",
         ),
     )
@@ -259,7 +249,6 @@ def _broadcast_source_status(session, flush_context):
                 politician_ids=[str(pol.id) for pol in obj.politicians],
                 source_id=str(obj.id),
                 status=obj.status.value,
-                error=obj.error.value if obj.error else None,
                 http_status_code=obj.http_status_code,
             ),
             session,

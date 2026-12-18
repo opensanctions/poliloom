@@ -13,7 +13,7 @@ from ..enrichment_queue import (
     get_enrichment_cooldown_days,
 )
 from ..models import Action, Politician
-from ..models.source import PoliticianSource, Source
+from ..models.source import PoliticianSource, Source, SourceStatus
 from ..models.statement import Statement, active_citizenship_conditions
 from ..models.wikidata import WikidataEntity
 from .auth import User, get_current_user
@@ -166,6 +166,7 @@ async def get_stats(
         .where(
             PoliticianSource.politician_id == Politician.id,
             Source.fetch_timestamp >= cooldown_cutoff,
+            Source.status == SourceStatus.DONE,
         )
     )
 

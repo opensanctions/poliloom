@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from fastapi.concurrency import run_in_threadpool
+from pydantic_ai import AgentRunError
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
@@ -17,12 +18,9 @@ from .enrichment_queue import (
     MAX_ENRICHMENT_SOURCES,
     create_enrichment_sources,
     enrichment_candidates_query,
+    enrichment_interrupted,
 )
-from .models import (
-    Politician,
-    Source,
-    SourceStatus,
-)
+from .models import Politician, Source, SourceStatus
 from .review_queue import review_candidates_query
 
 logger = logging.getLogger(__name__)
@@ -90,73 +88,74 @@ def schedule_enrichment(
         return None
 
 
-async def _extract_source(source_id: UUID, politician_id: UUID) -> int:
-    with Session(get_engine()) as db:
-        source = db.get_one(Source, source_id)
-        politician = db.get_one(Politician, politician_id)
-        return await extract_source(db, source, politician)
-
-
-async def process_sources(source_ids: list[UUID], politician_id: UUID) -> int:
-    """Capture a batch concurrently, then run one editor on all available evidence."""
-    # A CSV or multilingual Wikipedia batch can contain many pages. Bound
-    # concurrent browsers and extraction requests for this politician.
+async def process_sources(source_ids: list[UUID], politician_id: UUID) -> bool:
+    """Finish the whole batch. Return whether it is safe to schedule more work."""
     slots = asyncio.Semaphore(MAX_ENRICHMENT_SOURCES)
 
-    async def extract(source_id: UUID) -> int:
+    async def extract(source_id: UUID) -> None:
         async with slots:
-            return await _extract_source(source_id, politician_id)
+            with Session(get_engine()) as db:
+                source = db.get_one(Source, source_id)
+                politician = db.get_one(Politician, politician_id)
+                await extract_source(db, source, politician)
 
-    counts = await asyncio.gather(*(extract(sid) for sid in source_ids))
-    ready = [sid for sid, count in zip(source_ids, counts, strict=True) if count]
-    if not ready:
-        return 0
+    await asyncio.gather(*(extract(sid) for sid in source_ids))
 
     with Session(get_engine()) as db:
+        # Only sources with new passages are still processing. A failed sibling
+        # stops the next batch, not the editor for successfully extracted pages.
+        results = db.execute(
+            select(Source, enrichment_interrupted())
+            .where(Source.id.in_(source_ids))
+            .options(selectinload(Source.politicians))
+        ).all()
+        ready = [
+            source for source, _ in results if source.status == SourceStatus.PROCESSING
+        ]
+        uninterrupted = not any(interrupted for _, interrupted in results)
+        if not ready:
+            return uninterrupted
+
         try:
-            count = await enrich_politician(db, politician_id)
-        except Exception:
+            await enrich_politician(db, politician_id)
+            status = SourceStatus.DONE
+        except Exception as exc:
             db.rollback()
             logger.exception("Editor failed for politician %s", politician_id)
-            count = 0
+            status = (
+                SourceStatus.ENRICHMENT_ERROR
+                if isinstance(exc, AgentRunError)
+                else SourceStatus.INTERNAL_ERROR
+            )
+            uninterrupted = False
 
-        # A failed edit doesn't invalidate archived sources or their passages.
-        # Emit DONE only once any new actions will also be visible to SSE clients.
-        sources = db.scalars(
-            select(Source)
-            .where(Source.id.in_(ready))
-            .options(selectinload(Source.politicians))
-        )
-        for source in sources:
-            source.status = SourceStatus.DONE
+        # Publish terminal states in the same commit as any new actions.
+        for source in ready:
+            source.status = status
         db.commit()
-        return count
-
-
-async def process_enrichment(scheduled: ScheduledEnrichment) -> None:
-    await process_sources(scheduled.source_ids, scheduled.politician_id)
-
-
-def _schedule_unless_serveable(
-    user_id: str, languages: list[str], countries: list[str] | None
-) -> ScheduledEnrichment | None:
-    with Session(get_engine()) as db:
-        candidates = review_candidates_query(user_id, languages, countries)
-        if db.scalar(select(candidates.exists())):
-            return None
-        return schedule_enrichment(db, languages, countries)
+        return uninterrupted
 
 
 async def enrich_until_serveable(
     user_id: str,
     languages: list[str],
     countries: list[str] | None = None,
+    initial: ScheduledEnrichment | None = None,
 ) -> None:
-    """Top up the shared queue until this reviewer can claim a politician."""
-    while True:
-        scheduled = await run_in_threadpool(
-            _schedule_unless_serveable, user_id, languages, countries
-        )
-        if scheduled is None:
+    """Finish any requested politician before topping up the shared queue."""
+
+    def schedule_next() -> ScheduledEnrichment | None:
+        with Session(get_engine()) as db:
+            candidates = review_candidates_query(user_id, languages, countries)
+            if initial:
+                # The page may not have claimed the just-produced actions yet.
+                candidates = candidates.where(Politician.id != initial.politician_id)
+            if db.scalar(select(candidates.exists())):
+                return None
+            return schedule_enrichment(db, languages, countries)
+
+    scheduled = initial or await run_in_threadpool(schedule_next)
+    while scheduled:
+        if not await process_sources(scheduled.source_ids, scheduled.politician_id):
             return
-        await process_enrichment(scheduled)
+        scheduled = await run_in_threadpool(schedule_next)

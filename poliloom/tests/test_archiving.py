@@ -20,7 +20,6 @@ from poliloom.models import (
     Action,
     Passage,
     Source,
-    SourceError,
     SourceStatus,
 )
 
@@ -36,7 +35,8 @@ def playwright_goto():
         new_page=AsyncMock(return_value=Mock(goto=goto)),
         new_cdp_session=AsyncMock(return_value=cdp_session),
     )
-    browser = Mock(new_context=AsyncMock(return_value=context), close=AsyncMock())
+    browser = MagicMock(new_context=AsyncMock(return_value=context))
+    browser.__aenter__.return_value = browser
     playwright = Mock(chromium=Mock(connect=AsyncMock(return_value=browser)))
     manager = MagicMock()
     manager.__aenter__.return_value = playwright
@@ -58,47 +58,27 @@ class TestFetchPage:
             mhtml="<mhtml>content</mhtml>", html="<html>converted</html>"
         )
 
-    @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        ("outcome", "message", "error_type", "http_status_code"),
+        ("outcome", "code"),
         [
-            pytest.param(
-                Mock(ok=False, status=404),
-                "HTTP 404",
-                "FETCH_ERROR",
-                404,
-                id="http_error",
-            ),
-            pytest.param(None, "No response", "NO_RESPONSE", None, id="no_response"),
-            pytest.param(
-                PlaywrightTimeoutError("Timed out"),
-                "Timeout",
-                "TIMEOUT",
-                None,
-                id="timeout",
-            ),
-            pytest.param(
-                PlaywrightError("Browser crashed"),
-                "Browser error",
-                "BROWSER_ERROR",
-                None,
-                id="browser_error",
-            ),
+            (Mock(ok=False, status=404), 404),
+            (None, None),
+            (PlaywrightTimeoutError("Timed out"), None),
+            (PlaywrightError("Host unreachable"), None),
         ],
     )
-    async def test_fetch_page_error(
-        self, playwright_goto, outcome, message, error_type, http_status_code
+    async def test_navigation_failure_is_a_fetch_error(
+        self, playwright_goto, outcome, code
     ):
         if isinstance(outcome, PlaywrightError):
             playwright_goto.side_effect = outcome
         else:
             playwright_goto.return_value = outcome
 
-        with pytest.raises(PageFetchError, match=message) as exc:
+        with pytest.raises(PageFetchError) as exc:
             await fetch_page("https://example.com/page")
 
-        assert exc.value.error_type == error_type
-        assert exc.value.http_status_code == http_status_code
+        assert exc.value.http_status_code == code
 
 
 class TestExtractPermanentUrl:
@@ -275,8 +255,7 @@ class TestExtractSource:
             await self._process_html(
                 "<p>Born 1970</p>", db_session, source, sample_politician
             )
-        assert source.status == SourceStatus.DONE
-        assert source.error == SourceError.PIPELINE_ERROR
+        assert source.status == SourceStatus.ENRICHMENT_ERROR
         assert db_session.query(Passage).all() == []
 
     @pytest.mark.asyncio
@@ -379,32 +358,15 @@ class TestExtractSource:
 
         mock_fetch.assert_awaited_once_with(source.url)
         assert source.status == SourceStatus.DONE
-        assert source.error is None
 
-    @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        ("error", "expected_error", "expected_http_status_code"),
+        ("error", "status", "http_status_code"),
         [
-            (
-                PageFetchError(
-                    "HTTP 404", http_status_code=404, error_type="FETCH_ERROR"
-                ),
-                SourceError.FETCH_ERROR,
-                404,
-            ),
-            (
-                PageFetchError("Timeout", error_type="TIMEOUT"),
-                SourceError.TIMEOUT,
-                None,
-            ),
-            (
-                PageFetchError("No response", error_type="NO_RESPONSE"),
-                SourceError.NO_RESPONSE,
-                None,
-            ),
-            (RuntimeError("unexpected crash"), SourceError.PIPELINE_ERROR, None),
+            (PageFetchError("HTTP 404", 404), SourceStatus.FETCH_ERROR, 404),
+            (PageFetchError("Timeout"), SourceStatus.FETCH_ERROR, None),
+            (PlaywrightError("Browser disconnected"), SourceStatus.BROWSER_ERROR, None),
+            (RuntimeError("unexpected crash"), SourceStatus.INTERNAL_ERROR, None),
         ],
-        ids=["fetch_error", "timeout", "no_response", "pipeline_error"],
     )
     async def test_processing_error_is_persisted(
         self,
@@ -412,64 +374,22 @@ class TestExtractSource:
         sample_politician,
         source,
         error,
-        expected_error,
-        expected_http_status_code,
+        status,
+        http_status_code,
     ):
-        with patch("poliloom.archiving.fetch_page", AsyncMock(side_effect=error)):
-            count = await extract_source(db_session, source, sample_politician)
+        with patch("poliloom.archiving.fetch_page", side_effect=error):
+            await extract_source(db_session, source, sample_politician)
 
-        assert count == 0
         db_session.refresh(source)
-        assert source.status == SourceStatus.DONE
-        assert source.error == expected_error
-        assert source.http_status_code == expected_http_status_code
+        assert source.status == status
+        assert source.http_status_code == http_status_code
 
-    @pytest.mark.asyncio
-    @patch("poliloom.archiving.read_archived_content", return_value=None)
-    @patch("poliloom.archiving.save_archived_content")
-    @patch(
-        "poliloom.archiving.fetch_page",
-        new_callable=AsyncMock,
-        return_value=FETCHED_PAGE,
-    )
-    async def test_no_html_content_sets_invalid_content(
-        self,
-        mock_fetch,
-        mock_save,
-        mock_read,
-        db_session,
-        sample_politician,
-        source,
+    @pytest.mark.parametrize("html", [None, "<html><body>   </body></html>"])
+    async def test_unreadable_page_is_invalid_content(
+        self, db_session, sample_politician, source, html
     ):
-        await extract_source(db_session, source, sample_politician)
-
-        assert source.status == SourceStatus.DONE
-        assert source.error == SourceError.INVALID_CONTENT
-
-    @pytest.mark.asyncio
-    @patch(
-        "poliloom.archiving.read_archived_content",
-        return_value="<html><body>   </body></html>",
-    )
-    @patch("poliloom.archiving.save_archived_content")
-    @patch(
-        "poliloom.archiving.fetch_page",
-        new_callable=AsyncMock,
-        return_value=FETCHED_PAGE,
-    )
-    async def test_empty_text_sets_invalid_content(
-        self,
-        mock_fetch,
-        mock_save,
-        mock_read,
-        db_session,
-        sample_politician,
-        source,
-    ):
-        await extract_source(db_session, source, sample_politician)
-
-        assert source.status == SourceStatus.DONE
-        assert source.error == SourceError.INVALID_CONTENT
+        await self._process_html(html, db_session, source, sample_politician)
+        assert source.status == SourceStatus.INVALID_CONTENT
 
     @pytest.mark.asyncio
     @patch("poliloom.archiving.read_archived_content", return_value=VALID_HTML)

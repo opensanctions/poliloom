@@ -39,7 +39,6 @@ from ..review_queue import (
 )
 from ..scheduling import (
     enrich_until_serveable,
-    process_enrichment,
     process_sources,
     schedule_enrichment,
 )
@@ -185,6 +184,7 @@ async def claim_politician(
     user_id = str(current_user.user_id)
     country_filter = countries or None
     qid = await run_in_threadpool(claim_next, db, user_id, languages, country_filter)
+    scheduled = None
     if qid is None:
         scheduled = await run_in_threadpool(
             schedule_enrichment, db, languages, country_filter
@@ -192,10 +192,11 @@ async def claim_politician(
         if scheduled is None:
             return ClaimPoliticianResponse()
 
-        asyncio.create_task(process_enrichment(scheduled))
         qid = scheduled.wikidata_id
 
-    asyncio.create_task(enrich_until_serveable(user_id, languages, country_filter))
+    asyncio.create_task(
+        enrich_until_serveable(user_id, languages, country_filter, scheduled)
+    )
     return ClaimPoliticianResponse(wikidata_id=qid)
 
 
@@ -265,6 +266,9 @@ async def get_politician(
         ...,
         description="Filter actions by language QIDs",
     ),
+    enrich: bool = Query(
+        True, description="Schedule eligible Wikipedia sources on page visits"
+    ),
     db: Session = Depends(get_db_session),
     current_user: User = Depends(get_current_user),
 ):
@@ -319,7 +323,9 @@ async def get_politician(
         raise HTTPException(status_code=404, detail="Politician not found")
 
     claim_visible_actions(db, user_id, politician, languages)
-    new_sources = create_enrichment_sources(politician, db, languages=languages)
+    new_sources = (
+        create_enrichment_sources(politician, db, languages=languages) if enrich else []
+    )
 
     response = build_politician_response(
         politician, _load_value_entities(db, [politician])
@@ -485,6 +491,6 @@ async def create_source(
     return SourceResponse(
         id=source.id,
         url=source.url,
-        status=source.status.value,
+        status=source.status,
         language_qids=[],
     )

@@ -105,7 +105,6 @@ class TestSSEIntegration:
                 "politician_ids": [],
                 "source_id": "a",
                 "status": "processing",
-                "error": None,
                 "http_status_code": None,
             } in payloads
             assert {
@@ -113,7 +112,6 @@ class TestSSEIntegration:
                 "politician_ids": ["pol-1"],
                 "source_id": "src-1",
                 "status": "done",
-                "error": None,
                 "http_status_code": None,
             } in payloads
             assert {"type": "decision_count", "total": 3} in payloads

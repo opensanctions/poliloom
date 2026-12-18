@@ -8,6 +8,7 @@ from poliloom.models import (
     Country,
     Politician,
     Source,
+    SourceStatus,
     Statement,
 )
 
@@ -72,6 +73,7 @@ def create_enrichment_source(db_session, politician, *, fetch_timestamp):
         url=f"https://example.com/{politician.wikidata_id}",
         url_hash=f"hash-{politician.wikidata_id}-{fetch_timestamp.date()}",
         fetch_timestamp=fetch_timestamp,
+        status=SourceStatus.DONE,
     )
     db_session.add(source)
     db_session.flush()
@@ -348,6 +350,21 @@ class TestStatsCountryCoverage:
         coverage = response.json()["country_coverage"]
         assert len(coverage) == 1
         assert coverage[0]["total_count"] == 1
+        assert coverage[0]["enriched_count"] == 0
+
+    def test_coverage_excludes_incomplete_attempts(
+        self, client, mock_auth, db_session, sample_politician
+    ):
+        for status in (
+            SourceStatus.PROCESSING,
+            SourceStatus.ENRICHMENT_ERROR,
+            SourceStatus.FETCH_ERROR,
+        ):
+            sample_politician.sources.append(
+                Source(url="https://example.com", status=status)
+            )
+        db_session.commit()
+        coverage = client.get("/stats", headers=mock_auth).json()["country_coverage"]
         assert coverage[0]["enriched_count"] == 0
 
     def test_coverage_enriched_recent_source(self, client, db_session, mock_auth):

@@ -15,7 +15,6 @@ from poliloom.models import (
     Politician,
     RelationType,
     Source,
-    SourceError,
     SourceStatus,
     Statement,
     WikidataRelation,
@@ -216,16 +215,16 @@ class TestEnrichmentCandidatesQuery:
 
         assert len(result) == 0
 
-    @pytest.mark.parametrize("error", [None, SourceError.NO_RESPONSE])
+    @pytest.mark.parametrize("status", [SourceStatus.DONE, SourceStatus.FETCH_ERROR])
     def test_query_includes_link_with_aged_out_source(
-        self, db_session, sample_politician, sample_wikipedia_link, error
+        self, db_session, sample_politician, sample_wikipedia_link, status
     ):
         """Aged-out snapshots, including failed ones, become candidates again."""
         source = Source(
             url=sample_wikipedia_link.url,
             wikipedia_project_id=sample_wikipedia_link.wikipedia_project_id,
             fetch_timestamp=get_enrichment_cooldown_cutoff() - timedelta(seconds=1),
-            error=error,
+            status=status,
         )
         source.politicians.append(sample_politician)
         db_session.add(source)
@@ -237,24 +236,43 @@ class TestEnrichmentCandidatesQuery:
 
         assert [politician.id for politician in result] == [sample_politician.id]
 
-    @pytest.mark.parametrize("status", [SourceStatus.DONE, SourceStatus.PROCESSING])
-    def test_query_excludes_link_with_recent_source(
-        self, db_session, sample_politician, sample_wikipedia_link, status
+    @pytest.mark.parametrize(
+        ("status", "http_code", "eligible"),
+        [
+            (SourceStatus.PROCESSING, None, False),
+            (SourceStatus.DONE, None, False),
+            (SourceStatus.INVALID_CONTENT, None, False),
+            (SourceStatus.FETCH_ERROR, None, False),
+            (SourceStatus.FETCH_ERROR, 404, False),
+            (SourceStatus.FETCH_ERROR, 408, True),
+            (SourceStatus.FETCH_ERROR, 429, True),
+            (SourceStatus.FETCH_ERROR, 503, True),
+            (SourceStatus.BROWSER_ERROR, None, True),
+            (SourceStatus.ENRICHMENT_ERROR, None, True),
+            (SourceStatus.INTERNAL_ERROR, None, True),
+        ],
+    )
+    def test_only_interruptions_allow_another_attempt_during_cooldown(
+        self,
+        db_session,
+        sample_politician,
+        sample_wikipedia_link,
+        status,
+        http_code,
+        eligible,
     ):
-        """Recent snapshots block candidates regardless of their processing status."""
-        source = Source(
-            url=sample_wikipedia_link.url,
-            wikipedia_project_id=sample_wikipedia_link.wikipedia_project_id,
-            fetch_timestamp=datetime.now(UTC),
-            status=status,
+        sample_politician.sources.append(
+            Source(
+                url=sample_wikipedia_link.url,
+                wikipedia_project_id=sample_wikipedia_link.wikipedia_project_id,
+                status=status,
+                http_status_code=http_code,
+            )
         )
-        source.politicians.append(sample_politician)
-        db_session.add(source)
         db_session.flush()
 
         assert (
-            db_session.execute(enrichment_candidates_query(["Q1860"])).scalars().all()
-            == []
+            bool(db_session.scalar(enrichment_candidates_query(["Q1860"]))) is eligible
         )
 
     def test_fresh_source_for_another_politician_does_not_block(
@@ -459,7 +477,7 @@ class TestCreateEnrichmentSources:
             url=sample_wikipedia_link.url,
             wikipedia_project_id=sample_wikipedia_link.wikipedia_project_id,
             fetch_timestamp=get_enrichment_cooldown_cutoff() - timedelta(seconds=1),
-            error=SourceError.NO_RESPONSE,
+            status=SourceStatus.FETCH_ERROR,
         )
         old_source.politicians.append(sample_politician)
         db_session.add(old_source)
@@ -476,5 +494,5 @@ class TestCreateEnrichmentSources:
         assert sources[0].id != old_source_id
         old_source = db_session.get(Source, old_source_id)
         assert old_source.fetch_timestamp == old_fetch_timestamp
-        assert old_source.error == SourceError.NO_RESPONSE
+        assert old_source.status == SourceStatus.FETCH_ERROR
         assert len(sample_politician.sources) == 2

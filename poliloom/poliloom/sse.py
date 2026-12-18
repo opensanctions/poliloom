@@ -30,7 +30,6 @@ class SourceStatusEvent(Event):
     politician_ids: list[str] = field(default_factory=list)
     source_id: str = ""
     status: str = ""
-    error: str | None = None
     http_status_code: int | None = None
 
 

@@ -86,12 +86,25 @@ uv run poliloom import-politicians --file ./dump.json
 
 ### Extract politician data
 
-Enrichment is demand-driven. After each successful `POST /politicians/claim`,
-background enrichment runs until the reviewer can claim another politician
-with their filters or no candidates remain. Skipped actions don't count for
-that reviewer. Enriched work stays in the shared queue, unreserved. Each
-(politician, Wikipedia project) gets a fresh snapshot after
-`ENRICHMENT_COOLDOWN_DAYS` (default 365).
+Enrichment is demand-driven. `POST /politicians/claim` finishes any enrichment
+needed for the current politician in the background, then tops up the shared
+queue until the reviewer can claim another politician or no candidates remain.
+Skipped actions don't count for that reviewer. New work stays unreserved.
+Visiting a politician also schedules eligible Wikipedia sources. Automatic
+refreshes use `GET /politicians/{qid}?enrich=false` to avoid starting more work.
+
+Each source attempt starts as `processing`. Its final status determines what
+happens next:
+
+- `done` means success, even if there were no proposed changes. Only successful
+  attempts count toward enrichment coverage.
+- `invalid_content` and ordinary `fetch_error` results skip that page. Like
+  successful attempts, they block another snapshot for that politician and
+  Wikipedia project for `ENRICHMENT_COOLDOWN_DAYS` (default 365).
+- `browser_error`, `enrichment_error`, `internal_error`, and `fetch_error` with
+  HTTP 408, 429 or 5xx interrupt the top-up after the current batch. They don't
+  start a cooldown. A later request can fetch a fresh snapshot; there is no
+  scheduled retry.
 
 Enrichment uses two Pydantic AI agents. Set `OPENAI_API_KEY` for the default
 model, `openai-responses:gpt-6-luna`.

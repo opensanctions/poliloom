@@ -29,7 +29,6 @@ from .politician import (
 from .source import (
     PoliticianSource,
     Source,
-    SourceError,
     SourceLanguage,
     SourceStatus,
 )
@@ -76,7 +75,6 @@ __all__ = [
     "RelationType",
     # Sources
     "Source",
-    "SourceError",
     "SourceLanguage",
     "SourceStatus",
     "Statement",
