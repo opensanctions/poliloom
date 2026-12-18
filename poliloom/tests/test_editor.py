@@ -17,8 +17,11 @@ from poliloom.models import (
     Location,
     Passage,
     Position,
+    RelationType,
     Source,
+    SourceLanguage,
     Statement,
+    WikidataRelation,
 )
 from poliloom.wikidata.date import WikidataDate
 
@@ -170,10 +173,17 @@ async def test_cross_source_refinements_preserve_the_fact_and_skip_existing_refe
         prompt = json.loads(
             next(p.content for p in parts if isinstance(p, UserPromptPart))
         )
-        assert prompt["politician"]["name"] == "Test Politician"
+        assert prompt["politician"] == politician.wikidata_id
+        assert prompt["entities"][politician.wikidata_id] == {
+            "labels": ["Test Politician"],
+            "aliases": ["John Doe", "Test Person"],
+        }
         assert list(prompt["statements"]) == ["S1"]
         snapshot = prompt["statements"]["S1"]
-        assert snapshot["value"] == f"Test Position ({sample_position.wikidata_id})"
+        assert snapshot["value"] == sample_position.wikidata_id
+        assert prompt["entities"][sample_position.wikidata_id]["labels"] == [
+            "Test Position"
+        ]
         assert [q["value"] for q in snapshot["qualifiers"]] == ["2004", "2"]
         assert snapshot["references"][0][0]["value"] == agency.source.url
         assert [group["passages"] for group in prompt["evidence"]] == [
@@ -220,6 +230,85 @@ async def test_cross_source_refinements_preserve_the_fact_and_skip_existing_refe
     ]
     assert target.document == original
     assert db_session.scalars(select(Action)).all() == []
+
+
+async def test_statement_and_search_share_multilingual_entities_one_level_deep(
+    db_session,
+    sample_politician,
+    sample_position,
+    sample_location,
+    sample_germany_country,
+    sample_german_language,
+    sample_wikipedia_project,
+    monkeypatch,
+):
+    place = sample_location.wikidata_id
+    country = sample_germany_country.wikidata_id
+    wiki = sample_wikipedia_project.wikidata_id
+    location = sample_location.wikidata_entity
+    location.labels = {"mul": "Cologne", "en": "Cologne", "de": "Köln", "it": "Colonia"}
+    location.aliases = {"de": ["Köln", "Kölle"], "it": ["Colonia Agrippina"]}
+    location.descriptions = {"de": "Stadt", "en": "city", "it": "città"}
+    parent = sample_germany_country.wikidata_entity
+    parent.labels = {"fr": "Allemagne", "es": "Alemania"}
+    parent.aliases = {"de": ["BRD", "BRD"]}
+    parent.descriptions = {"fr": "pays", "es": "país"}
+    for child, target in [(place, country), (country, wiki)]:
+        db_session.add(
+            WikidataRelation(
+                child_entity_id=child,
+                parent_entity_id=target,
+                relation_type=RelationType.PART_OF,
+                statement_id=f"{child}$part",
+            )
+        )
+    passage = _passage(db_session, sample_politician, "Geboren in Köln.")
+    db_session.add(
+        SourceLanguage(
+            source_id=passage.source_id, language_id=sample_german_language.wikidata_id
+        )
+    )
+    _statement(
+        db_session,
+        sample_politician,
+        _snak("P39", sample_position.wikidata_id),
+        qualifiers=[_snak("P768", place)],
+        references=[{"parts": [_snak("P143", wiki)]}],
+    )
+    monkeypatch.setattr(Location, "find_similar", lambda query, limit: [place])
+    expected = {
+        place: {
+            "labels": ["Cologne", "Köln"],
+            "aliases": ["Kölle"],
+            "descriptions": ["Stadt", "city"],
+            "relations": {"part of": [country]},
+        },
+        country: {
+            "labels": ["Alemania", "Allemagne"],
+            "aliases": ["BRD"],
+            "descriptions": ["pays", "país"],
+        },
+    }
+
+    def first(parts):
+        prompt = json.loads(
+            next(p.content for p in parts if isinstance(p, UserPromptPart))
+        )
+        statement = prompt["statements"]["S1"]
+        assert statement["qualifiers"][0]["value"] == place
+        assert statement["references"][0][0]["value"] == wiki
+        assert prompt["entities"][wiki]["labels"] == ["English Wikipedia"]
+        for qid, item in expected.items():
+            assert prompt["entities"][qid] == item
+        return [ToolCallPart("search_locations", {"query": "Köln"})]
+
+    def searched(parts):
+        result = next(p.content for p in parts if isinstance(p, ToolReturnPart))
+        assert result == {"results": [place], "entities": expected}
+        return _output({"type": "add_birthplace", "location": country, "evidence": [1]})
+
+    with _script(first, searched, _expect_retry("returned by its search tool")):
+        assert await edit(db_session, sample_politician, [passage]) == []
 
 
 @pytest.mark.parametrize(
@@ -301,14 +390,11 @@ async def test_only_candidates_seen_for_the_right_type_can_be_used(
 
     def searched(parts):
         (result,) = [p for p in parts if isinstance(p, ToolReturnPart)]
-        assert result.content == [
-            {
-                "id": qid,
-                "type": entity_type.__name__,
-                "label": label,
-                "description": "Distinguishing description",
-            }
-        ]
+        assert result.content["results"] == [qid]
+        assert list(result.content["entities"]) == [qid]
+        item = result.content["entities"][qid]
+        assert item["labels"] == [label]
+        assert item["descriptions"] == ["Distinguishing description"]
         return _output({"type": other_type, other_arg: qid, "evidence": [1]})
 
     with _script(

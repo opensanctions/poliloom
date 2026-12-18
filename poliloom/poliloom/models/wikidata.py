@@ -1,6 +1,5 @@
 """Wikidata entity models for hierarchy and relationship tracking."""
 
-from collections import defaultdict
 from datetime import UTC, datetime
 from typing import ClassVar
 
@@ -58,67 +57,6 @@ class WikidataEntityMixin:
     @declared_attr
     def wikidata_entity(cls):
         return relationship("WikidataEntity", lazy="joined")
-
-    @property
-    def description(self) -> str:
-        """Build rich description from WikidataRelations dynamically.
-
-        Resolves the entity's own description and its relation parents' names
-        from the language-keyed term maps.
-
-        Returns:
-            Rich description string built from relations
-        """
-
-        if not self.wikidata_entity:
-            return ""
-
-        # Use preloaded relations instead of querying database
-        relations = self.wikidata_entity.parent_relations
-
-        # Group relations by type using defaultdict
-        relations_by_type = defaultdict(list)
-        for relation in relations:
-            parent = relation.parent_entity
-            parent_label = parent.resolved_label if parent else None
-            if parent_label:
-                relations_by_type[relation.relation_type].append(parent_label)
-
-        description_parts = []
-
-        # Add Wikidata description if available
-        entity_description = resolve_label(self.wikidata_entity.descriptions)
-        if entity_description:
-            description_parts.append(entity_description)
-
-        # Build description based on available relations
-        if relations_by_type[RelationType.INSTANCE_OF]:
-            instances = relations_by_type[RelationType.INSTANCE_OF]
-            description_parts.append(", ".join(instances))
-
-        if relations_by_type[RelationType.SUBCLASS_OF]:
-            subclasses = relations_by_type[RelationType.SUBCLASS_OF]
-            description_parts.append(f"subclass of {', '.join(subclasses)}")
-
-        if relations_by_type[RelationType.PART_OF]:
-            parts = relations_by_type[RelationType.PART_OF]
-            description_parts.append(f"part of {', '.join(parts)}")
-
-        if relations_by_type[RelationType.APPLIES_TO_JURISDICTION]:
-            jurisdictions = relations_by_type[RelationType.APPLIES_TO_JURISDICTION]
-            description_parts.append(
-                f"applies to jurisdiction {', '.join(jurisdictions)}"
-            )
-
-        if relations_by_type[RelationType.LOCATED_IN]:
-            locations = relations_by_type[RelationType.LOCATED_IN]
-            description_parts.append(f"located in {', '.join(locations)}")
-
-        if relations_by_type[RelationType.COUNTRY]:
-            countries = relations_by_type[RelationType.COUNTRY]
-            description_parts.append(f"country {', '.join(countries)}")
-
-        return ", ".join(description_parts) if description_parts else ""
 
     @classmethod
     def find_similar(
