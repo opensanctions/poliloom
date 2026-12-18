@@ -7,6 +7,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    SmallInteger,
     String,
     select,
     text,
@@ -44,6 +45,14 @@ class Politician(
         index=True,
     )
     wikidata_id_numeric = Column(Integer, nullable=True, index=True)
+
+    # Maintained by PostgreSQL when statements change.
+    completeness_score = Column(SmallInteger, nullable=False, server_default="0")
+    __table_args__ = (
+        Index(
+            "idx_politicians_enrichment", completeness_score, wikidata_id_numeric.desc()
+        ),
+    )
 
     @classmethod
     def query_base(cls):

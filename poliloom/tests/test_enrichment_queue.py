@@ -1,8 +1,10 @@
 """Tests for enrichment candidate selection and source creation."""
 
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import pytest
+from sqlalchemy import select
 
 from poliloom.enrichment_queue import (
     create_enrichment_sources,
@@ -15,11 +17,90 @@ from poliloom.models import (
     Source,
     SourceError,
     SourceStatus,
+    Statement,
     WikidataRelation,
     WikipediaLink,
 )
 
 from .conftest import create_with_entity, make_terms
+from .test_actions import date_fact, time_value
+
+
+def _entity_fact(property_id, entity):
+    return {
+        "property": {"id": property_id, "data_type": "wikibase-item"},
+        "value": {"type": "value", "content": entity.wikidata_id},
+    }
+
+
+def _add_statement(db_session, politician, fact):
+    statement = Statement(
+        politician_id=politician.id,
+        document={
+            "id": f"{politician.wikidata_id}${uuid4()}",
+            "rank": "normal",
+            **fact,
+        },
+    )
+    db_session.add(statement)
+    return statement
+
+
+def _completeness_score(db_session, politician):
+    return db_session.scalar(
+        select(Politician.completeness_score).where(Politician.id == politician.id)
+    )
+
+
+class TestPoliticianCompletenessScore:
+    def test_weights_each_statement_category_once(
+        self,
+        db_session,
+        sample_politician,
+        sample_position,
+        sample_country,
+        sample_location,
+    ):
+        assert _completeness_score(db_session, sample_politician) == 0
+        for fact, score in [
+            (_entity_fact("P39", sample_position), 4),
+            (date_fact("1960-05-01"), 7),
+            (_entity_fact("P27", sample_country), 9),
+            (_entity_fact("P19", sample_location), 10),
+            (date_fact("2020-05-01", "P570"), 10),
+        ]:
+            _add_statement(db_session, sample_politician, fact)
+            _add_statement(db_session, sample_politician, fact)
+            assert _completeness_score(db_session, sample_politician) == score
+
+    def test_counts_real_start_or_end_times_once_and_tracks_changes(
+        self, db_session, sample_politician, sample_position
+    ):
+        unknown = [{"property": {"id": "P580"}, "value": {"type": "somevalue"}}]
+        start = {"property": {"id": "P580"}, "value": time_value("2000-01-01")}
+        end = {"property": {"id": "P582"}, "value": time_value("2005-01-01")}
+        position = _entity_fact("P39", sample_position)
+        first = _add_statement(db_session, sample_politician, position)
+        second = _add_statement(
+            db_session, sample_politician, {**position, "qualifiers": unknown}
+        )
+        assert _completeness_score(db_session, sample_politician) == 4
+
+        for qualifiers in ([start], [start, end], [end]):
+            second.document = {**second.document, "qualifiers": qualifiers}
+            assert _completeness_score(db_session, sample_politician) == 6
+
+        first.document = {**first.document, "qualifiers": [start]}
+        assert _completeness_score(db_session, sample_politician) == 6
+
+        db_session.delete(first)
+        assert _completeness_score(db_session, sample_politician) == 6
+
+        second.document = {**second.document, "qualifiers": unknown}
+        assert _completeness_score(db_session, sample_politician) == 4
+
+        db_session.delete(second)
+        assert _completeness_score(db_session, sample_politician) == 0
 
 
 class TestEnrichmentSourceSelection:
@@ -93,6 +174,37 @@ class TestEnrichmentCandidatesQuery:
 
         assert len(result) == 1
         assert result[0].id == sample_politician.id
+
+    def test_query_prefers_lower_completeness_even_with_lower_qid(
+        self,
+        db_session,
+        sample_politician,
+        sample_wikipedia_link,
+        sample_wikipedia_project,
+        sample_country,
+        sample_germany_country,
+        create_citizenship,
+        create_wikipedia_link,
+    ):
+        sample_politician.wikidata_id_numeric = 123456
+        more_complete = create_with_entity(
+            Politician, db_session, "Q234567", make_terms("More Complete")
+        )
+        more_complete.wikidata_id_numeric = 234567
+        db_session.flush()
+        create_wikipedia_link(more_complete, sample_wikipedia_project)
+
+        # Two citizenships are worth less than one birth date.
+        create_citizenship(sample_politician, sample_country)
+        create_citizenship(sample_politician, sample_germany_country)
+        _add_statement(db_session, more_complete, date_fact("1960-05-01"))
+
+        result = db_session.scalars(enrichment_candidates_query(["Q1860"])).all()
+
+        assert [politician.id for politician in result] == [
+            sample_politician.id,
+            more_complete.id,
+        ]
 
     def test_query_excludes_politicians_without_wikipedia_links(
         self, db_session, sample_politician

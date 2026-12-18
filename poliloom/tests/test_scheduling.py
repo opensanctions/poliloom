@@ -46,7 +46,7 @@ class TestScheduleEnrichment:
         pages = db_session.query(Source).filter(Source.id.in_(result.source_ids)).all()
         assert all(p.status == SourceStatus.PROCESSING for p in pages)
 
-    def test_prefers_politician_with_full_language_coverage(
+    def test_breaks_completeness_ties_by_numeric_qid_not_article_count(
         self,
         db_session,
         sample_politician,
@@ -54,26 +54,26 @@ class TestScheduleEnrichment:
         sample_german_wikipedia_project,
         create_wikipedia_link,
     ):
+        sample_politician.wikidata_id_numeric = 123456
         create_wikipedia_link(sample_politician, sample_wikipedia_project)
         create_wikipedia_link(sample_politician, sample_german_wikipedia_project)
+        # Q1000000 sorts higher numerically but lower lexicographically than Q123456.
         english_only = create_with_entity(
-            Politician, db_session, "Q999999999", make_terms("English Only")
+            Politician, db_session, "Q1000000", make_terms("English Only")
         )
+        english_only.wikidata_id_numeric = 1000000
         db_session.flush()
         create_wikipedia_link(english_only, sample_wikipedia_project)
-        db_session.flush()
 
         result = schedule_enrichment(db_session, ["Q1860", "Q188"])
 
         assert result is not None
-        assert result.wikidata_id == sample_politician.wikidata_id
-        sources = (
-            db_session.query(Source).filter(Source.id.in_(result.source_ids)).all()
+        assert result.wikidata_id == english_only.wikidata_id
+        (source_id,) = result.source_ids
+        assert (
+            db_session.get_one(Source, source_id).wikipedia_project_id
+            == sample_wikipedia_project.wikidata_id
         )
-        assert {source.wikipedia_project_id for source in sources} == {
-            sample_wikipedia_project.wikidata_id,
-            sample_german_wikipedia_project.wikidata_id,
-        }
 
     def test_returns_none_when_no_wikipedia_links(self, db_session, sample_politician):
         assert schedule_enrichment(db_session, ["Q1860"]) is None

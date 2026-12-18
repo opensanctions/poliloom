@@ -7,6 +7,10 @@ from unittest.mock import AsyncMock, patch
 from unittest.mock import Mock as SyncMock
 
 import pytest
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from pydantic_ai import ModelResponse, TextPart
 from pydantic_ai.models import override_allow_model_requests
 from pydantic_ai.models.function import FunctionModel
@@ -117,6 +121,9 @@ def setup_test_database():
     # Create triggers once for all tests
     create_timestamp_triggers(engine)
     create_import_tracking_triggers(engine)
+    scripts = ScriptDirectory.from_config(Config("alembic.ini"))
+    with engine.begin() as conn, Operations.context(MigrationContext.configure(conn)):
+        scripts.get_revision("c44115367a72").module.create_score_triggers()
 
     yield engine
 

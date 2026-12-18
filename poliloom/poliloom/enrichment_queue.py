@@ -3,10 +3,11 @@
 import os
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, exists, func, select
+from sqlalchemy import any_, exists, func, select
 from sqlalchemy.orm import Session
 
 from .models.base import RelationType
+from .models.entities import WikipediaProject
 from .models.politician import Politician, WikipediaLink
 from .models.source import PoliticianSource, Source
 from .models.statement import Statement, active_citizenship_conditions
@@ -25,15 +26,8 @@ def get_enrichment_cooldown_cutoff() -> datetime:
     return datetime.now(UTC) - timedelta(days=get_enrichment_cooldown_days())
 
 
-def _politicians_with_citizenship(countries):
-    """Select politicians with a live citizenship in ``countries``."""
-    return select(Statement.politician_id).where(
-        *active_citizenship_conditions(Statement, countries=countries)
-    )
-
-
 def _eligible_links_query(languages: list[str]):
-    """Select fresh Wikipedia link/language pairs in the requested languages."""
+    """Select eligible Wikipedia links in the requested languages."""
     recent_source = exists(
         select(1)
         .select_from(PoliticianSource)
@@ -44,20 +38,23 @@ def _eligible_links_query(languages: list[str]):
             Source.fetch_timestamp >= get_enrichment_cooldown_cutoff(),
         )
     )
-    return (
-        select(
-            WikipediaLink,
-            WikidataRelation.parent_entity_id.label("language_id"),
-        )
-        .join(
-            WikidataRelation,
-            and_(
-                WikidataRelation.child_entity_id == WikipediaLink.wikipedia_project_id,
-                WikidataRelation.relation_type == RelationType.LANGUAGE_OF_WORK,
-                WikidataRelation.parent_entity_id.in_(languages),
-            ),
-        )
-        .where(~recent_source)
+    matching_language = select(WikidataRelation.child_entity_id).where(
+        WikidataRelation.relation_type == RelationType.LANGUAGE_OF_WORK,
+        WikidataRelation.parent_entity_id.in_(languages),
+    )
+    # Resolve the small set of matching projects once, so PostgreSQL can walk
+    # the ranking index and stop at the first politician with an eligible link.
+    projects = (
+        select(WikipediaProject.wikidata_id)
+        .where(WikipediaProject.wikidata_id.in_(matching_language))
+        .cte("projects")
+    )
+    project_ids = select(projects.c.wikidata_id)
+    return select(WikipediaLink).where(
+        project_ids.exists(),
+        WikipediaLink.wikipedia_project_id
+        == any_(func.array(project_ids.scalar_subquery())),
+        ~recent_source,
     )
 
 
@@ -71,9 +68,7 @@ def create_enrichment_sources(
     """
     links = db.scalars(
         _eligible_links_query(languages)
-        .with_only_columns(WikipediaLink)
         .where(WikipediaLink.politician_id == politician.id)
-        .distinct()
         .order_by(WikipediaLink.wikipedia_project_id)
         .limit(MAX_ENRICHMENT_SOURCES)
     ).all()
@@ -91,44 +86,20 @@ def enrichment_candidates_query(
     languages: list[str],
     countries: list[str] | None = None,
 ):
-    """
-    Build a query for politicians that should be enriched.
-
-    A candidate has at least one eligible link in a requested language.
-    Candidates are ordered by distinct requested-language coverage, then by
-    descending Wikidata QID. A source snapshot newer than the cooldown window
-    makes its politician/project pair ineligible. Re-enrichment creates a new
-    snapshot; old snapshots are never mutated, and failed snapshots become
-    eligible again after the window.
-
-    Args:
-        languages: Language QIDs to enrich
-        countries: Optional list of country QIDs to filter by
-
-    Returns:
-        SQLAlchemy select statement for Politician entities
-    """
-    eligible_links = (
-        _eligible_links_query(languages)
-        .with_only_columns(
-            WikipediaLink.politician_id,
-            WikidataRelation.parent_entity_id.label("language_id"),
-        )
-        .subquery()
-    )
-    language_coverage = func.count(eligible_links.c.language_id.distinct())
-    coverage = (
-        select(eligible_links.c.politician_id, language_coverage.label("coverage"))
-        .select_from(eligible_links)
-        .group_by(eligible_links.c.politician_id)
-        .subquery()
+    """Rank the least complete politicians first, using languages only for eligibility."""
+    eligible = _eligible_links_query(languages).where(
+        WikipediaLink.politician_id == Politician.id
     )
     query = (
         Politician.query_base()
-        .join(coverage, coverage.c.politician_id == Politician.id)
-        .where(Politician.wikidata_id.isnot(None))
-        .order_by(coverage.c.coverage.desc(), Politician.wikidata_id_numeric.desc())
+        .where(Politician.wikidata_id.isnot(None), eligible.exists())
+        .order_by(Politician.completeness_score, Politician.wikidata_id_numeric.desc())
     )
     if countries:
-        query = query.where(Politician.id.in_(_politicians_with_citizenship(countries)))
+        citizens = select(Statement.politician_id).where(
+            *active_citizenship_conditions(Statement, countries=countries)
+        )
+        query = query.where(
+            Politician.id == any_(func.array(citizens.scalar_subquery()))
+        )
     return query
