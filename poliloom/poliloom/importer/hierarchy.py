@@ -1,301 +1,90 @@
-"""Wikidata hierarchy importing functions for positions and locations."""
+"""Import the Wikidata hierarchy before classifying supporting entities."""
 
 import logging
-import multiprocessing as mp
-from itertools import islice
+from collections.abc import Iterator
+from functools import partial
+from itertools import batched
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import dump_reader
-from ..database import create_engine, get_engine
+from ..database import get_engine
+from ..dump_reader import parallel_scan
 from ..models import WikidataEntity, WikidataRelation
 from ..wikidata.entity_processor import WikidataEntityProcessor
+from . import worker_engine
 
 logger = logging.getLogger(__name__)
 
-# Progress reporting frequency for chunk processing
-PROGRESS_REPORT_FREQUENCY = 50000
 
-# Global for workers - set in parent before fork, shared via copy-on-write
-shared_target_qids: frozenset[str] | None = None
-
-
-def _process_first_pass_chunk(
-    dump_file_path: str,
-    start_byte: int,
-    end_byte: int,
-    worker_id: int,
-) -> tuple[set[str], int]:
-    """
-    First pass: Collect all parent IDs from relations.
-    Returns:
-        - Set of all parent IDs from all relation types
-        - Total entity count
-    """
-    all_parent_ids = set()  # All parent IDs from all relations
-    entity_count = 0
-
-    try:
-        for entity in dump_reader.read_chunk_entities(
-            dump_file_path, start_byte, end_byte
-        ):
-            entity: WikidataEntityProcessor
-            entity_count += 1
-
-            # Progress reporting for large chunks
-            if entity_count % PROGRESS_REPORT_FREQUENCY == 0:
-                logger.info(
-                    f"First pass - Worker {worker_id}: processed {entity_count} entities"
-                )
-
-            entity_id = entity.get_wikidata_id()
-            if not entity_id:
-                continue
-
-            # Collect parent IDs from all tracked relations
-            parent_ids = entity.collect_parent_ids()
-            all_parent_ids.update(parent_ids)
-
-    except Exception as e:
-        logger.error(f"First pass - Worker {worker_id}: error during processing: {e}")
-        raise
-
-    logger.info(
-        f"First pass - Worker {worker_id}: processed {entity_count} entities, "
-        f"found {len(all_parent_ids)} unique parent IDs"
-    )
-
-    return all_parent_ids, entity_count
+def _collect_parents(entities: Iterator[WikidataEntityProcessor]) -> set[str]:
+    parents = set()
+    for entity in entities:
+        if entity.get_wikidata_id():
+            parents.update(entity.collect_parent_ids())
+    return parents
 
 
-def _process_second_pass_chunk(
-    dump_file_path: str,
-    start_byte: int,
-    end_byte: int,
-    worker_id: int,
-    batch_size: int = 1000,
-) -> int:
-    """
-    Second pass: Process entities that are in the target set.
-    Updates term maps and inserts all relations.
-    """
-    # Create a fresh engine for this worker process
-    engine = create_engine(pool_size=2, max_overflow=3)
+def _prepare_targets(dump_file_path: str) -> frozenset[str]:
+    """Create missing parents before any worker inserts relations to them."""
+    parents = set()
+    for ids in parallel_scan(dump_file_path, _collect_parents):
+        parents.update(ids)
+    logger.info("Found %d unique parent IDs", len(parents))
 
-    # Collect data for batch insertion
-    wikidata_entities = []  # For WikidataEntity updates
-    wikidata_relations = []  # For WikidataRelation insertion
-    entity_count = 0
-    processed_count = 0
-
-    try:
-        for entity in dump_reader.read_chunk_entities(
-            dump_file_path, start_byte, end_byte
-        ):
-            entity: WikidataEntityProcessor
-            entity_count += 1
-
-            # Progress reporting for large chunks
-            if entity_count % PROGRESS_REPORT_FREQUENCY == 0:
-                logger.info(
-                    f"Second pass - Worker {worker_id}: processed {entity_count} entities"
-                )
-
-            entity_id = entity.get_wikidata_id()
-            if not entity_id or entity_id not in shared_target_qids:
-                continue
-
-            processed_count += 1
-
-            # Extract terms for update
-            wikidata_entities.append(
-                {
-                    "wikidata_id": entity_id,
-                    **entity.get_terms(),
-                }
-            )
-
-            # Extract all relations
-            relations = entity.extract_all_relations()
-            wikidata_relations.extend(relations)
-
-            # Process batches when they reach the batch size
-            if len(wikidata_entities) >= batch_size:
-                with Session(engine) as session:
-                    WikidataEntity.upsert_batch(session, wikidata_entities)
-                    session.commit()
-                    logger.debug(
-                        f"Worker {worker_id}: inserted batch of {len(wikidata_entities)} WikidataEntity records"
-                    )
-                wikidata_entities = []
-
-            if len(wikidata_relations) >= batch_size:
-                with Session(engine) as session:
-                    WikidataRelation.upsert_batch(session, wikidata_relations)
-                    session.commit()
-                    logger.debug(
-                        f"Worker {worker_id}: inserted batch of {len(wikidata_relations)} WikidataRelation records"
-                    )
-                wikidata_relations = []
-
-    except Exception as e:
-        logger.error(f"Second pass - Worker {worker_id}: error during processing: {e}")
-        raise
-
-    # Process remaining batches
-    if wikidata_entities:
-        with Session(engine) as session:
-            WikidataEntity.upsert_batch(session, wikidata_entities)
-            session.commit()
-    if wikidata_relations:
-        with Session(engine) as session:
-            WikidataRelation.upsert_batch(session, wikidata_relations)
-            session.commit()
-
-    logger.info(
-        f"Second pass - Worker {worker_id}: processed {entity_count} entities, "
-        f"updated {processed_count} target entities"
-    )
-
-    return processed_count
-
-
-def import_hierarchy_trees(
-    dump_file_path: str,
-    batch_size: int = 1000,
-) -> None:
-    """
-    Import hierarchy trees for positions and locations from Wikidata dump.
-
-    Uses a two-pass approach:
-    1. First pass: Collect all parent IDs and entities with P279 relations
-    2. Second pass: Process all collected entities - update term maps and insert relations
-
-    Args:
-        dump_file_path: Path to the Wikidata JSON dump file
-        batch_size: Number of entities to process in each database batch
-    """
-    logger.info(f"Importing hierarchy trees from dump file: {dump_file_path}")
-
-    num_workers = mp.cpu_count()
-    logger.info(f"Using {num_workers} parallel workers")
-
-    # Split file into chunks for parallel processing
-    chunks = dump_reader.calculate_file_chunks(dump_file_path)
-    logger.info(f"Processing {len(chunks)} file chunks")
-
-    # ========== FIRST PASS: Collect parent IDs ==========
-    logger.info("Starting first pass: collecting parent IDs...")
-
-    pool = None
-    try:
-        pool = mp.Pool(processes=num_workers)
-
-        async_result = pool.starmap_async(
-            _process_first_pass_chunk,
-            [(dump_file_path, start, end, i) for i, (start, end) in enumerate(chunks)],
-        )
-
-        first_pass_results = async_result.get()
-        del async_result
-
-    except KeyboardInterrupt:
-        logger.info("Received interrupt signal, cleaning up workers...")
-        if pool:
-            pool.terminate()
-            try:
-                pool.join()
-            except (OSError, ValueError) as e:
-                logger.warning(f"Failed to join worker pool cleanly: {e}")
-        raise KeyboardInterrupt("Hierarchy import interrupted by user")
-    finally:
-        if pool:
-            pool.close()
-            pool.join()
-
-    # Merge first pass results
-    logger.info("Merging first pass results...")
-    all_parent_ids = set()  # All parent IDs
-    total_entities = 0
-
-    for chunk_parent_ids, chunk_count in first_pass_results:
-        total_entities += chunk_count
-        all_parent_ids.update(chunk_parent_ids)
-    if first_pass_results:
-        del chunk_parent_ids
-    del first_pass_results
-
-    logger.info(f"First pass complete: Processed {total_entities} entities")
-    logger.info(f"Found {len(all_parent_ids)} unique parent IDs")
-
-    # Get existing QIDs from database
-    logger.info("Loading existing QIDs from database...")
     with Session(get_engine()) as session:
-        existing_qids = set(session.scalars(select(WikidataEntity.wikidata_id)))
-        logger.info(f"Found {len(existing_qids)} existing entities in database")
+        existing = frozenset(session.scalars(select(WikidataEntity.wikidata_id)))
+        parents.difference_update(existing)
+        logger.info("Inserting %d new parent entities", len(parents))
+        for batch in batched(parents, 10_000):
+            WikidataEntity.upsert_batch(
+                session, [{"wikidata_id": qid} for qid in batch]
+            )
+            session.commit()
 
-    # Combine all target QIDs for second pass
-    target_qids = all_parent_ids | existing_qids
-    logger.info(f"Total target entities for second pass: {len(target_qids)}")
+    # Refresh existing entities even if they are no longer parents.
+    return existing | parents
 
-    # Insert initial WikidataEntity records for new parent entities
-    # (without terms, will be updated in second pass)
-    new_entities = all_parent_ids - existing_qids
-    if new_entities:
-        logger.info(f"Inserting {len(new_entities)} new WikidataEntity records...")
-        new_entity_iter = iter(new_entities)
 
-        batch_size_inserts = 10000
-        batch_number = 0
-        while batch := [
-            {"wikidata_id": qid} for qid in islice(new_entity_iter, batch_size_inserts)
-        ]:
-            with Session(get_engine()) as session:
-                WikidataEntity.upsert_batch(session, batch)
-                session.commit()
-            batch_number += 1
-            logger.info(f"Inserted batch {batch_number} ({len(batch)} records)")
-        del new_entity_iter
+def _update_hierarchy(
+    entities: Iterator[WikidataEntityProcessor],
+    *,
+    targets: frozenset[str],
+    batch_size: int,
+) -> int:
+    terms = []
+    relations = []
+    processed = 0
 
-    del all_parent_ids, existing_qids, new_entities
+    def flush(model, rows):
+        if rows:
+            with Session(worker_engine()) as session, session.begin():
+                model.upsert_batch(session, rows)
+            rows.clear()
 
-    # ========== SECOND PASS: Update names and insert relations ==========
-    logger.info("Starting second pass: updating terms and inserting relations...")
+    for entity in entities:
+        qid = entity.get_wikidata_id()
+        if not qid or qid not in targets:
+            continue
+        processed += 1
+        terms.append({"wikidata_id": qid, **entity.get_terms()})
+        relations.extend(entity.extract_all_relations())
+        if len(terms) >= batch_size:
+            flush(WikidataEntity, terms)
+        if len(relations) >= batch_size:
+            flush(WikidataRelation, relations)
 
-    # Set global BEFORE creating Pool so workers inherit via fork copy-on-write
-    global shared_target_qids
-    shared_target_qids = frozenset(target_qids)
-    del target_qids
+    flush(WikidataEntity, terms)
+    flush(WikidataRelation, relations)
+    return processed
 
-    pool = None
-    try:
-        pool = mp.Pool(processes=num_workers)
 
-        async_result = pool.starmap_async(
-            _process_second_pass_chunk,
-            [
-                (dump_file_path, start, end, i, batch_size)
-                for i, (start, end) in enumerate(chunks)
-            ],
-        )
-
-        second_pass_results = async_result.get()
-
-    except KeyboardInterrupt:
-        logger.info("Received interrupt signal, cleaning up workers...")
-        if pool:
-            pool.terminate()
-            try:
-                pool.join()
-            except (OSError, ValueError) as e:
-                logger.warning(f"Failed to join worker pool cleanly: {e}")
-        raise KeyboardInterrupt("Hierarchy import interrupted by user")
-    finally:
-        if pool:
-            pool.close()
-            pool.join()
-
-    # Summarize second pass results
-    total_processed = sum(second_pass_results)
-    logger.info(f"Second pass complete: Processed {total_processed} target entities")
+def import_hierarchy_trees(dump_file_path: str, batch_size: int = 1000) -> None:
+    logger.info("First pass: collecting parent IDs")
+    targets = _prepare_targets(dump_file_path)
+    logger.info(
+        "Second pass: updating terms and relations for %d targets", len(targets)
+    )
+    process = partial(_update_hierarchy, targets=targets, batch_size=batch_size)
+    processed = sum(parallel_scan(dump_file_path, process))
+    logger.info("Updated %d target entities", processed)

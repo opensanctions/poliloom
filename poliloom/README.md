@@ -71,7 +71,14 @@ Meilisearch version.
 
 ### Import Wikidata
 
-PoliLoom uses a three-pass strategy to process the Wikidata dump:
+Run the three import stages in order, using the same extracted file throughout.
+Hierarchy scans the dump twice: first to identify parent QIDs, then to refresh
+entities and relations. Supporting entities and politicians each scan it once.
+Workers take the next available 8 GiB range and stream complete lines; ranges
+are independent of the database batch size.
+
+If a scan fails, earlier batches may already be committed. Fix the problem and
+rerun that stage and any subsequent stages before garbage collection.
 
 ```bash
 # Download and extract (one-time, ~100GB download → ~2TB extracted)

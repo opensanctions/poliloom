@@ -1,14 +1,15 @@
 """Wikidata politician importing functions."""
 
 import logging
-import multiprocessing as mp
+from collections.abc import Iterator
+from functools import partial
 from itertools import batched
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import dump_reader
-from ..database import create_engine, get_engine
+from ..database import get_engine
+from ..dump_reader import parallel_scan
 from ..models import (
     Country,
     Location,
@@ -22,20 +23,11 @@ from ..models import (
 )
 from ..wikidata.entity_processor import WikidataEntityProcessor
 from ..wikidata.rest import action_api_statement_to_rest
+from . import worker_engine
 
 logger = logging.getLogger(__name__)
 
-# Progress reporting frequency for chunk processing
-PROGRESS_REPORT_FREQUENCY = 50000
 DEPENDENT_UPSERT_CHUNK_SIZE = 5000
-
-# Worker config - set in parent process before fork, shared via copy-on-write
-shared_position_qids: frozenset[str] | None = None
-shared_location_qids: frozenset[str] | None = None
-shared_country_qids: frozenset[str] | None = None
-shared_wikipedia_projects: dict[str, str] | None = (
-    None  # Maps official_website prefix to wikidata_id
-)
 
 
 def _is_politician(
@@ -160,174 +152,133 @@ def _insert_politicians_batch(politicians: list[dict], session: Session) -> None
 
 
 def _process_politicians_chunk(
-    dump_file_path: str,
-    start_byte: int,
-    end_byte: int,
-    worker_id: int,
+    entities: Iterator[WikidataEntityProcessor],
+    *,
+    position_qids: frozenset[str],
+    location_qids: frozenset[str],
+    country_qids: frozenset[str],
+    wikipedia_projects: dict[str, str],
     batch_size: int,
-) -> tuple[int, int]:
-    """
-    Process a specific byte range of the dump file for politician extraction.
-
-    Each worker independently reads and parses its assigned chunk.
-    Returns entity counts found in this chunk.
-    """
-    # Create fresh connections for this worker process
-    engine = create_engine(pool_size=2, max_overflow=3)
-
+) -> int:
     politicians = []
     politician_count = 0
-    entity_count = 0
-    try:
-        for entity in dump_reader.read_chunk_entities(
-            dump_file_path, start_byte, end_byte
-        ):
-            entity: WikidataEntityProcessor
-            entity_count += 1
+    for entity in entities:
+        entity_id = entity.get_wikidata_id()
+        if not entity_id:
+            continue
 
-            # Progress reporting for large chunks
-            if entity_count % PROGRESS_REPORT_FREQUENCY == 0:
-                logger.info(f"Worker {worker_id}: processed {entity_count} entities")
+        # Check if it's a politician and should be imported
+        if _is_politician(entity, position_qids) and _should_import_politician(entity):
+            # Build complete politician dict with all relationships
+            wikidata_id = entity.get_wikidata_id()
+            # Extract numeric ID from QID (strip 'Q' prefix)
+            wikidata_id_numeric = None
+            if wikidata_id and wikidata_id.startswith("Q"):
+                try:
+                    wikidata_id_numeric = int(wikidata_id[1:])
+                except ValueError:
+                    pass
 
-            entity_id = entity.get_wikidata_id()
-            if not entity_id:
-                continue
+            politician_data = {
+                "wikidata_id": wikidata_id,
+                "wikidata_id_numeric": wikidata_id_numeric,
+                "terms": entity.get_terms(),
+                "statements": [],
+                "wikipedia_links": [],
+            }
 
-            # Check if it's a politician and should be imported
-            if _is_politician(
-                entity, shared_position_qids
-            ) and _should_import_politician(entity):
-                # Build complete politician dict with all relationships
-                wikidata_id = entity.get_wikidata_id()
-                # Extract numeric ID from QID (strip 'Q' prefix)
-                wikidata_id_numeric = None
-                if wikidata_id and wikidata_id.startswith("Q"):
-                    try:
-                        wikidata_id_numeric = int(wikidata_id[1:])
-                    except ValueError:
-                        pass
+            # Extract statements (birth date, death date, etc.) as canonical
+            # REST statement documents; the dump is trusted, so a malformed
+            # tracked claim fails the import
+            birth_claims = entity.get_truthy_claims(PropertyType.BIRTH_DATE.value)
+            for claim in birth_claims:
+                if entity.extract_date_from_claim(claim):
+                    politician_data["statements"].append(
+                        action_api_statement_to_rest(claim)
+                    )
 
-                politician_data = {
-                    "wikidata_id": wikidata_id,
-                    "wikidata_id_numeric": wikidata_id_numeric,
-                    "terms": entity.get_terms(),
-                    "statements": [],
-                    "wikipedia_links": [],
-                }
+            death_claims = entity.get_truthy_claims(PropertyType.DEATH_DATE.value)
+            for claim in death_claims:
+                if entity.extract_date_from_claim(claim):
+                    politician_data["statements"].append(
+                        action_api_statement_to_rest(claim)
+                    )
 
-                # Extract statements (birth date, death date, etc.) as canonical
-                # REST statement documents; the dump is trusted, so a malformed
-                # tracked claim fails the import
-                birth_claims = entity.get_truthy_claims(PropertyType.BIRTH_DATE.value)
-                for claim in birth_claims:
-                    if entity.extract_date_from_claim(claim):
+            # Extract positions held - only include positions that exist in our database
+            position_claims = entity.get_truthy_claims(PropertyType.POSITION.value)
+
+            for claim in position_claims:
+                if "mainsnak" in claim and "datavalue" in claim["mainsnak"]:
+                    position_id = claim["mainsnak"]["datavalue"]["value"]["id"]
+
+                    # Only include positions that are in our database
+                    if position_qids and position_id not in position_qids:
+                        continue
+
+                    politician_data["statements"].append(
+                        action_api_statement_to_rest(claim)
+                    )
+
+            # Extract citizenships - only include countries that exist in our database
+            citizenship_claims = entity.get_truthy_claims(
+                PropertyType.CITIZENSHIP.value
+            )
+            for claim in citizenship_claims:
+                if "mainsnak" in claim and "datavalue" in claim["mainsnak"]:
+                    citizenship_id = claim["mainsnak"]["datavalue"]["value"]["id"]
+                    # Only include countries that are in our database
+                    if country_qids and citizenship_id in country_qids:
                         politician_data["statements"].append(
                             action_api_statement_to_rest(claim)
                         )
 
-                death_claims = entity.get_truthy_claims(PropertyType.DEATH_DATE.value)
-                for claim in death_claims:
-                    if entity.extract_date_from_claim(claim):
+            # Extract birthplaces - include all locations that exist in our database
+            birthplace_claims = entity.get_truthy_claims(PropertyType.BIRTHPLACE.value)
+            for claim in birthplace_claims:
+                if "mainsnak" in claim and "datavalue" in claim["mainsnak"]:
+                    birthplace_id = claim["mainsnak"]["datavalue"]["value"]["id"]
+                    # Only include locations that are in our database
+                    if location_qids and birthplace_id in location_qids:
                         politician_data["statements"].append(
                             action_api_statement_to_rest(claim)
                         )
 
-                # Extract positions held - only include positions that exist in our database
-                position_claims = entity.get_truthy_claims(PropertyType.POSITION.value)
+            # Extract Wikipedia links from sitelinks
+            if entity.sitelinks:
+                for site_key, sitelink in entity.sitelinks.items():
+                    if site_key.endswith("wiki") and site_key not in (
+                        "commonswiki",
+                        "simplewiki",
+                    ):  # Wikipedia sites, exclude commons and simple
+                        language = site_key.replace("wiki", "")
+                        url = f"https://{language}.wikipedia.org/wiki/{sitelink['title'].replace(' ', '_')}"
 
-                for claim in position_claims:
-                    if "mainsnak" in claim and "datavalue" in claim["mainsnak"]:
-                        position_id = claim["mainsnak"]["datavalue"]["value"]["id"]
+                        # Match URL to wikipedia project
+                        url_prefix = f"https://{language}.wikipedia.org"
+                        wikipedia_project_id = wikipedia_projects.get(url_prefix)
 
-                        # Only include positions that are in our database
-                        if (
-                            shared_position_qids
-                            and position_id not in shared_position_qids
-                        ):
-                            continue
-
-                        politician_data["statements"].append(
-                            action_api_statement_to_rest(claim)
-                        )
-
-                # Extract citizenships - only include countries that exist in our database
-                citizenship_claims = entity.get_truthy_claims(
-                    PropertyType.CITIZENSHIP.value
-                )
-                for claim in citizenship_claims:
-                    if "mainsnak" in claim and "datavalue" in claim["mainsnak"]:
-                        citizenship_id = claim["mainsnak"]["datavalue"]["value"]["id"]
-                        # Only include countries that are in our database
-                        if (
-                            shared_country_qids
-                            and citizenship_id in shared_country_qids
-                        ):
-                            politician_data["statements"].append(
-                                action_api_statement_to_rest(claim)
+                        # Only add if we have a matching wikipedia project
+                        if wikipedia_project_id:
+                            politician_data["wikipedia_links"].append(
+                                {
+                                    "url": url,
+                                    "wikipedia_project_id": wikipedia_project_id,
+                                }
                             )
 
-                # Extract birthplaces - include all locations that exist in our database
-                birthplace_claims = entity.get_truthy_claims(
-                    PropertyType.BIRTHPLACE.value
-                )
-                for claim in birthplace_claims:
-                    if "mainsnak" in claim and "datavalue" in claim["mainsnak"]:
-                        birthplace_id = claim["mainsnak"]["datavalue"]["value"]["id"]
-                        # Only include locations that are in our database
-                        if (
-                            shared_location_qids
-                            and birthplace_id in shared_location_qids
-                        ):
-                            politician_data["statements"].append(
-                                action_api_statement_to_rest(claim)
-                            )
+            politicians.append(politician_data)
+            politician_count += 1
 
-                # Extract Wikipedia links from sitelinks
-                if entity.sitelinks:
-                    for site_key, sitelink in entity.sitelinks.items():
-                        if site_key.endswith("wiki") and site_key not in (
-                            "commonswiki",
-                            "simplewiki",
-                        ):  # Wikipedia sites, exclude commons and simple
-                            language = site_key.replace("wiki", "")
-                            url = f"https://{language}.wikipedia.org/wiki/{sitelink['title'].replace(' ', '_')}"
+        # Process batches when they reach the batch size
+        if len(politicians) >= batch_size:
+            with Session(worker_engine()) as session:
+                _insert_politicians_batch(politicians, session)
+            politicians = []
 
-                            # Match URL to wikipedia project
-                            url_prefix = f"https://{language}.wikipedia.org"
-                            wikipedia_project_id = shared_wikipedia_projects.get(
-                                url_prefix
-                            )
-
-                            # Only add if we have a matching wikipedia project
-                            if wikipedia_project_id:
-                                politician_data["wikipedia_links"].append(
-                                    {
-                                        "url": url,
-                                        "wikipedia_project_id": wikipedia_project_id,
-                                    }
-                                )
-
-                politicians.append(politician_data)
-                politician_count += 1
-
-            # Process batches when they reach the batch size
-            if len(politicians) >= batch_size:
-                with Session(engine) as session:
-                    _insert_politicians_batch(politicians, session)
-                politicians = []
-
-    except Exception as e:
-        logger.error(f"Worker {worker_id}: error processing chunk: {e}")
-        raise
-
-    # Process remaining entities in final batch on successful completion
     if politicians:
-        with Session(engine) as session:
+        with Session(worker_engine()) as session:
             _insert_politicians_batch(politicians, session)
-
-    logger.info(f"Worker {worker_id}: finished processing {entity_count} entities")
-
-    return politician_count, entity_count
+    return politician_count
 
 
 def import_politicians(
@@ -343,17 +294,17 @@ def import_politicians(
     """
     # Load existing entity QIDs from database for filtering
     with Session(get_engine()) as session:
-        position_qids = set(
+        position_qids = frozenset(
             session.scalars(
                 select(Position.wikidata_id).where(Position.wikidata_id.isnot(None))
             )
         )
-        location_qids = set(
+        location_qids = frozenset(
             session.scalars(
                 select(Location.wikidata_id).where(Location.wikidata_id.isnot(None))
             )
         )
-        country_qids = set(
+        country_qids = frozenset(
             session.scalars(
                 select(Country.wikidata_id).where(Country.wikidata_id.isnot(None))
             )
@@ -380,67 +331,13 @@ def import_politicians(
         logger.info(f"Filtering for {len(country_qids)} countries")
         logger.info(f"Loaded {len(wikipedia_projects)} wikipedia projects")
 
-    # Set globals BEFORE creating Pool so workers inherit via fork copy-on-write
-    global shared_position_qids, shared_location_qids, shared_country_qids
-    global shared_wikipedia_projects
-    shared_position_qids = frozenset(position_qids)
-    shared_location_qids = frozenset(location_qids)
-    shared_country_qids = frozenset(country_qids)
-    shared_wikipedia_projects = wikipedia_projects
-    del position_qids, location_qids, country_qids
-
-    num_workers = mp.cpu_count()
-    logger.info(f"Using parallel processing with {num_workers} workers")
-
-    # Split file into chunks for parallel processing
-    logger.info("Calculating file chunks for parallel processing...")
-    chunks = dump_reader.calculate_file_chunks(dump_file_path)
-    logger.info(f"Split file into {len(chunks)} chunks for {num_workers} workers")
-
-    # Process chunks in parallel with proper KeyboardInterrupt handling
-    pool = None
-    try:
-        pool = mp.Pool(processes=num_workers)
-
-        # Each worker processes its chunk independently
-        async_result = pool.starmap_async(
-            _process_politicians_chunk,
-            [
-                (
-                    dump_file_path,
-                    start,
-                    end,
-                    i,
-                    batch_size,
-                )
-                for i, (start, end) in enumerate(chunks)
-            ],
-        )
-
-        # Wait for completion with proper interrupt handling
-        chunk_results = async_result.get()
-
-    except KeyboardInterrupt:
-        logger.info("Received interrupt signal, cleaning up workers...")
-        if pool:
-            pool.terminate()
-            try:
-                pool.join()  # Wait up to 5 seconds for workers to finish
-            except (OSError, ValueError) as e:
-                logger.warning(f"Failed to join worker pool cleanly: {e}")
-        raise KeyboardInterrupt("Entity extraction interrupted by user")
-    finally:
-        if pool:
-            pool.close()
-            pool.join()
-
-    # Merge results from all chunks
-    total_politicians = 0
-    total_entities = 0
-
-    for politician_count, chunk_count in chunk_results:
-        total_entities += chunk_count
-        total_politicians += politician_count
-
-    logger.info(f"Extraction complete. Total processed: {total_entities}")
-    logger.info(f"Extracted: {total_politicians} politicians")
+    process = partial(
+        _process_politicians_chunk,
+        position_qids=position_qids,
+        location_qids=location_qids,
+        country_qids=country_qids,
+        wikipedia_projects=wikipedia_projects,
+        batch_size=batch_size,
+    )
+    total_politicians = sum(parallel_scan(dump_file_path, process))
+    logger.info("Extracted %d politicians", total_politicians)

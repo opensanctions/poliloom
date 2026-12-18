@@ -1,52 +1,65 @@
-"""Tests for Wikidata dump chunking and reading."""
+"""Line ownership and failures when reading Wikidata dump ranges."""
 
-from poliloom import dump_reader
+from itertools import pairwise
+
+import pytest
+
+from poliloom.dump_reader import DumpChunk
 
 
-def test_calculate_file_chunks_respects_newline_boundary(tmp_path):
-    # One MiB on each side makes two workers viable; the midpoint is inside the entity.
-    padding = (b" " * 1023 + b"\n") * 1024
-    prefix = b"[\n" + padding
-    entity = b'{"id":"Q1"}\n'
-    content = prefix + entity + padding + b"]\n"
+def test_chunks_own_whole_lines_by_start_byte(tmp_path):
+    prefix = b'[\n{"id":"Q1"},\n'
+    long_line = ('{"id":"Q2","text":"' + "界" * 3000 + '"},\n').encode()
+    suffix = b'{"id":"Q3"}\n]\n'
     path = tmp_path / "dump.json"
-    path.write_bytes(content)
-    boundary = len(prefix) + len(entity)
+    path.write_bytes(prefix + long_line + suffix)
 
-    assert len(prefix) < len(content) // 2 < boundary
-    assert dump_reader.calculate_file_chunks(str(path), 2) == [
-        (0, boundary),
-        (boundary, len(content)),
+    # Split exactly on a line start, inside a UTF-8 character, again well
+    # before the next newline, and on the newline itself.
+    start = len(prefix)
+    end = start + len(long_line)
+    cuts = [
+        0,
+        start,
+        start + long_line.index("界".encode()) + 1,
+        start + 4096,
+        end - 1,
+        end + len(suffix),
+    ]
+    chunks = [DumpChunk(str(path), a, b) for a, b in pairwise(cuts)]
+
+    assert [[entity.get_wikidata_id() for entity in chunk] for chunk in chunks] == [
+        ["Q1"],
+        ["Q2"],
+        [],
+        [],
+        ["Q3"],
     ]
 
 
-def test_calculate_file_chunks_small_file(tmp_path):
-    content = b'[\n{"id":"Q1"}\n]\n'
+def test_final_entity_without_trailing_newline(tmp_path):
     path = tmp_path / "dump.json"
+    content = b'{"id":"Q1"}\n{"id":"Q2"}'
     path.write_bytes(content)
 
-    assert dump_reader.calculate_file_chunks(str(path), 10) == [(0, len(content))]
+    chunk = DumpChunk(str(path), 0, len(content))
+    assert [entity.get_wikidata_id() for entity in chunk] == ["Q1", "Q2"]
 
 
-def test_read_chunk_entities(tmp_path):
+def test_malformed_entity_fails_with_location(tmp_path):
     prefix = b'[\n{"id":"Q1"},\n'
-    chunk = b'{"id":"Q2"},\n{"id":"Q3"},\n'
-    suffix = b'{"id":"Q4"}\n]\n'
-    path = tmp_path / "dump.json"
-    path.write_bytes(prefix + chunk + suffix)
-
-    entities = dump_reader.read_chunk_entities(
-        str(path), len(prefix), len(prefix) + len(chunk)
-    )
-
-    assert [entity.get_wikidata_id() for entity in entities] == ["Q2", "Q3"]
-
-
-def test_read_chunk_entities_with_malformed_json(tmp_path):
-    content = b'[\n{"id":"Q1"},\nMALFORMED_JSON_LINE,\n{"id":"Q2"}\n]\n'
+    content = prefix + b'MALFORMED_JSON_LINE,\n{"id":"Q2"}\n]\n'
     path = tmp_path / "dump.json"
     path.write_bytes(content)
 
-    entities = dump_reader.read_chunk_entities(str(path), 0, len(content))
+    with pytest.raises(ValueError, match=f"dump.json at byte {len(prefix)}"):
+        list(DumpChunk(str(path), 0, len(content)))
 
-    assert [entity.get_wikidata_id() for entity in entities] == ["Q1", "Q2"]
+
+def test_unexpected_eof_fails_even_at_a_line_boundary(tmp_path):
+    path = tmp_path / "dump.json"
+    content = b'{"id":"Q1"}\n'
+    path.write_bytes(content)
+
+    with pytest.raises(OSError, match="Unexpected EOF"):
+        list(DumpChunk(str(path), 0, len(content) + 1))

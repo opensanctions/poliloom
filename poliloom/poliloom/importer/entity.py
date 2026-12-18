@@ -1,13 +1,15 @@
 """Wikidata entity importing functions for supporting entities (positions, locations, countries)."""
 
 import logging
-import multiprocessing as mp
+from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from functools import partial
 
 from sqlalchemy.orm import Session
 
-from .. import dump_reader
-from ..database import create_engine, get_engine
+from ..database import get_engine
+from ..dump_reader import parallel_scan
 from ..models import (
     Country,
     Language,
@@ -18,6 +20,7 @@ from ..models import (
     WikipediaProject,
 )
 from ..wikidata.entity_processor import WikidataEntityProcessor
+from . import worker_engine
 
 logger = logging.getLogger(__name__)
 
@@ -93,54 +96,18 @@ class EntityCollection:
         self.relations = []
 
 
-# Progress reporting frequency for chunk processing
-PROGRESS_REPORT_FREQUENCY = 50000
-
-# Worker configuration - set in parent process before fork, shared via copy-on-write
-# Structure: {model_name: {"classes": frozenset, "ignored": frozenset}}
-worker_config: dict | None = None
-
-
 def _process_supporting_entities_chunk(
-    dump_file_path: str,
-    start_byte: int,
-    end_byte: int,
-    worker_id: int,
+    entities: Iterator[WikidataEntityProcessor],
+    *,
+    classes: dict[type, tuple[frozenset[str], frozenset[str]]],
     batch_size: int,
-) -> tuple[dict[str, int], int]:
-    """
-    Process a specific byte range of the dump file for supporting entities extraction.
-    Uses frozensets for descendant QID lookups with O(1) membership testing.
-
-    Each worker independently reads and parses its assigned chunk.
-    Returns entity counts found in this chunk.
-    """
-
-    # Create fresh connections for this worker process
-    engine = create_engine(pool_size=2, max_overflow=3)
-    session = Session(engine)
-
-    # Entity collections organized by type, built from worker_config
+) -> dict[str, int]:
     entity_collections = [
-        EntityCollection(
-            model_class=model_class,
-            shared_classes=worker_config[model_class.__name__]["classes"],
-            ignored_classes=worker_config[model_class.__name__]["ignored"],
-        )
-        for model_class in [Position, Location, Country, Language, WikipediaProject]
+        EntityCollection(model, included, ignored)
+        for model, (included, ignored) in classes.items()
     ]
-    entity_count = 0
-    try:
-        for entity in dump_reader.read_chunk_entities(
-            dump_file_path, start_byte, end_byte
-        ):
-            entity: WikidataEntityProcessor
-            entity_count += 1
-
-            # Progress reporting for large chunks
-            if entity_count % PROGRESS_REPORT_FREQUENCY == 0:
-                logger.info(f"Worker {worker_id}: processed {entity_count} entities")
-
+    with Session(worker_engine()) as session:
+        for entity in entities:
             entity_id = entity.get_wikidata_id()
             if not entity_id:
                 continue
@@ -194,138 +161,42 @@ def _process_supporting_entities_chunk(
                 if collection.batch_size() >= batch_size:
                     collection.insert(session)
 
-    except Exception as e:
-        logger.error(f"Worker {worker_id}: error processing chunk: {e}")
-        session.rollback()
-        session.close()
-        raise
-
-    # Process remaining entities in final batches on successful completion
-    for collection in entity_collections:
-        if collection.has_entities():
+        for collection in entity_collections:
             collection.insert(session)
 
-    session.close()
-    logger.info(f"Worker {worker_id}: finished processing {entity_count} entities")
-
-    # Extract counts from collections
-    counts = {
+    return {
         collection.model_class.__name__.lower(): collection.count
         for collection in entity_collections
     }
-    return counts, entity_count
 
 
-def import_entities(
-    dump_file_path: str,
-    batch_size: int = 1000,
-) -> None:
-    """
-    Import supporting entities from the Wikidata dump using parallel processing.
-    Uses frozensets to efficiently share descendant QIDs across workers with O(1) lookups.
-
-    Args:
-        dump_file_path: Path to the Wikidata JSON dump file
-        batch_size: Number of entities to process in each database batch
-    """
-    global worker_config
-
-    # Load hierarchy descendants and ignored classes from database
-    # Set global BEFORE creating Pool so workers inherit via fork copy-on-write
+def import_entities(dump_file_path: str, batch_size: int = 1000) -> None:
+    """Classify supporting entities using the previously imported hierarchy."""
     with Session(get_engine()) as session:
-        worker_config = {
-            "Position": {
-                "classes": frozenset(Position.query_hierarchy_descendants(session)),
-                "ignored": frozenset(
-                    Position.query_ignored_hierarchy_descendants(session)
-                ),
-            },
-            "Location": {
-                "classes": frozenset(Location.query_hierarchy_descendants(session)),
-                "ignored": frozenset(
-                    Location.query_ignored_hierarchy_descendants(session)
-                ),
-            },
-            "Country": {
-                "classes": frozenset(Country.query_hierarchy_descendants(session)),
-                "ignored": frozenset(
-                    Country.query_ignored_hierarchy_descendants(session)
-                ),
-            },
-            "Language": {
-                "classes": frozenset(Language.query_hierarchy_descendants(session)),
-                "ignored": frozenset(
-                    Language.query_ignored_hierarchy_descendants(session)
-                ),
-            },
-            # Wikipedia projects have a flat structure - no hierarchy or ignored classes
-            "WikipediaProject": {
-                "classes": frozenset(["Q10876391"]),
-                "ignored": frozenset(),
-            },
+        classes = {
+            model: (
+                frozenset(model.query_hierarchy_descendants(session)),
+                frozenset(model.query_ignored_hierarchy_descendants(session)),
+            )
+            for model in (Position, Location, Country, Language)
         }
+        # Wikipedia projects have a flat structure, not a hierarchy.
+        classes[WikipediaProject] = (frozenset({"Q10876391"}), frozenset())
 
-    # Log statistics
-    for name, cfg in worker_config.items():
+    for model, (included, ignored) in classes.items():
         logger.info(
-            f"Prepared {len(cfg['classes'])} {name} classes, "
-            f"{len(cfg['ignored'])} ignored"
+            "Prepared %d %s classes, %d ignored",
+            len(included),
+            model.__name__,
+            len(ignored),
         )
 
-    num_workers = mp.cpu_count()
-    logger.info(f"Using parallel processing with {num_workers} workers")
-
-    # Split file into chunks for parallel processing
-    logger.info("Calculating file chunks for parallel processing...")
-    chunks = dump_reader.calculate_file_chunks(dump_file_path)
-    logger.info(f"Split file into {len(chunks)} chunks for {num_workers} workers")
-
-    # Process chunks in parallel with proper KeyboardInterrupt handling
-    pool = None
-    try:
-        pool = mp.Pool(processes=num_workers)
-
-        async_result = pool.starmap_async(
-            _process_supporting_entities_chunk,
-            [
-                (dump_file_path, start, end, i, batch_size)
-                for i, (start, end) in enumerate(chunks)
-            ],
-        )
-
-        # Wait for completion with proper interrupt handling
-        chunk_results = async_result.get()
-
-    except KeyboardInterrupt:
-        logger.info("Received interrupt signal, cleaning up workers...")
-        if pool:
-            pool.terminate()
-            try:
-                pool.join()
-            except (OSError, ValueError) as e:
-                logger.warning(f"Failed to join worker pool cleanly: {e}")
-        raise KeyboardInterrupt("Entity extraction interrupted by user")
-    finally:
-        if pool:
-            pool.close()
-            pool.join()
-
-    # Merge results from all chunks
-    total_counts = {
-        "position": 0,
-        "location": 0,
-        "country": 0,
-        "language": 0,
-        "wikipediaproject": 0,
-    }
-    total_entities = 0
-
-    for counts, chunk_count in chunk_results:
-        total_entities += chunk_count
-        for key in total_counts:
-            total_counts[key] += counts[key]
-
-    logger.info(f"Extraction complete. Total processed: {total_entities}")
+    process = partial(
+        _process_supporting_entities_chunk, classes=classes, batch_size=batch_size
+    )
+    total_counts = Counter()
+    for counts in parallel_scan(dump_file_path, process):
+        total_counts.update(counts)
     logger.info(
         f"Extracted: {total_counts['position']} positions, {total_counts['location']} locations, "
         f"{total_counts['country']} countries, {total_counts['language']} languages, "
