@@ -1,6 +1,6 @@
 [project]
 name = "poliloom"
-version = "0.2.6"
+version = "0.2.7"
 description = "API/CLI for extracting politician metadata from Wikipedia and web sources to enrich Wikidata"
 readme = "README.md"
 requires-python = ">=3.12"
