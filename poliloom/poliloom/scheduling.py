@@ -23,7 +23,7 @@ from .models import (
     Source,
     SourceStatus,
 )
-from .review_queue import count_serveable
+from .review_queue import review_candidates_query
 
 logger = logging.getLogger(__name__)
 
@@ -138,22 +138,24 @@ async def process_enrichment(scheduled: ScheduledEnrichment) -> None:
 
 
 def _schedule_unless_serveable(
-    languages: list[str], countries: list[str] | None
+    user_id: str, languages: list[str], countries: list[str] | None
 ) -> ScheduledEnrichment | None:
     with Session(get_engine()) as db:
-        if count_serveable(db, languages, countries) > 0:
+        candidates = review_candidates_query(user_id, languages, countries)
+        if db.scalar(select(candidates.exists())):
             return None
         return schedule_enrichment(db, languages, countries)
 
 
 async def enrich_until_serveable(
+    user_id: str,
     languages: list[str],
     countries: list[str] | None = None,
 ) -> None:
-    """Maintain a floor of one serveable politician for the given filters."""
+    """Top up the shared queue until this reviewer can claim a politician."""
     while True:
         scheduled = await run_in_threadpool(
-            _schedule_unless_serveable, languages, countries
+            _schedule_unless_serveable, user_id, languages, countries
         )
         if scheduled is None:
             return

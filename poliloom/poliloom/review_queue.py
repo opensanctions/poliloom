@@ -97,35 +97,26 @@ def available_to_user(action_model, user_id: str, *, cutoff=None):
     )
 
 
-def _serveable_actions(
-    politician_id,
-    languages: list[str] | None,
-    *,
-    user_id: str | None = None,
-    cutoff=None,
-):
-    conditions = [
+def _serveable_actions(politician_id, user_id: str, languages: list[str], *, cutoff):
+    return select(Action.id).where(
         Action.politician_id == politician_id,
         pending(Action),
         language_visible(Action, languages),
+        not_skipped(Action, user_id),
         no_live_claim(Action, cutoff=cutoff),
-    ]
-    if user_id is not None:
-        conditions.append(not_skipped(Action, user_id))
-    return select(Action.id).where(*conditions)
+    )
 
 
-def _candidate_query(
-    languages: list[str] | None,
-    countries: list[str] | None,
+def review_candidates_query(
+    user_id: str,
+    languages: list[str],
+    countries: list[str] | None = None,
     *,
-    user_id: str | None = None,
-    cutoff=None,
+    cutoff: datetime | None = None,
 ):
-    query = Politician.query_base().where(
-        exists(
-            _serveable_actions(Politician.id, languages, user_id=user_id, cutoff=cutoff)
-        )
+    """Select politicians with at least one action this reviewer can claim."""
+    query = select(Politician.id, Politician.wikidata_id).where(
+        _serveable_actions(Politician.id, user_id, languages, cutoff=cutoff).exists()
     )
     if countries:
         query = query.where(
@@ -167,8 +158,7 @@ def claim_next(
     """Atomically claim and return the next deterministic review candidate."""
     cutoff = claim_cutoff()
     candidates = db.execute(
-        _candidate_query(languages, countries, user_id=user_id, cutoff=cutoff)
-        .with_only_columns(Politician.id, Politician.wikidata_id)
+        review_candidates_query(user_id, languages, countries, cutoff=cutoff)
         .order_by(Politician.wikidata_id_numeric.asc())
         .limit(5)
     ).all()
@@ -187,9 +177,7 @@ def claim_next(
             # Release expired claims before acquiring their action again.
             _release_expired_claims(db, cutoff)
             action_ids = db.scalars(
-                _serveable_actions(
-                    politician_id, languages, user_id=user_id, cutoff=cutoff
-                )
+                _serveable_actions(politician_id, user_id, languages, cutoff=cutoff)
             ).all()
             if not action_ids:
                 db.rollback()
@@ -259,15 +247,3 @@ def refresh_claims(db: Session, user_id: str, politician_id) -> None:
         )
         .values(claimed_at=func.now())
     )
-
-
-def count_serveable(
-    db: Session,
-    languages: list[str] | None,
-    countries: list[str] | None = None,
-) -> int:
-    """Count politicians with user-agnostic, currently serveable actions."""
-    query = _candidate_query(languages, countries).with_only_columns(
-        func.count(Politician.id)
-    )
-    return db.scalar(query) or 0

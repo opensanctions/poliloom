@@ -1,10 +1,10 @@
 """Tests for scheduling module: orchestration of the enrichment pipeline."""
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import pytest
 
-from poliloom.models import Politician, Source, SourceStatus
+from poliloom.models import Action, ActionSkip, Politician, Source, SourceStatus
 from poliloom.scheduling import (
     ScheduledEnrichment,
     enrich_until_serveable,
@@ -13,6 +13,7 @@ from poliloom.scheduling import (
 )
 
 from .conftest import create_with_entity, make_terms
+from .test_actions import date_fact
 
 
 class TestScheduleEnrichment:
@@ -94,42 +95,57 @@ class TestProcessEnrichment:
 
 
 class TestEnrichUntilServeable:
-    @pytest.mark.asyncio
-    async def test_stops_without_enriching_when_floor_exists(self):
-        with (
-            patch("poliloom.scheduling.count_serveable", return_value=1),
-            patch("poliloom.scheduling.schedule_enrichment") as schedule,
-        ):
-            await enrich_until_serveable(["Q1860"], ["Q30"])
-        schedule.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_enriches_until_floor_is_reached(self):
-        scheduled = ScheduledEnrichment(
-            politician_id="p1", wikidata_id="Q1", source_ids=["s1"]
+    async def test_skips_only_affect_the_reviewers_own_top_up(
+        self, db_session, monkeypatch, sample_politician, sample_wikipedia_link
+    ):
+        previous = create_with_entity(
+            Politician, db_session, "Q99", make_terms("Previous")
         )
-        with (
-            patch("poliloom.scheduling.count_serveable", side_effect=[0, 0, 1]),
-            patch(
-                "poliloom.scheduling.schedule_enrichment", return_value=scheduled
-            ) as schedule,
-            patch(
-                "poliloom.scheduling.process_enrichment", new_callable=AsyncMock
-            ) as process,
-        ):
-            await enrich_until_serveable(["Q1860"], ["Q30"])
+        action = Action(politician=previous, action_key="old", after=date_fact("1962"))
+        db_session.add(action)
+        db_session.flush()
+        db_session.add(ActionSkip(user_id="user-a", action_id=action.id))
+        db_session.flush()
+        monkeypatch.setattr("poliloom.scheduling.get_engine", db_session.connection)
 
-        assert schedule.call_count == 2
-        assert process.await_count == 2
+        with patch("poliloom.scheduling.process_enrichment") as process:
+            await enrich_until_serveable("user-b", ["Q1860"])
+            process.assert_not_awaited()
 
-    @pytest.mark.asyncio
-    async def test_stops_when_no_candidates_remain(self):
-        with (
-            patch("poliloom.scheduling.count_serveable", return_value=0),
-            patch("poliloom.scheduling.schedule_enrichment", return_value=None),
-            patch(
-                "poliloom.scheduling.process_enrichment", new_callable=AsyncMock
-            ) as process,
-        ):
-            await enrich_until_serveable(["Q1860"])
-        process.assert_not_awaited()
+            await enrich_until_serveable("user-a", ["Q1860"])
+            process.assert_awaited_once()
+            assert process.await_args.args[0].politician_id == sample_politician.id
+
+    @pytest.mark.parametrize("produces_action", [True, False])
+    async def test_enriches_until_work_is_available_or_candidates_run_out(
+        self,
+        db_session,
+        monkeypatch,
+        sample_wikipedia_link,
+        sample_wikipedia_project,
+        create_wikipedia_link,
+        produces_action,
+    ):
+        other = create_with_entity(Politician, db_session, "Q99", make_terms("Other"))
+        db_session.flush()
+        create_wikipedia_link(other, sample_wikipedia_project)
+        db_session.flush()
+        monkeypatch.setattr("poliloom.scheduling.get_engine", db_session.connection)
+
+        async def process(scheduled):
+            if produces_action:
+                db_session.add(
+                    Action(
+                        politician_id=scheduled.politician_id,
+                        action_key="new",
+                        after=date_fact("1962"),
+                    )
+                )
+                db_session.flush()
+
+        with patch(
+            "poliloom.scheduling.process_enrichment", side_effect=process
+        ) as enrich:
+            await enrich_until_serveable("user", ["Q1860"])
+
+        assert enrich.await_count == (1 if produces_action else 2)

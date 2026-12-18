@@ -86,10 +86,10 @@ uv run poliloom import-politicians --file ./dump.json
 
 ### Extract politician data
 
-Enrichment is demand-driven: `POST /politicians/claim` claims and serves
-politicians with pending Actions in the user's selected languages, and
-background enrichment tops up
-to one serveable politician per filter combo when the pool runs dry. Each
+Enrichment is demand-driven. After each successful `POST /politicians/claim`,
+background enrichment runs until the reviewer can claim another politician
+with their filters or no candidates remain. Skipped actions don't count for
+that reviewer. Enriched work stays in the shared queue, unreserved. Each
 (politician, Wikipedia project) gets a fresh snapshot after
 `ENRICHMENT_COOLDOWN_DAYS` (default 365).
 

@@ -29,7 +29,7 @@ Preserve these unless the task explicitly changes them:
 - Review work is claimed per action with a TTL, not per politician. Users with disjoint language selections may review different actions of the same politician concurrently.
 - Candidate selection and claim creation must remain atomic. The queue uses per-politician row locking to prevent overlapping claims.
 - Language filtering applies to action evidence; actions without evidence and evidence with unknown source language remain reviewable according to `review_queue.py`.
-- On-demand enrichment maintains a floor of one serveable politician for each language/country filter combination.
+- On-demand enrichment keeps one politician claimable by the requesting reviewer for their language and country filters, without reserving work.
 - Enrichment freshness is tracked per politician and Wikipedia project and is governed by `ENRICHMENT_COOLDOWN_DAYS`.
 - The extractor collects source passages. The editor cites them by local ID and may use only entity IDs from relevant statements or bounded searches. Neither agent writes to Wikidata.
 - Wikidata dump import order is hierarchy, supporting entities, then politicians. Politicians link to entities imported by the earlier passes.

@@ -182,10 +182,9 @@ async def claim_politician(
     When no actions are serveable, the returned politician has newly created
     processing sources. Its page displays source progress while extraction runs.
     """
+    user_id = str(current_user.user_id)
     country_filter = countries or None
-    qid = await run_in_threadpool(
-        claim_next, db, str(current_user.user_id), languages, country_filter
-    )
+    qid = await run_in_threadpool(claim_next, db, user_id, languages, country_filter)
     if qid is None:
         scheduled = await run_in_threadpool(
             schedule_enrichment, db, languages, country_filter
@@ -196,7 +195,7 @@ async def claim_politician(
         asyncio.create_task(process_enrichment(scheduled))
         qid = scheduled.wikidata_id
 
-    asyncio.create_task(enrich_until_serveable(languages, country_filter))
+    asyncio.create_task(enrich_until_serveable(user_id, languages, country_filter))
     return ClaimPoliticianResponse(wikidata_id=qid)
 
 

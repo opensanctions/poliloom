@@ -182,7 +182,7 @@ class TestClaimPoliticianEndpoint:
 
         assert response.status_code == 200
         assert response.json() == {"wikidata_id": "Q123456"}
-        top_up.assert_awaited_once_with(["Q1860"], None)
+        top_up.assert_awaited_once_with("12345", ["Q1860"], None)
 
     def test_empty_pool_enriches_current_politician_and_tops_up_queue(
         self,
@@ -206,7 +206,7 @@ class TestClaimPoliticianEndpoint:
         assert response.json() == {"wikidata_id": sample_politician.wikidata_id}
         process.assert_awaited_once()
         assert process.await_args.args[0].politician_id == sample_politician.id
-        top_up.assert_awaited_once_with(["Q1860"], ["Q30"])
+        top_up.assert_awaited_once_with("12345", ["Q1860"], ["Q30"])
 
     def test_returns_null_when_no_politicians(self, client, mock_auth):
         with patch("poliloom.api.politicians.enrich_until_serveable") as top_up:

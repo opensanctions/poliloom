@@ -11,7 +11,7 @@ from poliloom.models import (
     ActionSkip,
     Passage,
 )
-from poliloom.review_queue import claim_next, count_serveable
+from poliloom.review_queue import claim_next
 
 
 def birth_date_fact():
@@ -84,14 +84,16 @@ class TestReviewQueue:
             languages=[sample_language],
         )
         create_action(sample_politician, sources=[source])
-        assert count_serveable(db_session, ["Q188"]) == 0
-        assert count_serveable(db_session, ["Q1860"]) == 1
+        assert claim_next(db_session, "user", ["Q188"]) is None
+        assert claim_next(db_session, "user", ["Q1860"]) == "Q123456"
 
         create_action(sample_politician)
-        assert count_serveable(db_session, ["Q188"]) == 1
+        assert claim_next(db_session, "user", ["Q188"]) == "Q123456"
 
+    @pytest.mark.parametrize("languages", [["Q188"], []])
     def test_unknown_source_language_is_visible_to_everyone(
         self,
+        languages,
         db_session,
         sample_politician,
         sample_source,
@@ -102,8 +104,7 @@ class TestReviewQueue:
         english = create_source("https://en.example/test", languages=[sample_language])
         create_action(sample_politician, sources=[english, sample_source])
 
-        assert count_serveable(db_session, ["Q188"]) == 1
-        assert count_serveable(db_session, []) == 1
+        assert claim_next(db_session, "user", languages) == "Q123456"
 
     def test_country_filter(
         self,
@@ -115,16 +116,15 @@ class TestReviewQueue:
     ):
         create_citizenship(sample_politician, sample_country)
         create_action(sample_politician)
-        assert count_serveable(db_session, ["Q1860"], ["Q30"]) == 1
-        assert count_serveable(db_session, ["Q1860"], ["Q183"]) == 0
+        assert claim_next(db_session, "user", ["Q1860"], ["Q183"]) is None
+        assert claim_next(db_session, "user", ["Q1860"], ["Q30"]) == "Q123456"
 
-    def test_skips_are_per_user_but_count_is_user_agnostic(
+    def test_skips_are_per_user(
         self, db_session, sample_politician, sample_source, create_action
     ):
         action = create_action(sample_politician, sources=[sample_source])
         db_session.add(ActionSkip(user_id="user-a", action_id=action.id))
         db_session.flush()
-        assert count_serveable(db_session, ["Q1860"]) == 1
         assert claim_next(db_session, "user-a", ["Q1860"]) is None
         assert claim_next(db_session, "user-b", ["Q1860"]) == "Q123456"
 
