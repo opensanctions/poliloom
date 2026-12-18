@@ -4,7 +4,7 @@ import json
 from unittest.mock import patch
 
 import pytest
-from pydantic_ai import ModelAPIError, ModelResponse, TextPart, ToolCallPart
+from pydantic_ai import ModelAPIError, ModelResponse, TextPart
 from pydantic_ai.messages import UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 from sqlalchemy import select
@@ -94,26 +94,19 @@ async def test_batch_uses_all_passages_and_commits_actions_only_after_editor_suc
     prompts = []
 
     async def respond(messages, info):
-        if len(messages) == 1:
-            prompts.append(
-                json.loads(
-                    next(
-                        p.content
-                        for p in messages[0].parts
-                        if isinstance(p, UserPromptPart)
-                    )
+        prompts.append(
+            json.loads(
+                next(
+                    p.content
+                    for p in messages[0].parts
+                    if isinstance(p, UserPromptPart)
                 )
             )
-            return ModelResponse(
-                parts=[
-                    ToolCallPart(
-                        "add_birth_date", {"date": "1962", "evidence": [1, 2, 3]}
-                    )
-                ]
-            )
+        )
         if fail:
-            raise ModelAPIError("test", "provider failed after tool call")
-        return ModelResponse(parts=[TextPart("Done.")])
+            raise ModelAPIError("test", "provider unavailable")
+        action = {"type": "add_birth_date", "date": "1962", "evidence": [1, 2, 3]}
+        return ModelResponse(parts=[TextPart(json.dumps({"actions": [action]}))])
 
     async def fetch(url):
         if url.endswith("/failed"):

@@ -102,12 +102,13 @@ model, `openai-responses:gpt-6-luna`.
   collects passages per source, without seeing Wikidata statements. Quotations
   must match the normalized source text. Whitespace is repaired only for a
   unique whole-token match.
-- `EDITOR_MODEL` (function tools, `EDITOR_THINKING=medium`) reads the
-  politician's accumulated passages and cached statements once per batch of
-  new evidence. It can search Meilisearch for positions, locations and
-  countries. Edits cite passages by local ID. Only a successful run creates
-  review actions; no tools write to Wikidata. If editing fails the evidence
-  remains available for the next run.
+- `EDITOR_MODEL` (native structured output and search tools,
+  `EDITOR_THINKING=medium`) reads the politician's accumulated passages and
+  cached statements once per batch of new evidence. Its only tools search
+  Meilisearch for positions, locations and countries. It returns one list of
+  typed actions citing local passage IDs. Validation failures request a
+  corrected list, not incremental edits. Only the final valid list creates
+  review actions. If editing fails, the passages remain available.
 
 Identical changes backed by the same set of passages are stored once, even
 across reviews. Different evidence creates a separate action. The review UI
@@ -166,7 +167,8 @@ uv run alembic revision --autogenerate -m "Description"
 
 - `importer/` — Wikidata dump processing
 - `enrichment.py` — action persistence and deduplication
-- `editor.py` — politician-level Wikidata editor and search tools
+- `editor.py` — politician-level Wikidata editor, search tools and validation
+- `editor_output.py` — native output schema for the ten supported actions
 - `evidence.py` — Verbatim passage extraction and verification
 - `api/` — FastAPI endpoints for the evaluation interface
 - `models/` — SQLAlchemy database models
