@@ -31,8 +31,10 @@ from .proposals import statement_fact, validate_proposal
 from .wikidata.date import WikidataDate
 from .wikidata.document import (
     find_qualifiers,
+    gregorian_date,
     statement_entity_id,
     statement_property_id,
+    term_dates_reversed,
 )
 from .wikidata.references import missing_references
 
@@ -64,7 +66,6 @@ _PROPERTY_LABELS = {
     "P4656": "Wikimedia import URL",
 }
 _ENTITY_MODELS = {_BIRTHPLACE: Location, _CITIZENSHIP: Country, _POSITION: Position}
-_GREGORIAN = "Q1985727"
 _QID = re.compile(r"Q[1-9][0-9]*")
 _SEARCH_LIMIT = 12
 _thinking = TypeAdapter(ThinkingLevel)
@@ -85,22 +86,10 @@ def _time_value(text: str) -> dict:
     return {"type": "value", "content": parsed.to_rest_time_content()}
 
 
-def _gregorian_date(value: dict) -> WikidataDate | None:
-    content = value.get("content")
-    if (
-        isinstance(content, dict)
-        and "time" in content
-        and content.get("calendarmodel", "").rsplit("/", 1)[-1] == _GREGORIAN
-        and content["time"].startswith("+")
-    ):
-        return WikidataDate.from_wikidata_time(content["time"], content["precision"])
-    return None
-
-
 def _compatible_dates(left: dict, right: dict) -> bool:
     if left == right:
         return True
-    a, b = _gregorian_date(left), _gregorian_date(right)
+    a, b = gregorian_date(left), gregorian_date(right)
     return a is not None and b is not None and WikidataDate.dates_could_be_same(a, b)
 
 
@@ -120,15 +109,7 @@ def _check_term_order(fact: dict) -> None:
     ends = find_qualifiers(fact, _END)
     for start in starts:
         for end in ends:
-            start_date = _gregorian_date(start["value"])
-            end_date = _gregorian_date(end["value"])
-            if start_date is None or end_date is None:
-                continue
-            # Compare at the common precision: overlapping dates may be in either order.
-            width = max(0, min(start_date.precision, end_date.precision, 11) - 8)
-            first = start_date.extract_date_parts()[:width]
-            last = end_date.extract_date_parts()[:width]
-            if None not in (*first, *last) and first > last:
+            if term_dates_reversed(start, end):
                 raise ValueError("The start of a term cannot be after its end.")
 
 
@@ -407,7 +388,7 @@ def _statement_context(editor: _Editor) -> dict:
         content = value.get("content", value["type"])
         if isinstance(content, str) and labels.get(content):
             content = f"{labels[content]} ({content})"
-        elif (parsed := _gregorian_date(value)) and 9 <= parsed.precision <= 11:
+        elif (parsed := gregorian_date(value)) and 9 <= parsed.precision <= 11:
             content = parsed.to_display_string()
         return {
             "property": f"{_PROPERTY_LABELS[prop]} ({prop})"

@@ -208,6 +208,20 @@ class TestGrouping:
 
         assert groups == [[first, second], [different]]
 
+    def test_edits_must_share_a_target_and_reviewed_snapshot(self, create_action):
+        before = statement_fact(statement_document())
+        after = {**before, "value": time_value("+1950-05-15T00:00:00Z", 11)}
+        refine = create_action(after, before=before, target="Q123456$birth")
+        cite = create_action(before, before=before, target="Q123456$birth")
+        other = create_action(after, before=before, target="Q123456$other")
+        changed = create_action(after, before=after, target="Q123456$birth")
+
+        assert group_actions([refine, other, cite, changed]) == [
+            [refine, cite],
+            [other],
+            [changed],
+        ]
+
 
 class TestUntargetedProposal:
     async def test_posts_normal_statement_with_all_references(
@@ -740,6 +754,80 @@ class TestTargetedProposal:
         assert action.applied_wikidata_statement_id == cached["id"]
         assert cached_statement(db_session, updated).document == updated
 
+    async def test_approved_term_dates_share_one_guarded_patch(
+        self, db_session, create_action, cache_document, position_entity
+    ):
+        cached = cache_document(position_document())
+        before = statement_fact(cached)
+        start = time_qualifier("P580", "+2004-00-00T00:00:00Z", 9)
+        end = time_qualifier("P582", "+2008-00-00T00:00:00Z", 9)
+        first = url_reference("https://example.com/first")
+        second = url_reference("https://example.com/second")
+        actions = [
+            create_action(
+                {**before, "qualifiers": [qualifier]},
+                before=before,
+                target=cached["id"],
+                references=[reference],
+            )
+            for qualifier, reference in [(start, first), (end, first), (start, second)]
+        ]
+        updated = {**cached, "qualifiers": [start, end], "references": [first, second]}
+
+        (group,) = group_actions(actions)
+        with mock_api_response(response(200, updated)) as client:
+            assert await apply_action_group(db_session, group, "token")
+
+        client.request.assert_awaited_once()
+        assert client.request.await_args.args == (
+            "PATCH",
+            f"{WIKIDATA_API_ROOT}/statements/{cached['id']}",
+        )
+        assert client.request.await_args.kwargs["json"]["patch"] == [
+            {"op": "test", "path": "/property", "value": cached["property"]},
+            {"op": "test", "path": "/value", "value": cached["value"]},
+            {"op": "test", "path": "/qualifiers", "value": []},
+            {"op": "test", "path": "/rank", "value": cached["rank"]},
+            {"op": "add", "path": "/qualifiers/-", "value": start},
+            {"op": "add", "path": "/qualifiers/-", "value": end},
+            {"op": "test", "path": "/references", "value": []},
+            {"op": "add", "path": "/references/-", "value": first},
+            {"op": "add", "path": "/references/-", "value": second},
+        ]
+        assert cached_statement(db_session, cached).document == updated
+        assert all(action.applied_at is not None for action in actions)
+        assert all(
+            action.applied_wikidata_statement_id == cached["id"] for action in actions
+        )
+
+    @pytest.mark.parametrize("other_property", ["P580", "P582"])
+    async def test_conflicting_dates_leave_all_approvals_unapplied(
+        self, db_session, create_action, cache_document, position_entity, other_property
+    ):
+        cached = cache_document(position_document())
+        before = statement_fact(cached)
+        actions = [
+            create_action(
+                {**before, "qualifiers": [qualifier]},
+                before=before,
+                target=cached["id"],
+            )
+            for qualifier in [
+                time_qualifier("P580", "+2008-00-00T00:00:00Z", 9),
+                time_qualifier(other_property, "+2004-00-00T00:00:00Z", 9),
+            ]
+        ]
+        db_session.commit()
+
+        (group,) = group_actions(actions)
+        with mock_api_response() as client:
+            assert not await apply_action_group(db_session, group, "token")
+
+        client.request.assert_not_awaited()
+        assert all(
+            action.is_accepted and action.applied_at is None for action in actions
+        )
+
     async def test_qualifier_replacement_uses_cached_index(
         self,
         db_session,
@@ -886,11 +974,18 @@ class TestTargetedProposal:
             references=[url_reference("https://example.com/new")],
         )
 
+        refinement = create_action(
+            {**fact, "value": time_value("+1950-05-15T00:00:00Z", 11)},
+            before=fact,
+            target=cached["id"],
+        )
         db_session.commit()
 
         rejected = response(status, {"code": "patch-test-failed"})
         with mock_api_response(rejected) as client:
-            assert await apply_action_group(db_session, [action], "token") is False
+            assert not await apply_action_group(
+                db_session, [action, refinement], "token"
+            )
 
         assert "Wikidata PATCH" in caplog.text
         assert cached["id"] in caplog.text
@@ -898,8 +993,9 @@ class TestTargetedProposal:
         assert "patch-test-failed" in caplog.text
         client.request.assert_awaited_once()
         assert client.request.await_args.args[0] == "PATCH"
-        assert action.applied_at is None
-        assert action.applied_wikidata_statement_id is None
+        for approval in (action, refinement):
+            assert approval.applied_at is None
+            assert approval.applied_wikidata_statement_id is None
         assert cached_statement(db_session, cached).document == cached
 
     async def test_write_request_failure_leaves_approval_unapplied(

@@ -3,7 +3,7 @@
 Create proposals are posted as new statements. Targeted proposals patch the
 cached statement with guards for its complete fact, rank, and any references
 being extended. Execution never rematches or changes the approved operation.
-Equivalent approvals share one request and contribute their references to it.
+Compatible approvals share one request and contribute their references to it.
 """
 
 import asyncio
@@ -11,6 +11,7 @@ import logging
 import os
 import re
 from datetime import UTC, datetime
+from uuid import UUID
 
 import httpx2
 from sqlalchemy import delete, func, select
@@ -20,7 +21,6 @@ from .. import USER_AGENT
 from ..models import Action, Statement
 from ..proposals import (
     Mutation,
-    action_group_key,
     fact_key,
     proposal_mutation,
     qualifier_key,
@@ -28,6 +28,7 @@ from ..proposals import (
     validate_proposal,
 )
 from .diagnostics import captcha_details, reviewer_permissions
+from .document import term_dates_reversed
 from .references import is_wikimedia_import, missing_references
 
 logger = logging.getLogger(__name__)
@@ -95,9 +96,12 @@ def _write_failure(response: httpx2.Response, jwt_token: str) -> _NotApplied:
 
 
 def group_actions(actions: list[Action]) -> list[list[Action]]:
-    groups: dict[str, list[Action]] = {}
+    """Group creates by proposed fact and edits by target and reviewed snapshot."""
+    groups: dict[tuple[UUID, str | None, str], list[Action]] = {}
     for action in actions:
-        groups.setdefault(action_group_key(action), []).append(action)
+        fact = action.before if action.before is not None else action.after
+        key = action.politician_id, action.target_wikidata_statement_id, fact_key(fact)
+        groups.setdefault(key, []).append(action)
     return list(groups.values())
 
 
@@ -120,6 +124,25 @@ def _fact_guards(document: dict) -> list[dict]:
         {"op": "test", "path": "/qualifiers", "value": document["qualifiers"]},
         {"op": "test", "path": "/rank", "value": document["rank"]},
     ]
+
+
+def _targeted_mutations(actions: list[Action]) -> list[Mutation]:
+    """Apply equivalent edits once, without choosing between competing approvals."""
+    distinct = {fact_key(action.after): action for action in actions}
+    mutations: dict[str, Mutation] = {}
+    for action in distinct.values():
+        mutation = proposal_mutation(action.before, action.after)
+        if mutation is None:
+            continue
+        field = "value" if mutation.kind == "value" else mutation.new["property"]["id"]
+        if field in mutations:
+            raise _NotApplied("not sent: conflicting approved changes")
+        mutations[field] = mutation
+
+    start, end = mutations.get("P580"), mutations.get("P582")
+    if start and end and term_dates_reversed(start.new, end.new):
+        raise _NotApplied("not sent: approved start date is after end date")
+    return list(mutations.values())
 
 
 def _mutation_operation(mutation: Mutation, document: dict) -> dict:
@@ -264,20 +287,19 @@ async def _apply_targeted(
     ):
         raise _NotApplied("not sent: cached target deprecated or changed")
 
-    mutation = proposal_mutation(action.before, action.after)
+    mutations = _targeted_mutations(actions)
     eligible_references = [
         reference
         for reference in _proposed_references(actions)
         if not is_wikimedia_import(reference)
     ]
     additions = missing_references(eligible_references, cached["references"])
-    if mutation is None and not additions:
+    if not mutations and not additions:
         _mark_satisfied(db, actions, target_id)
         return True
 
     patch = _fact_guards(cached)
-    if mutation is not None:
-        patch.append(_mutation_operation(mutation, cached))
+    patch.extend(_mutation_operation(mutation, cached) for mutation in mutations)
     if additions:
         patch.extend(
             [
@@ -338,6 +360,10 @@ async def apply_action_group(
         if action.is_accepted is not True or action.applied_at is not None:
             raise ValueError(f"Action {action.id} is not an unapplied approval")
         validate_proposal(action, action.politician.wikidata_id)
+    if len(group_actions(actions)) != 1:
+        raise ValueError(
+            "Actions must share a target and snapshot or proposed creation"
+        )
 
     try:
         await _lock_writes(db, actions[0].politician_id)

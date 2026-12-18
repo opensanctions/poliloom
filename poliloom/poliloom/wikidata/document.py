@@ -49,6 +49,27 @@ def qualifier_time_value(qualifier: dict) -> WikidataDate | None:
     return _time_value(qualifier["value"])
 
 
+def gregorian_date(value: dict) -> WikidataDate | None:
+    """Return a CE Gregorian date for precision-aware comparisons."""
+    date = _time_value(value)
+    if date is None or date.is_bce:
+        return None
+    calendar = value["content"].get("calendarmodel", "").rsplit("/", 1)[-1]
+    return date if calendar == "Q1985727" else None
+
+
+def term_dates_reversed(start: dict, end: dict) -> bool:
+    """Compare term qualifiers at their common precision; overlapping dates are valid."""
+    start_date = gregorian_date(start["value"])
+    end_date = gregorian_date(end["value"])
+    if start_date is None or end_date is None:
+        return False
+    width = max(0, min(start_date.precision, end_date.precision, 11) - 8)
+    first = start_date.extract_date_parts()[:width]
+    last = end_date.extract_date_parts()[:width]
+    return None not in (*first, *last) and first > last
+
+
 def first_qualifier_time(document: dict, property_id: str) -> WikidataDate | None:
     """Time value of the first qualifier for a property, if any."""
     qualifiers = find_qualifiers(document, property_id)
