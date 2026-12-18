@@ -20,17 +20,11 @@ Journalists investigating corruption, researchers studying democratic backslidin
 
 By spending a few minutes reviewing proposed changes, you directly improve the world's open knowledge infrastructure.
 
-## Run your own instance
+## Local development
 
-PoliLoom is open source. To run your own instance:
-
-```bash
-git clone https://github.com/opensanctions/poliloom.git
-cd poliloom
-docker compose up -d
-```
-
-See [poliloom/README.md](./poliloom/README.md) for backend setup and [poliloom-gui/README.md](./poliloom-gui/README.md) for frontend setup.
+1. Start PostgreSQL, Meilisearch, and Playwright with [Podman Quadlet](./quadlet/README.md) on Linux, or provide those services yourself.
+2. [Set up the backend](./poliloom/README.md#setup) and [start the API](./poliloom/README.md#run-the-api-server) on port 8000.
+3. [Start the review interface](./poliloom-gui/README.md#setup) on port 3000.
 
 ## How it's built
 

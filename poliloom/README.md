@@ -5,8 +5,7 @@ The Python backend for PoliLoom — processes Wikidata dumps, extracts politicia
 ## Requirements
 
 - Python 3.12+ with [uv](https://docs.astral.sh/uv/)
-- PostgreSQL
-- Meilisearch
+- PostgreSQL, Meilisearch, and a Playwright browser server (on Linux, see [Podman Quadlet setup](../quadlet/README.md))
 - Linux or macOS (Windows not supported due to multiprocessing requirements)
 - OpenAI API key for the default enrichment models
 
@@ -21,21 +20,21 @@ data migrations. Do not use `alembic stamp` to skip them.
 Fresh installations and databases already at v0.2.7 (`2210003f3103`) or later
 can upgrade directly.
 
+With the required services running, install dependencies and configure the
+backend from `poliloom/`:
+
 ```bash
-# Install dependencies
 uv sync
+test -f .env || cp .env.example .env
+```
 
-# Start PostgreSQL (from project root)
-cd .. && docker compose up -d postgres
+Edit `.env` with your credentials. For the local Quadlets, uncomment
+`MEILI_MASTER_KEY` and set it to the same value as in the repository root's
+`.env`. The default service addresses already match the Quadlets.
 
-# On Linux, PostgreSQL and Meilisearch can instead run as rootless systemd
-# user services through Podman Quadlet. See ../quadlet/README.md.
+Run the database migrations:
 
-# Copy and configure environment
-cp .env.example .env
-# Edit .env with your credentials
-
-# Run database migrations
+```bash
 uv run alembic upgrade head
 ```
 
@@ -49,18 +48,8 @@ make index-dump
 make index-snapshot
 ```
 
-Restoring replaces the current local Meilisearch data. For Docker Compose:
-
-```bash
-DUMP=$(basename "$(ls -t dumps/*.dump | head -n1)")
-docker compose stop meilisearch
-docker compose rm -f meilisearch
-docker volume rm poliloom_meilisearch_data
-docker compose run --rm meilisearch meilisearch --import-dump "/dumps/$DUMP"
-docker compose up -d meilisearch
-```
-
-For Podman Quadlet:
+To restore the latest dump with Podman Quadlet, run the following from the
+repository root. **This replaces the current local Meilisearch data.**
 
 ```bash
 DUMP=$(basename "$(ls -t dumps/*.dump | head -n1)")
