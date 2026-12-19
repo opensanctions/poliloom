@@ -137,7 +137,7 @@ class ActionSkip(Base, TimestampMixin):
     """Tracks an action skipped by an individual user."""
 
     __tablename__ = "action_skips"
-    __table_args__ = (UniqueConstraint("user_id", "action_id"),)
+    __table_args__ = (UniqueConstraint("action_id", "user_id"),)
 
     id = Column(
         UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")

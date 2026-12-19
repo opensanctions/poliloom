@@ -5,7 +5,11 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import delete, select, text
+from sqlalchemy.orm import Session
 
+from poliloom.api.auth import User
+from poliloom.api.politicians import get_politician
 from poliloom.models import (
     Action,
     ActionClaim,
@@ -15,6 +19,7 @@ from poliloom.models import (
     Source,
     SourceStatus,
     Statement,
+    WikidataEntity,
 )
 from poliloom.proposals import statement_fact
 from poliloom.wikidata.date import WikidataDate
@@ -593,6 +598,43 @@ class TestGetPoliticianActions:
         assert [claim.user_id for claim in claims] == ["other", "12345"]
         assert previous.claimed_at == claims[0].claimed_at == expired_at
         assert db_session.query(ActionClaim).filter_by(action_id=own.id).count() == 1
+
+    async def test_get_skips_an_action_being_retired(self, setup_test_database):
+        engine = setup_test_database
+        qid = "Q981234"
+        with Session(engine) as db, db.begin():
+            create_with_entity(Politician, db, qid, make_terms())
+            db.flush()
+            retiring, live = uuid4(), uuid4()
+            for aid in (retiring, live):
+                db.add(
+                    Action(
+                        id=aid,
+                        subject_id=qid,
+                        action_key=aid.hex,
+                        after=birth_date_fact(),
+                    )
+                )
+
+        try:
+            # Keep the deletion uncommitted: a plain SELECT still sees both actions.
+            with Session(engine) as gc, Session(engine) as reviewer:
+                gc.execute(delete(Action).where(Action.id == retiring))
+                reviewer.execute(text("SET LOCAL lock_timeout = '1s'"))
+                response = await get_politician(
+                    qid,
+                    languages=["Q1860"],
+                    enrich=False,
+                    db=reviewer,
+                    current_user=User(user_id=12345, jwt_token="unused"),
+                )
+                assert [action.id for action in response.actions] == [live]
+                assert reviewer.scalars(select(ActionClaim.action_id)).all() == [live]
+        finally:
+            with engine.begin() as conn:
+                conn.execute(
+                    delete(WikidataEntity).where(WikidataEntity.wikidata_id == qid)
+                )
 
     def test_get_claims_all_visible_pending_actions(
         self, client, mock_auth, db_session, politician_with_pending_actions

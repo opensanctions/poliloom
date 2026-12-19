@@ -72,12 +72,20 @@ def test_migration_preserves_history_and_rekeys_decisions(db_session, upgrade_su
     )
     old = datetime(2000, 1, 1, tzinfo=UTC)
     fact = date_fact("1962")
+    # Keep the rejected proposal distinct from the cache so deduplication
+    # depends on the migrated action key, not the applicability check.
+    document = {
+        "id": "Q42$birth",
+        "rank": "normal",
+        "references": [],
+        **date_fact("1961"),
+    }
     db.execute(
         text("""
         INSERT INTO statements (politician_id, document, updated_at)
         SELECT id, :doc, :old FROM politicians
     """),
-        {"doc": json.dumps({"id": "Q42$birth", **fact}), "old": old},
+        {"doc": json.dumps(document), "old": old},
     )
     action_id = db.scalar(
         text("""

@@ -775,38 +775,3 @@ class WikidataDump(Base, TimestampMixin):
         session.merge(self)
         session.delete(self)
         session.flush()
-
-
-def delete_stale_records(session: Session, cutoff: datetime) -> dict[str, int]:
-    """Delete rows not refreshed since the previous completed dump's publication.
-
-    Import upserts refresh updated_at even for unchanged data. Using the previous
-    dump protects live writes made while the latest snapshot was being published.
-    """
-    stale_entities = WikidataEntity.updated_at <= cutoff
-    stale_statements = Statement.updated_at <= cutoff
-
-    # Retire pending edits before their targets disappear, including statements
-    # that will cascade when their value entity is deleted.
-    targets = (
-        select(Statement.wikidata_statement_id)
-        .outerjoin(WikidataEntity, Statement.entity_id == WikidataEntity.wikidata_id)
-        .where(or_(stale_statements, stale_entities))
-    )
-    session.execute(
-        delete(Action).where(
-            Action.is_accepted.is_(None),
-            Action.target_wikidata_statement_id.in_(targets),
-        )
-    )
-    return {
-        "entities": session.execute(
-            delete(WikidataEntity).where(stale_entities)
-        ).rowcount,
-        "statements": session.execute(
-            delete(Statement).where(stale_statements)
-        ).rowcount,
-        "relations": session.execute(
-            delete(WikidataRelation).where(WikidataRelation.updated_at <= cutoff)
-        ).rowcount,
-    }

@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from poliloom import USER_AGENT, search
 from poliloom.database import get_engine
+from poliloom.importer.cleanup import delete_stale_records
 from poliloom.importer.csv_source import MissingPoliticiansError, import_csv_sources
 from poliloom.importer.entity import import_entities
 from poliloom.importer.hierarchy import import_hierarchy_trees
@@ -33,7 +34,6 @@ from poliloom.models import (
     WikidataDump,
     WikidataEntity,
 )
-from poliloom.models.wikidata import delete_stale_records
 from poliloom.search import INDEX_NAME, SearchDocument
 from poliloom.storage import download_from_url, extract_bz2
 
@@ -411,6 +411,7 @@ def dump_import_politicians(file, batch_size):
 def garbage_collect():
     """Delete stale PostgreSQL records using two-dump validation.
 
+    Retire pending proposals that no longer apply to the remaining statements.
     Run index-rebuild separately to refresh search.
     """
     try:

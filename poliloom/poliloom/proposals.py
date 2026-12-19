@@ -10,8 +10,10 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
-from .models import Action
+from .models import Action, Statement
 from .wikidata.date import WikidataDate
+from .wikidata.document import find_qualifiers, gregorian_date, statement_property_id
+from .wikidata.references import is_wikimedia_import, missing_references
 
 _DATE_PROPERTIES = {"P569", "P570"}
 _ENTITY_PROPERTIES = {"P19", "P27", "P39"}
@@ -49,6 +51,87 @@ def qualifier_key(snak: dict) -> str:
 
 def fact_key(fact: dict) -> str:
     return _json((qualifier_key(fact), sorted(map(qualifier_key, fact["qualifiers"]))))
+
+
+def active_statement(subject_id: str, statement: Statement) -> bool:
+    return (
+        statement.subject_id == subject_id
+        and statement.wikidata_statement_id.partition("$")[0].upper() == subject_id
+        and statement.document["rank"] != "deprecated"
+    )
+
+
+def compatible_dates(left: dict, right: dict) -> bool:
+    if left == right:
+        return True
+    a, b = gregorian_date(left), gregorian_date(right)
+    return a is not None and b is not None and WikidataDate.dates_could_be_same(a, b)
+
+
+def _duplicates(fact: dict, document: dict) -> bool:
+    """Block a creation when its value and any known term bounds already match."""
+    prop = statement_property_id(fact)
+    if statement_property_id(document) != prop:
+        return False
+    if prop in _DATE_PROPERTIES:
+        return compatible_dates(fact["value"], document["value"])
+    if fact["value"] != document["value"]:
+        return False
+    if prop != "P39":
+        return True
+    for bound in _TERM_QUALIFIERS:
+        new = find_qualifiers(fact, bound)
+        existing = find_qualifiers(document, bound)
+        if (
+            new
+            and existing
+            and not any(
+                q["value"]["type"] == "somevalue"
+                or compatible_dates(new[0]["value"], q["value"])
+                for q in existing
+            )
+        ):
+            return False
+    return True
+
+
+def duplicate_statement(
+    subject_id: str, fact: dict, statements: dict[str, Statement]
+) -> str | None:
+    """Return the caller's statement ID so the editor can point to the duplicate."""
+    for key, statement in statements.items():
+        if active_statement(subject_id, statement) and _duplicates(
+            fact, statement.document
+        ):
+            return key
+    return None
+
+
+def proposal_references(
+    references: Iterable[dict], target: Statement | None
+) -> list[dict]:
+    if target is None:
+        return missing_references(references, [])
+    return missing_references(
+        (ref for ref in references if not is_wikimedia_import(ref)),
+        target.document["references"],
+    )
+
+
+def is_applicable(action: Action, statements: dict[str, Statement]) -> bool:
+    """Check a pending proposal against statements keyed by Wikidata statement ID."""
+    if action.before is None:
+        return duplicate_statement(action.subject_id, action.after, statements) is None
+
+    target = statements.get(action.target_wikidata_statement_id)
+    if target is None or not active_statement(action.subject_id, target):
+        return False
+    before = fact_key(action.before)
+    if fact_key(target.document) != before:
+        return False
+    return fact_key(action.after) != before or bool(
+        proposal_references(action.references_to_add, target)
+    )
 
 
 def action_group_key(action: Action) -> str:

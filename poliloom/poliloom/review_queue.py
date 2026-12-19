@@ -4,7 +4,6 @@ import os
 from datetime import timedelta
 
 from sqlalchemy import and_, exists, func, or_, select, update
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .models import (
@@ -90,6 +89,23 @@ def review_candidates_query(
     return query
 
 
+def claimable_action_ids(
+    subject_id: str, user_id: str, languages: list[str], *, include_own_claims=False
+):
+    # Take the claim FK's key-share lock when reading the action, not at insert.
+    # Skip actions already being retired instead of waiting for their deletion.
+    return (
+        select(Action.id)
+        .where(
+            Action.subject_id == subject_id,
+            reviewable_actions(
+                user_id, languages, include_own_claims=include_own_claims
+            ),
+        )
+        .with_for_update(of=Action, read=True, key_share=True, skip_locked=True)
+    )
+
+
 def claim_next(
     db: Session,
     user_id: str,
@@ -104,34 +120,26 @@ def claim_next(
     ).all()
 
     for subject_id in candidates:
-        try:
-            locked = db.scalar(
-                select(Politician.wikidata_id)
-                .where(Politician.wikidata_id == subject_id)
-                .with_for_update(of=Politician)
-            )
-            if locked is None:
-                db.rollback()
-                continue
-
-            # Recheck under the subject lock in case another reviewer got here first.
-            action_ids = db.scalars(
-                select(Action.id).where(
-                    Action.subject_id == subject_id,
-                    reviewable_actions(user_id, languages),
-                )
-            ).all()
-            if not action_ids:
-                db.rollback()
-                continue
-
-            db.add_all(
-                ActionClaim(action_id=aid, user_id=user_id) for aid in action_ids
-            )
-            db.commit()
-            return subject_id
-        except IntegrityError:
+        locked = db.scalar(
+            select(Politician.wikidata_id)
+            .where(Politician.wikidata_id == subject_id)
+            .with_for_update(of=Politician)
+        )
+        if locked is None:
             db.rollback()
+            continue
+
+        # Recheck under the subject lock in case another reviewer got here first.
+        action_ids = db.scalars(
+            claimable_action_ids(subject_id, user_id, languages)
+        ).all()
+        if not action_ids:
+            db.rollback()
+            continue
+
+        db.add_all(ActionClaim(action_id=aid, user_id=user_id) for aid in action_ids)
+        db.commit()
+        return subject_id
 
     return None
 

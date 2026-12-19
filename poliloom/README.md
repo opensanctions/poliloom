@@ -109,6 +109,11 @@ uv run poliloom import-entities --file ./dump.json
 uv run poliloom import-politicians --file ./dump.json
 ```
 
+After a successful import, `garbage-collect` also checks pending proposals
+against the remaining statements. It retires duplicate creations, edits whose
+target fact changed or disappeared, and citations with nothing left to add.
+It does not generate replacement proposals or write to Wikidata.
+
 ### Review claims
 
 Claims distribute pending actions, not permission to decide them. The queue

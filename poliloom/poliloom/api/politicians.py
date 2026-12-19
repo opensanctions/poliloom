@@ -25,7 +25,7 @@ from ..models import (
     WikidataEntity,
 )
 from ..proposals import action_group_key, fact_key
-from ..review_queue import claim_next, claim_visible_actions, reviewable_actions
+from ..review_queue import claim_next, claim_visible_actions, claimable_action_ids
 from ..scheduling import (
     enrich_until_serveable,
     process_sources,
@@ -217,7 +217,9 @@ async def get_politician(
     processing.
     """
     user_id = str(current_user.user_id)
-    action_filter = reviewable_actions(user_id, languages, include_own_claims=True)
+    action_filter = Action.id.in_(
+        claimable_action_ids(qid, user_id, languages, include_own_claims=True)
+    )
     source_filter = or_(
         exists(
             select(1).where(
@@ -328,7 +330,7 @@ async def patch_actions(
         db.execute(
             pg_insert(ActionSkip)
             .values(user_id=user_id, action_id=skip_id)
-            .on_conflict_do_nothing(index_elements=["user_id", "action_id"])
+            .on_conflict_do_nothing(index_elements=["action_id", "user_id"])
         )
         processed_count += 1
 

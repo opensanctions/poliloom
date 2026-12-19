@@ -11,9 +11,9 @@ from sqlalchemy import select
 
 from poliloom.archiving import FetchedPage
 from poliloom.editor import editor_agent
-from poliloom.enrichment import store_actions
+from poliloom.enrichment import enrich_politician, store_actions
 from poliloom.evidence import evidence_agent
-from poliloom.models import Action, Passage, Source, SourceStatus
+from poliloom.models import Action, Passage, Source, SourceStatus, Statement
 from poliloom.proposals import action_group_key, action_key
 from poliloom.scheduling import process_sources
 
@@ -69,6 +69,52 @@ def test_new_action_requires_evidence(db_session, sample_politician):
     action = Action(subject_id=sample_politician.wikidata_id, after=date_fact("1962"))
     with pytest.raises(ValueError, match="at least one stored passage"):
         store_actions(db_session, sample_politician, [action])
+
+
+@pytest.mark.parametrize("existing", [False, True])
+async def test_editor_results_rechecked_against_fresh_statements(
+    db_session, sample_politician, sample_source, existing
+):
+    qid = sample_politician.wikidata_id
+    passage = Passage(
+        subject_id=qid, source=sample_source, quotation="1962-01-15 – 2025"
+    )
+    db_session.add(passage)
+    birth = {"id": f"{qid}$birth", "rank": "normal", "references": []}
+    if existing:
+        db_session.add(
+            Statement(subject_id=qid, document={**birth, **date_fact("1962")})
+        )
+    db_session.flush()
+
+    async def respond(messages, info):
+        # Import the exact date after the editor has read its snapshot.
+        Statement.upsert_batch(
+            db_session,
+            [
+                {
+                    "subject_id": qid,
+                    "document": {**birth, **date_fact("1962-01-15")},
+                }
+            ],
+        )
+        actions = [
+            {
+                "type": "set_birth_date" if existing else "add_birth_date",
+                **({"statement": "S1"} if existing else {}),
+                "date": "1962-01-15",
+                "evidence": [1],
+            },
+            {"type": "add_death_date", "date": "2025", "evidence": [1]},
+        ]
+        return ModelResponse(parts=[TextPart(json.dumps({"actions": actions}))])
+
+    with editor_agent.override(model=FunctionModel(respond)):
+        await enrich_politician(db_session, qid)
+
+    (action,) = db_session.scalars(select(Action)).all()
+    assert action.after["property"]["id"] == "P570"
+    assert action.passages == [passage]
 
 
 @pytest.mark.parametrize("fail", [False, True])

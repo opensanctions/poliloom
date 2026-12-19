@@ -26,7 +26,14 @@ from .models import (
     Position,
     Statement,
 )
-from .proposals import statement_fact, validate_proposal
+from .proposals import (
+    active_statement,
+    compatible_dates,
+    duplicate_statement,
+    proposal_references,
+    statement_fact,
+    validate_proposal,
+)
 from .sessions import record_session
 from .wikidata.date import WikidataDate
 from .wikidata.document import (
@@ -36,7 +43,6 @@ from .wikidata.document import (
     statement_property_id,
     term_dates_reversed,
 )
-from .wikidata.references import missing_references
 
 _BIRTH_DATE = "P569"
 _DEATH_DATE = "P570"
@@ -86,19 +92,12 @@ def _time_value(text: str) -> dict:
     return {"type": "value", "content": parsed.to_rest_time_content()}
 
 
-def _compatible_dates(left: dict, right: dict) -> bool:
-    if left == right:
-        return True
-    a, b = gregorian_date(left), gregorian_date(right)
-    return a is not None and b is not None and WikidataDate.dates_could_be_same(a, b)
-
-
 def _check_refinement(old: dict, new: dict) -> None:
     if old["type"] == "somevalue":
         return
     # Proposals enforce increasing precision too; check the calendar and era
     # here, since dates_could_be_same compares only numeric date parts.
-    if old == new or not _compatible_dates(old, new):
+    if old == new or not compatible_dates(old, new):
         raise ValueError(
             "The date must refine the existing value without contradicting it."
         )
@@ -115,33 +114,6 @@ def _check_term_order(fact: dict) -> None:
 
 def _time_snak(prop: str, text: str) -> dict:
     return {"property": {"id": prop, "data_type": "time"}, "value": _time_value(text)}
-
-
-def _duplicates(fact: dict, document: dict) -> bool:
-    """Block a creation when its value and any known term bounds already match."""
-    prop = statement_property_id(fact)
-    if statement_property_id(document) != prop:
-        return False
-    if prop in (_BIRTH_DATE, _DEATH_DATE):
-        return _compatible_dates(fact["value"], document["value"])
-    if fact["value"] != document["value"]:
-        return False
-    if prop != _POSITION:
-        return True
-    for bound in (_START, _END):
-        new = find_qualifiers(fact, bound)
-        existing = find_qualifiers(document, bound)
-        if (
-            new
-            and existing
-            and not any(
-                q["value"]["type"] == "somevalue"
-                or _compatible_dates(new[0]["value"], q["value"])
-                for q in existing
-            )
-        ):
-            return False
-    return True
 
 
 def _set_term_date(target: Statement, prop: str, date: str) -> dict:
@@ -172,17 +144,9 @@ class _Editor:
     passages: dict[int, Passage] = field(default_factory=dict)
     seen: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
 
-    def _active(self, target: Statement) -> bool:
-        return (
-            target.subject_id == self.politician.wikidata_id
-            and target.wikidata_statement_id.partition("$")[0].upper()
-            == self.politician.wikidata_id
-            and target.document["rank"] != "deprecated"
-        )
-
     def target(self, statement: str, prop: str | None = None) -> Statement:
         target = self.statements.get(statement)
-        if target is None or not self._active(target):
+        if target is None or not active_statement(self.politician.wikidata_id, target):
             raise ValueError(
                 "Use a local ID for a non-deprecated statement of this politician."
             )
@@ -228,20 +192,18 @@ class _Editor:
                 after = statement_fact(target.document)
 
         if target is None:
-            for key, statement in self.statements.items():
-                if self._active(statement) and _duplicates(after, statement.document):
-                    raise ValueError(
-                        f"This change is already represented by {key}; do not add a duplicate."
-                    )
+            duplicate = duplicate_statement(
+                self.politician.wikidata_id, after, self.statements
+            )
+            if duplicate is not None:
+                raise ValueError(
+                    f"This change is already represented by {duplicate}; do not add a duplicate."
+                )
 
         sources = {p.source_id: p.source for p in passages}
-        references = missing_references(
-            (
-                {"parts": source.create_references_json()}
-                for source in sources.values()
-                if target is None or not source.wikipedia_project_id
-            ),
-            [] if target is None else target.document["references"],
+        references = proposal_references(
+            ({"parts": source.create_references_json()} for source in sources.values()),
+            target,
         )
         if edit.type == "add_reference" and not references:
             return None
@@ -432,7 +394,7 @@ async def edit(
             prompt_languages(db, {p.source_id for p in passages}),
         )
         for statement in relevant:
-            if editor._active(statement) and (
+            if active_statement(politician.wikidata_id, statement) and (
                 qid := statement_entity_id(statement.document)
             ):
                 editor.seen[statement_property_id(statement.document)].add(qid)

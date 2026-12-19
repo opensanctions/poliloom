@@ -5,12 +5,23 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, joinedload
 
 from .editor import edit
-from .models import Action, ActionEvidence, Passage, Politician
-from .proposals import action_key, validate_proposal
+from .models import Action, ActionEvidence, Passage, Politician, Statement
+from .proposals import action_key, is_applicable, validate_proposal
 
 
 def store_actions(db: Session, politician: Politician, actions: list[Action]) -> None:
     """Keep a change with different evidence separate, even after a decision."""
+    if not actions:
+        return
+    # The editor validated against the snapshot from before the model call.
+    statements = {
+        stmt.wikidata_statement_id: stmt
+        for stmt in db.scalars(
+            select(Statement)
+            .where(Statement.subject_id == politician.wikidata_id)
+            .execution_options(populate_existing=True)
+        )
+    }
     for action in actions:
         if action.subject_id != politician.wikidata_id or any(
             p.subject_id != politician.wikidata_id for p in action.passages
@@ -20,6 +31,8 @@ def store_actions(db: Session, politician: Politician, actions: list[Action]) ->
         passage_ids = {p.id for p in action.passages}
         if not passage_ids or None in passage_ids:
             raise ValueError("An editor action must cite at least one stored passage")
+        if not is_applicable(action, statements):
+            continue
         key = action_key(action, passage_ids)
         action_id = db.scalar(
             insert(Action)

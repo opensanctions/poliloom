@@ -11,6 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from poliloom import USER_AGENT, cli
+from poliloom.importer.cleanup import delete_stale_records
 from poliloom.models import (
     Action,
     DownloadAlreadyCompleteError,
@@ -24,27 +25,27 @@ from poliloom.models import (
     WikidataEntity,
     WikidataRelation,
 )
-from poliloom.models.wikidata import delete_stale_records
 from poliloom.proposals import statement_fact
+from poliloom.wikidata.date import WikidataDate
 
 from .conftest import create_with_entity, make_terms
 
 
+def _snak(prop, content):
+    return {"property": {"id": prop}, "value": {"type": "value", "content": content}}
+
+
+def _date(prop, date):
+    return _snak(prop, WikidataDate.from_date_string(date).to_rest_time_content())
+
+
 def _statement_document(statement_id):
-    """Minimal REST statement document for a time-valued statement."""
     return {
         "id": statement_id,
         "rank": "normal",
-        "property": {"id": "P569", "data_type": "time"},
-        "value": {
-            "type": "value",
-            "content": {
-                "time": "+1990-01-01T00:00:00Z",
-                "precision": 11,
-                "calendarmodel": "http://www.wikidata.org/entity/Q1985727",
-            },
-        },
+        **_date("P569", "1990-01-01"),
         "qualifiers": [],
+        "references": [],
     }
 
 
@@ -123,6 +124,108 @@ class TestCleanupFunctionality:
         assert action.id == decided_edit.id
         assert action.target_wikidata_statement_id == statement_id
         assert action.applied_wikidata_statement_id == statement_id
+
+    def test_imported_birth_date_retires_only_pending_creation(
+        self, db_session, sample_politician, sample_source
+    ):
+        qid = sample_politician.wikidata_id
+        cutoff = datetime.now(UTC) - timedelta(days=1)
+        passage = Passage(
+            subject_id=qid, source_id=sample_source.id, quotation="Born in 1990."
+        )
+        fact = {**_date("P569", "1990"), "qualifiers": []}
+        for decision in (None, True, False):
+            db_session.add(
+                Action(
+                    subject_id=qid,
+                    action_key=uuid4().hex,
+                    after=fact,
+                    is_accepted=decision,
+                    passages=[passage] if decision is None else [],
+                )
+            )
+        # The dump now supplies the full date for this year-only proposal.
+        _add_statement(db_session, qid, f"{qid}$birth")
+        db_session.flush()
+
+        assert delete_stale_records(db_session, cutoff)["pending actions"] == 1
+        assert delete_stale_records(db_session, cutoff)["pending actions"] == 0
+        assert set(db_session.scalars(select(Action.is_accepted))) == {True, False}
+        assert db_session.scalar(select(Passage.id)) == passage.id
+        assert db_session.scalar(select(Source.id)) == sample_source.id
+
+    def test_partial_term_blocks_creation_but_not_another_term_or_an_end_date_edit(
+        self, db_session, sample_politician, sample_position
+    ):
+        qid = sample_politician.wikidata_id
+
+        start = _date("P580", "2019")
+        end = _date("P582", "2023")
+        current = {**_snak("P39", sample_position.wikidata_id), "qualifiers": [start]}
+        target = f"{qid}$mayor"
+        db_session.add(
+            Statement(
+                subject_id=qid,
+                document={**current, "id": target, "rank": "normal", "references": []},
+            )
+        )
+        full = {**current, "qualifiers": [start, end]}
+        other = {**current, "qualifiers": [_date("P580", "2024")]}
+        merged = {**current, **_snak("P39", "Q999")}
+        for key, before, after in [
+            ("duplicate", None, full),
+            ("distinct", None, other),
+            ("add-end", current, full),
+            ("changed-office", merged, {**merged, "qualifiers": [start, end]}),
+        ]:
+            db_session.add(
+                Action(
+                    subject_id=qid,
+                    action_key=key,
+                    before=before,
+                    after=after,
+                    target_wikidata_statement_id=target if before else None,
+                )
+            )
+        db_session.flush()
+
+        delete_stale_records(db_session, datetime.now(UTC) - timedelta(days=1))
+
+        assert set(db_session.scalars(select(Action.action_key))) == {
+            "distinct",
+            "add-end",
+        }
+
+    def test_reference_proposal_needs_a_missing_eligible_source(
+        self, db_session, sample_politician, sample_source
+    ):
+        qid = sample_politician.wikidata_id
+        target = f"{qid}$birth"
+        existing = {"parts": sample_source.create_references_json()}
+        new = {"parts": [_snak("P854", "https://example.org/bio")]}
+        wiki = {"parts": [_snak("P143", "Q328")]}
+        document = {**_statement_document(target), "references": [existing]}
+        db_session.add(Statement(subject_id=qid, document=document))
+        fact = statement_fact(document)
+        for key, refs in [
+            ("satisfied", [existing, wiki]),
+            ("missing", [existing, new]),
+        ]:
+            db_session.add(
+                Action(
+                    subject_id=qid,
+                    action_key=key,
+                    before=fact,
+                    after=fact,
+                    target_wikidata_statement_id=target,
+                    references_to_add=refs,
+                )
+            )
+        db_session.flush()
+
+        delete_stale_records(db_session, datetime.now(UTC) - timedelta(days=1))
+
+        assert db_session.scalars(select(Action.action_key)).all() == ["missing"]
 
     def test_identical_reimports_refresh_all_gc_timestamps(self, db_session: Session):
         """An unchanged row is just as current as one with new data."""
@@ -379,9 +482,19 @@ class TestIntegrationWorkflow:
         )
         db_session.flush()
         for name, timestamp in (("old", old), ("live", between_dumps)):
-            _add_statement(
+            statement = _add_statement(
                 db_session, politician.wikidata_id, f"Q703${name}", timestamp=timestamp
             )
+            if name == "old":
+                # The only match for this proposal disappears during cleanup.
+                statement.document.update(_date("P569", "1960"))
+                db_session.add(
+                    Action(
+                        subject_id=politician.wikidata_id,
+                        action_key="still-needed",
+                        after=statement_fact(statement.document),
+                    )
+                )
             db_session.add(
                 WikidataRelation(
                     parent_entity_id="Q704",
@@ -408,6 +521,9 @@ class TestIntegrationWorkflow:
             assert db_session.scalars(
                 select(Statement.wikidata_statement_id)
             ).all() == ["Q703$live"]
+            assert db_session.scalars(select(Action.action_key)).all() == [
+                "still-needed"
+            ]
             assert db_session.scalars(select(WikidataRelation.statement_id)).all() == [
                 "Q703$relation-live"
             ]
