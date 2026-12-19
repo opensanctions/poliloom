@@ -433,7 +433,7 @@ describe('PoliticianEvaluation', () => {
     const result = {
       success: false,
       message: 'Recorded 0 decisions or skips',
-      errors: ['Action action-1 is not claimed by user 12345'],
+      errors: ['Action action-1 is not pending'],
     }
     mockFetch.mockImplementation((url, options) => {
       if (options?.method === 'PATCH') {

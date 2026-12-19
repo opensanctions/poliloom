@@ -562,20 +562,16 @@ class TestGetPoliticianActions:
         foreign_live = create_action(sample_politician, birth_date_fact())
         own = create_action(sample_politician, birth_date_fact())
         foreign_expired = create_action(sample_politician, birth_date_fact())
-        db_session.add(
-            ActionClaim(
-                user_id="12345",
-                action_id=foreign_live.id,
-                released_at=datetime.now(UTC),
-            )
+        expired_at = datetime.now(UTC) - get_claim_ttl() - timedelta(seconds=1)
+        previous = ActionClaim(
+            user_id="12345", action_id=foreign_live.id, claimed_at=expired_at
         )
+        db_session.add(previous)
         db_session.add(ActionClaim(user_id="other", action_id=foreign_live.id))
         db_session.add(ActionClaim(user_id="12345", action_id=own.id))
         db_session.add(
             ActionClaim(
-                user_id="other",
-                action_id=foreign_expired.id,
-                claimed_at=datetime.now(UTC) - get_claim_ttl() - timedelta(seconds=1),
+                user_id="other", action_id=foreign_expired.id, claimed_at=expired_at
             )
         )
         db_session.flush()
@@ -595,8 +591,8 @@ class TestGetPoliticianActions:
             .all()
         )
         assert [claim.user_id for claim in claims] == ["other", "12345"]
-        assert claims[0].released_at is not None
-        assert claims[1].released_at is None
+        assert previous.claimed_at == claims[0].claimed_at == expired_at
+        assert db_session.query(ActionClaim).filter_by(action_id=own.id).count() == 1
 
     def test_get_claims_all_visible_pending_actions(
         self, client, mock_auth, db_session, politician_with_pending_actions

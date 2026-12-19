@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 import httpx2
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload, selectinload
@@ -25,17 +25,7 @@ from ..models import (
     WikidataEntity,
 )
 from ..proposals import action_group_key, fact_key
-from ..review_queue import (
-    available_to_user,
-    claim_cutoff,
-    claim_next,
-    claim_visible_actions,
-    language_visible,
-    live_claim,
-    not_skipped,
-    pending,
-    refresh_claims,
-)
+from ..review_queue import claim_next, claim_visible_actions, reviewable_actions
 from ..scheduling import (
     enrich_until_serveable,
     process_sources,
@@ -227,12 +217,7 @@ async def get_politician(
     processing.
     """
     user_id = str(current_user.user_id)
-    action_filter = and_(
-        pending(Action),
-        language_visible(Action, languages),
-        not_skipped(Action, user_id),
-        available_to_user(Action, user_id),
-    )
+    action_filter = reviewable_actions(user_id, languages, include_own_claims=True)
     source_filter = or_(
         exists(
             select(1).where(
@@ -260,12 +245,12 @@ async def get_politician(
     if not politician:
         raise HTTPException(status_code=404, detail="Politician not found")
 
-    claim_visible_actions(db, user_id, politician, languages)
+    subject = politician.wikidata_entity
+    claim_visible_actions(db, user_id, subject.actions)
     new_sources = (
         create_enrichment_sources(politician, db, languages=languages) if enrich else []
     )
 
-    subject = politician.wikidata_entity
     response = build_politician_response(subject, _load_value_entities(db, subject))
 
     db.commit()
@@ -285,8 +270,8 @@ async def patch_actions(
     """
     Record submitted actions and skips for a politician.
 
-    Decisions require a live claim and do not change the proposal. Accepted
-    actions are applied to Wikidata after the decisions are committed. Write
+    Claims distribute work, but the first decision on a pending action wins.
+    Accepted actions are applied to Wikidata after the decisions are committed. Write
     failures do not affect the decision response.
     Skips hide a pending action for the current user without deciding it.
     Missing actions (for example, retired duplicates) are ignored in both lists.
@@ -301,8 +286,6 @@ async def patch_actions(
         )
 
     user_id = str(current_user.user_id)
-    refresh_claims(db, user_id, qid)
-    cutoff = claim_cutoff()
 
     decided_actions = []
     accepted_actions = []
@@ -319,9 +302,6 @@ async def patch_actions(
             continue
         if action.is_accepted is not None:
             errors.append(f"Action {submitted.id} is not pending")
-            continue
-        if not db.scalar(select(live_claim(action, user_id=user_id, cutoff=cutoff))):
-            errors.append(f"Action {submitted.id} is not claimed by user {user_id}")
             continue
 
         action.is_accepted = submitted.is_accepted

@@ -109,6 +109,13 @@ uv run poliloom import-entities --file ./dump.json
 uv run poliloom import-politicians --file ./dump.json
 ```
 
+### Review claims
+
+Claims distribute pending actions, not permission to decide them. The queue
+ignores claims older than `CLAIM_TTL_MINUTES` (default 30) without deleting
+history. Any authenticated reviewer can decide a pending action; the first
+committed decision wins.
+
 ### Extract politician data
 
 Enrichment is demand-driven. `POST /politicians/claim` finishes any enrichment

@@ -114,21 +114,9 @@ class ActionEvidence(Base):
 
 
 class ActionClaim(Base, TimestampMixin):
-    """Tracks a user's current or past claim on an action for review.
-
-    Liveness is evaluated via claimed_at for unreleased claims. Expired claims
-    are released opportunistically and retained as history.
-    """
+    """Review claim history. Only recent claims affect work distribution."""
 
     __tablename__ = "action_claims"
-    __table_args__ = (
-        Index(
-            "uq_action_claims_unreleased_action",
-            "action_id",
-            unique=True,
-            postgresql_where=text("released_at IS NULL"),
-        ),
-    )
 
     id = Column(
         UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
@@ -143,7 +131,6 @@ class ActionClaim(Base, TimestampMixin):
     claimed_at = Column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), index=True
     )
-    released_at = Column(DateTime(timezone=True), nullable=True)
 
 
 class ActionSkip(Base, TimestampMixin):

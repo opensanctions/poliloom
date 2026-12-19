@@ -7,7 +7,6 @@ from sqlalchemy.exc import IntegrityError
 
 from poliloom.models import (
     Action,
-    ActionClaim,
     ActionEvidence,
     ActionSkip,
     Passage,
@@ -216,44 +215,6 @@ class TestActionEvidence:
 
         with pytest.raises(IntegrityError):
             db_session.flush()
-
-
-class TestActionClaims:
-    """Unreleased claims are unique per action; released claims remain as history."""
-
-    def test_claim_created(self, db_session, create_action):
-        action = create_action(fact("P569"))
-        claim = ActionClaim(action_id=action.id, user_id="user123")
-        db_session.add(claim)
-        db_session.flush()
-        db_session.refresh(claim)
-
-        assert claim.user_id == "user123"
-        assert claim.claimed_at is not None
-
-    def test_second_unreleased_claim_for_same_action_rejected(
-        self, db_session, create_action
-    ):
-        action = create_action(fact("P569"))
-        db_session.add(ActionClaim(action_id=action.id, user_id="user123"))
-        db_session.flush()
-        db_session.add(ActionClaim(action_id=action.id, user_id="user456"))
-
-        with pytest.raises(IntegrityError):
-            db_session.flush()
-
-    def test_released_claim_allows_new_claim_for_same_action(
-        self, db_session, create_action
-    ):
-        action = create_action(fact("P569"))
-        first = ActionClaim(action_id=action.id, user_id="user123")
-        db_session.add(first)
-        db_session.flush()
-        first.released_at = first.claimed_at
-        db_session.add(ActionClaim(action_id=action.id, user_id="user456"))
-        db_session.flush()
-
-        assert db_session.query(ActionClaim).filter_by(action_id=action.id).count() == 2
 
 
 class TestActionSkips:

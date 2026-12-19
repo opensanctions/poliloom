@@ -164,7 +164,8 @@ class TestReviewQueue:
         assert claim_next(db_session, "user-a", ["Q1860"]) is None
 
         claim = db_session.query(ActionClaim).filter_by(action_id=action.id).one()
-        claim.claimed_at = datetime.now(UTC) - timedelta(hours=1)
+        expired_at = datetime.now(UTC) - timedelta(hours=1)
+        claim.claimed_at = expired_at
         db_session.commit()
         assert claim_next(db_session, "user-b", ["Q1860"]) == "Q123456"
         claims = (
@@ -174,5 +175,4 @@ class TestReviewQueue:
             .all()
         )
         assert [claim.user_id for claim in claims] == ["user-a", "user-b"]
-        assert claims[0].released_at is not None
-        assert claims[1].released_at is None
+        assert claims[0].claimed_at == expired_at

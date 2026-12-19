@@ -40,7 +40,7 @@ def decision(action, accept=True):
 
 @pytest.fixture
 def create_action(db_session, sample_politician):
-    def create(*, claim="12345", claimed_at=None, released_at=None, **fields):
+    def create(**fields):
         action = Action(
             **{
                 "action_key": uuid4().hex,
@@ -50,16 +50,6 @@ def create_action(db_session, sample_politician):
             }
         )
         db_session.add(action)
-        db_session.flush()
-        if claim is not None:
-            db_session.add(
-                ActionClaim(
-                    user_id=claim,
-                    action_id=action.id,
-                    claimed_at=claimed_at,
-                    released_at=released_at,
-                )
-            )
         db_session.flush()
         return action
 
@@ -121,7 +111,7 @@ def test_groups_only_approved_equivalent_proposals(
     second = create_action(references_to_add=cite("https://example.com/second"))
     discarded = create_action(references_to_add=cite("https://example.com/discarded"))
     skipped = create_action(after=birth_date("1972"))
-    create_action(claim="999", references_to_add=cite("https://example.com/other"))
+    create_action(references_to_add=cite("https://example.com/other"))
     different = create_action(after=birth_date("1971"))
 
     response = submit(
@@ -159,7 +149,7 @@ def test_rejection_does_not_retire_equivalent_pending_creates(
     apply, client, mock_auth, db_session, create_action
 ):
     rejected = create_action()
-    sibling = create_action(claim="999")
+    sibling = create_action()
 
     result = submit(client, mock_auth, [decision(rejected, False)]).json()
 
@@ -196,34 +186,26 @@ def test_apply_failure_does_not_change_successful_decision_response(
     assert action.applied_at is action.applied_wikidata_statement_id is None
 
 
-@pytest.mark.parametrize("claim", [None, "999", "12345"])
-def test_decision_requires_an_unreleased_claim(
-    claim, client, mock_auth, db_session, create_action
-):
-    action = create_action(
-        claim=claim, released_at=datetime.now(UTC) if claim == "12345" else None
-    )
-
-    result = submit(client, mock_auth, [decision(action)]).json()
-
-    assert result["success"] is False
-    assert result["errors"] == [f"Action {action.id} is not claimed by user 12345"]
-    db_session.refresh(action)
-    assert action.is_accepted is action.decided_by_user_id is None
-
-
 @patch("poliloom.api.politicians.apply_action_group", new_callable=AsyncMock)
-def test_refreshes_an_expired_own_claim(
+def test_first_decision_wins_even_after_another_reviewer_claims_the_action(
     apply, client, mock_auth, db_session, create_action
 ):
-    apply.return_value = True
-    action = create_action(claimed_at=datetime.now(UTC) - timedelta(hours=1))
+    action = create_action()
+    expired_at = datetime.now(UTC) - timedelta(days=1)
+    original = ActionClaim(action_id=action.id, user_id="12345", claimed_at=expired_at)
+    current = ActionClaim(action_id=action.id, user_id="999")
+    db_session.add_all([original, current])
+    db_session.flush()
 
-    result = submit(client, mock_auth, [decision(action)]).json()
+    first = submit(client, mock_auth, [decision(action, False)]).json()
+    assert first["success"] is True
+    assert original.claimed_at == expired_at
 
-    assert result["errors"] == []
-    db_session.refresh(action)
-    assert action.is_accepted is True
+    second = submit(client, mock_auth, [decision(action)]).json()
+    assert second["errors"] == [f"Action {action.id} is not pending"]
+    assert action.is_accepted is False
+    assert action.decided_by_user_id == "12345"
+    apply.assert_not_awaited()
 
 
 @pytest.mark.parametrize("skip", [False, True])
@@ -302,7 +284,7 @@ def test_missing_actions_are_ignored_in_decisions_and_skips(
 def test_skip_is_undecided_idempotent_and_does_not_broadcast(
     notify, client, mock_auth, db_session, create_action
 ):
-    action = create_action(claim=None)
+    action = create_action()
 
     for _ in range(2):
         result = submit(client, mock_auth, [], skips=[action]).json()
@@ -326,18 +308,17 @@ def test_broadcasts_decision_count_after_partial_success(
     apply, notify, client, mock_auth, db_session, create_action
 ):
     apply.return_value = True
-    create_action(is_accepted=False)
+    invalid = create_action(is_accepted=False)
     accepted = create_action()
-    invalid = create_action(claim=None)
 
     result = submit(client, mock_auth, [decision(accepted), decision(invalid)]).json()
 
     assert result["success"] is False
-    assert result["errors"] == [f"Action {invalid.id} is not claimed by user 12345"]
+    assert result["errors"] == [f"Action {invalid.id} is not pending"]
     db_session.refresh(accepted)
     db_session.refresh(invalid)
     assert accepted.is_accepted is True
-    assert invalid.is_accepted is None
+    assert invalid.is_accepted is False
     notify.assert_called_once()
     assert notify.call_args.args[0] == DecisionCountEvent(total=2)
 
