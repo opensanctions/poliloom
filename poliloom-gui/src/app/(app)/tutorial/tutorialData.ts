@@ -1,12 +1,5 @@
-import type {
-  Action,
-  Politician,
-  RestValue,
-  SourceResponse,
-  Statement,
-  StatementFact,
-  TermMaps,
-} from '@/types'
+import type { ReviewData } from '@/components/evaluation/EvaluationView'
+import type { Action, RestValue, SourceResponse, Statement, StatementFact, TermMaps } from '@/types'
 
 export const TUTORIAL_PAGE_IDS = ['tutorial-page-1', 'tutorial-page-2'] as const
 
@@ -15,7 +8,7 @@ export interface Exercise {
   title: string
   intro: string
   instruction: string
-  politician: Politician
+  politician: ReviewData
   answers: Record<string, boolean>
   hint: string
   successTitle: string
@@ -44,7 +37,6 @@ const terms = (label: string): TermMaps => ({
   descriptions: {},
   aliases: {},
 })
-const jane = { wikidata_id: null, terms: terms('Jane Doe') }
 
 function date(time: string, precision: number): RestValue {
   return {
@@ -130,8 +122,6 @@ export const exercises: Exercise[] = [
     instruction:
       'Compare the two proposed additions with the source. Accept Jane’s birth date and discard the other one.',
     politician: {
-      ...jane,
-      id: 'birth-dates',
       sources: [profile],
       statements: [],
       actions: [
@@ -157,8 +147,6 @@ export const exercises: Exercise[] = [
     instruction:
       'Compare each proposal with what’s on Wikidata. Use “View source” to check the evidence. Which changes would you make?',
     politician: {
-      ...jane,
-      id: 'mixed-review',
       sources: [profile, biography],
       statements: [member, birthplace],
       actions: [

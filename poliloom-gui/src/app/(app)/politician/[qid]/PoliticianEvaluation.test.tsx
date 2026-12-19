@@ -3,7 +3,9 @@ import { screen, fireEvent, waitFor, render, within, act } from '@testing-librar
 import { useSession } from 'next-auth/react'
 import '@/test/mocks'
 import { mockRouterPush, mockRouterRefresh, mockFetch, mockUseFilters } from '@/test/mocks'
+import { fetchWithAuth } from '@/lib/api-auth'
 import { PoliticianEvaluation } from './PoliticianEvaluation'
+import PoliticianPage from './page'
 import type {
   Action,
   ActionEvidence,
@@ -18,6 +20,9 @@ import type {
   StatementFact,
   TermMaps,
 } from '@/types'
+
+vi.mock('@/lib/api-auth', () => ({ fetchWithAuth: vi.fn() }))
+vi.mock('@/lib/filters', () => ({ resolveLanguageQids: async () => [] }))
 
 const mockUseEventStream = vi.fn()
 vi.mock('@/contexts/EventStreamContext', () => ({
@@ -125,7 +130,6 @@ function makeStatement(
 }
 
 const politician: Politician = {
-  id: 'pol-1',
   wikidata_id: 'Q987654',
   terms: terms({ en: 'Test Politician' }),
   sources: [testSource],
@@ -159,14 +163,17 @@ function mockApiResponse(body: unknown, ok = true) {
   return Promise.resolve({ ok, json: async () => body } as Response)
 }
 
-function notifySource(source: Pick<SourceResponse, 'id' | 'status' | 'http_status_code'>) {
+function notifySource(
+  source: Pick<SourceResponse, 'id' | 'status' | 'http_status_code'>,
+  wikidataIds = [politician.wikidata_id],
+) {
   const handler = mockUseEventStream.mock.calls.findLast(
     ([eventType]) => eventType === 'source_status',
   )?.[1] as (event: SourceStatusEvent) => Promise<void>
   return act(async () => {
     await handler({
       type: 'source_status',
-      politician_ids: [politician.id],
+      wikidata_ids: wikidataIds,
       source_id: source.id,
       status: source.status,
       http_status_code: source.http_status_code,
@@ -191,8 +198,10 @@ describe('PoliticianEvaluation', () => {
   it('renders the politician name from terms and the wikidata id', () => {
     render(<PoliticianEvaluation politician={politician} />)
 
-    expect(screen.getByText('Test Politician')).toBeInTheDocument()
-    expect(screen.getByText('(Q987654)')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Test Politician (Q987654)' })).toHaveAttribute(
+      'href',
+      'https://www.wikidata.org/wiki/Q987654',
+    )
   })
 
   it('renders statements as current Wikidata context', () => {
@@ -446,10 +455,19 @@ describe('PoliticianEvaluation', () => {
     })
   })
 
-  it('does not claim work when entering, changing, or leaving politician routes', () => {
-    const { rerender, unmount } = render(<PoliticianEvaluation politician={politician} />)
+  it('keeps the review on a same-QID refresh and resets it on QID navigation', async () => {
+    const loadPage = (data: Politician) => {
+      vi.mocked(fetchWithAuth).mockResolvedValueOnce(Response.json(data))
+      return PoliticianPage({ params: Promise.resolve({ qid: data.wikidata_id }) })
+    }
+    const { rerender, unmount } = render(await loadPage(politician))
+    fireEvent.click(screen.getAllByRole('button', { name: '✓ Accept' })[0])
 
-    rerender(<PoliticianEvaluation politician={{ ...politician, wikidata_id: 'Q111111' }} />)
+    rerender(await loadPage(politician))
+    expect(screen.getByRole('button', { name: 'Submit Decisions & Next' })).toBeVisible()
+
+    rerender(await loadPage({ ...politician, wikidata_id: 'Q111111' }))
+    expect(screen.getByRole('button', { name: 'Skip Politician' })).toBeVisible()
     unmount()
 
     expect(mockFetch).not.toHaveBeenCalled()
@@ -486,17 +504,7 @@ describe('PoliticianEvaluation', () => {
     const { rerender } = render(<PoliticianEvaluation politician={politician} />)
     fireEvent.click(screen.getAllByText('✓ Accept')[0])
     mockFetch.mockResolvedValueOnce(Response.json({ code: 'review-paused' }, { status: 403 }))
-    const handler = mockUseEventStream.mock.calls.find(
-      ([eventType]) => eventType === 'source_status',
-    )?.[1] as (event: SourceStatusEvent) => Promise<void>
-    await act(async () => {
-      await handler({
-        type: 'source_status',
-        politician_ids: [politician.id],
-        source_id: testSource.id,
-        status: 'done',
-      })
-    })
+    await notifySource(testSource)
     expect(eligible.update).toHaveBeenCalledExactlyOnceWith()
     expect(mockRouterRefresh).not.toHaveBeenCalled()
     expect(screen.getByRole('alert')).toHaveTextContent(/only in this tab/)
@@ -519,17 +527,7 @@ describe('PoliticianEvaluation', () => {
     mockUseFilters.mockReturnValue({ languageQids: ['Q1860', 'Q188'], countryQids: [] })
     render(<PoliticianEvaluation politician={processing} />)
 
-    const handler = mockUseEventStream.mock.calls.find(
-      ([eventType]) => eventType === 'source_status',
-    )?.[1] as (event: SourceStatusEvent) => Promise<void>
-    await act(async () => {
-      await handler({
-        type: 'source_status',
-        politician_ids: [processing.id],
-        source_id: testSource.id,
-        status: 'done',
-      })
-    })
+    await notifySource(testSource, ['Q111111', processing.wikidata_id])
     expect(mockRouterRefresh).not.toHaveBeenCalled()
     expect(mockFetch).toHaveBeenCalledWith(
       '/api/politicians/Q987654?enrich=false&languages=Q1860&languages=Q188',
@@ -542,6 +540,15 @@ describe('PoliticianEvaluation', () => {
       ),
     ).not.toBeInTheDocument()
     expect(mockFetch.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(0)
+  })
+
+  it('ignores a source-status event for other politicians even if the source is shared', async () => {
+    render(<PoliticianEvaluation politician={politician} />)
+
+    await notifySource({ ...testSource, status: 'enrichment_error' }, ['Q111111'])
+
+    expect(mockFetch).not.toHaveBeenCalled()
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
   })
 
   it('clears the processing notice after success without hiding the older failure label', async () => {
@@ -628,17 +635,7 @@ describe('PoliticianEvaluation', () => {
       Response.json({ ...politician, sources: [testSource, otherSource] }),
     )
 
-    const handler = mockUseEventStream.mock.calls.find(
-      ([eventType]) => eventType === 'source_status',
-    )?.[1] as (event: SourceStatusEvent) => Promise<void>
-    await act(async () => {
-      await handler({
-        type: 'source_status',
-        politician_ids: [politician.id],
-        source_id: otherSource.id,
-        status: 'done',
-      })
-    })
+    await notifySource(otherSource)
 
     expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${testSource.id}/html`)
   })

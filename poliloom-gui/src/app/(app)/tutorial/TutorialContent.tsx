@@ -8,6 +8,7 @@ import {
   findInitialSelection,
   type SourceSelection,
 } from '@/components/evaluation/EvaluationView'
+import { PoliticianHeader } from '@/components/evaluation/PoliticianHeader'
 import { useSettings } from '@/contexts/SettingsContext'
 import { useClaimPolitician } from '@/hooks/useClaimPolitician'
 import { TutorialActions } from './_components/TutorialActions'
@@ -35,6 +36,7 @@ function ReviewExercise({
   return (
     <EvaluationView
       politician={politician}
+      header={<PoliticianHeader name="Jane Doe" />}
       selection={selection}
       onSelectionChange={setSelection}
       sourcesApiPath="/api/tutorial-pages"

@@ -20,8 +20,7 @@ export interface SourceResponse {
 }
 
 export interface Politician {
-  id: string
-  wikidata_id: string | null
+  wikidata_id: string
   terms: TermMaps
   sources: SourceResponse[]
   statements: Statement[]
@@ -100,7 +99,7 @@ export interface StatsResponse {
 
 export interface SourceStatusEvent {
   type: 'source_status'
-  politician_ids: string[]
+  wikidata_ids: string[]
   source_id: string
   status: SourceStatus
   http_status_code?: number | null

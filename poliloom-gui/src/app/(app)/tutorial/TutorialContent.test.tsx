@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSession } from 'next-auth/react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import {
   defaultSettingsContext,
@@ -50,6 +50,9 @@ describe('Tutorial', () => {
     expect(screen.getByText('Give It a Try')).toBeInTheDocument()
     expect(screen.getByText(/Nothing you do in this tutorial/)).toBeInTheDocument()
     click("Let's do it")
+    const heading = screen.getByRole('heading', { name: 'Jane Doe' })
+    expect(within(heading).queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '+ Add Source' })).not.toBeInTheDocument()
     expect(screen.getAllByText('Proposed addition')).toHaveLength(2)
     expect(screen.getByText('Not recorded')).toBeInTheDocument()
     expect(screen.getByText('March 15, 1975')).toBeInTheDocument()

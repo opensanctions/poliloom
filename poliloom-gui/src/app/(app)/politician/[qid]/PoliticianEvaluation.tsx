@@ -7,9 +7,12 @@ import { reviewPaused } from '@/lib/wikidata/review'
 import { useRouter } from 'next/navigation'
 import { PatchActionsResponse, Politician, ReviewSubmitPayload, SourceResponse } from '@/types'
 import { useFilters } from '@/contexts/FilterContext'
+import { useLabelLanguages } from '@/contexts/LabelLanguageContext'
+import { best_label } from '@/lib/labels'
 import { useClaimPolitician } from '@/hooks/useClaimPolitician'
 import { useEventStream } from '@/contexts/EventStreamContext'
 import { isProcessingInterruption } from '@/components/evaluation/sourceStatus'
+import { PoliticianHeader } from '@/components/evaluation/PoliticianHeader'
 import { Button } from '@/components/ui/Button'
 import {
   EvaluationView,
@@ -26,6 +29,7 @@ interface PoliticianEvaluationProps {
 export function PoliticianEvaluation({ politician: initial }: PoliticianEvaluationProps) {
   const router = useRouter()
   const { languageQids } = useFilters()
+  const labelLanguages = useLabelLanguages()
   const { claimAndNavigate, isClaiming, restriction } = useClaimPolitician()
   const { data: session, status, update } = useSession()
   const [refusal, setRefusal] = useState<{
@@ -115,11 +119,11 @@ export function PoliticianEvaluation({ politician: initial }: PoliticianEvaluati
   useEventStream(
     'source_status',
     (event) => {
-      if (pause || !event.politician_ids.includes(politician.id)) return
+      if (pause || !event.wikidata_ids.includes(politician.wikidata_id)) return
       noteSourceOutcome(event.source_id, event)
       return refreshSources()
     },
-    [politician.id],
+    [politician.wikidata_id],
   )
 
   const submit = useCallback(
@@ -194,6 +198,12 @@ export function PoliticianEvaluation({ politician: initial }: PoliticianEvaluati
       <Activity mode={pause ? 'hidden' : 'visible'}>
         <EvaluationView
           politician={politician}
+          header={
+            <PoliticianHeader
+              name={best_label(politician.terms, labelLanguages, politician.wikidata_id)}
+              wikidataId={politician.wikidata_id}
+            />
+          }
           selection={selection}
           onSelectionChange={setSelection}
           onSubmit={submit}

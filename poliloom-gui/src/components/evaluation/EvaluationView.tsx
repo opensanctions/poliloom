@@ -10,16 +10,15 @@ import {
   type SourceResponse,
 } from '@/types'
 import { buildSubmission, groupStatementsIntoSections, type ProposalDecisions } from '@/lib/actions'
-import { best_label } from '@/lib/labels'
-import { useLabelLanguages } from '@/contexts/LabelLanguageContext'
 import { useIframeAutoHighlight } from '@/hooks/useIframeHighlighting'
 import { highlightTextInScope } from '@/lib/textHighlighter'
 import { TwoPanel } from '@/components/layout/TwoPanel'
 import { CenteredCard } from '@/components/ui/CenteredCard'
 import { StatementGroupView } from './StatementGroupView'
-import { PoliticianHeader } from './PoliticianHeader'
 import { SourceViewer } from './SourceViewer'
 import { SourcesSection } from './SourcesSection'
+
+export type ReviewData = Pick<Politician, 'sources' | 'statements' | 'actions'>
 
 export interface SourceSelection {
   source: SourceResponse
@@ -27,7 +26,7 @@ export interface SourceSelection {
 }
 
 export function findInitialSelection(
-  politician: Politician,
+  politician: ReviewData,
   languageQids: string[],
 ): SourceSelection | null {
   const ready = politician.actions
@@ -40,7 +39,7 @@ export function findInitialSelection(
 }
 
 export function findSelectionForSource(
-  politician: Politician,
+  politician: ReviewData,
   sourceId: string,
 ): SourceSelection | null {
   const source = politician.sources.find((s) => s.id === sourceId)
@@ -64,7 +63,8 @@ export interface FooterContext {
 }
 
 interface EvaluationViewProps {
-  politician: Politician
+  politician: ReviewData
+  header: ReactNode
   selection: SourceSelection | null
   onSelectionChange: (selection: SourceSelection | null) => void
   onSubmit?: (payload: ReviewSubmitPayload) => Promise<PatchActionsResponse | void>
@@ -76,6 +76,7 @@ interface EvaluationViewProps {
 
 export function EvaluationView({
   politician,
+  header,
   selection,
   onSelectionChange,
   onSubmit,
@@ -84,7 +85,6 @@ export function EvaluationView({
   sourceProcessingFailed,
   onAddSource,
 }: EvaluationViewProps) {
-  const labelLanguages = useLabelLanguages()
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [decisions, setDecisions] = useState<ProposalDecisions>({})
   const [decisionErrors, setDecisionErrors] = useState<string[]>([])
@@ -167,27 +167,18 @@ export function EvaluationView({
 
   const activeSourceId = selection?.source.id ?? null
 
-  const politicianName = best_label(
-    politician.terms,
-    labelLanguages,
-    politician.wikidata_id ?? politician.id,
-  )
-
   const leftPanel = (
     <div className="grid grid-rows-[1fr_auto] h-full">
       <div className="overflow-y-auto min-h-0 p-6" ref={statementsRef}>
         <div className="flex flex-col gap-8">
-          <PoliticianHeader
-            name={politicianName}
-            wikidataId={politician.wikidata_id ?? undefined}
-          />
+          {header}
 
           <SourcesSection
             sources={politician.sources}
             activeSourceId={activeSourceId}
             processingFailed={sourceProcessingFailed}
             onViewSource={handleViewSource}
-            onAddSource={onAddSource && politician.wikidata_id ? onAddSource : undefined}
+            onAddSource={onAddSource}
           />
 
           {sections.map((section) => (

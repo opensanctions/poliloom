@@ -46,7 +46,7 @@ describe('EventStreamContext', () => {
 
     const event: SSEEvent = {
       type: 'source_status',
-      politician_ids: ['politician-1'],
+      wikidata_ids: ['Q123'],
       source_id: 'source-1',
       status: 'done',
     }

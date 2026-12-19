@@ -4,6 +4,7 @@ import { screen, fireEvent, render, waitFor, within } from '@testing-library/rea
 import { mockUseLabelLanguages } from '@/test/mocks'
 import {
   EvaluationView,
+  type ReviewData,
   SourceSelection,
   findInitialSelection,
   findSelectionForSource,
@@ -11,7 +12,6 @@ import {
 import type {
   Action,
   ActionEvidence,
-  Politician,
   RestReference,
   RestSnak,
   RestStatement,
@@ -23,13 +23,20 @@ import type {
 } from '@/types'
 
 type EvaluationViewProps = ComponentProps<typeof EvaluationView>
-type WrapperProps = Omit<EvaluationViewProps, 'selection' | 'onSelectionChange'>
+type WrapperProps = Omit<EvaluationViewProps, 'header' | 'selection' | 'onSelectionChange'>
 
 function ControlledEvaluationView(props: WrapperProps) {
   const [selection, setSelection] = useState<SourceSelection | null>(() =>
     findInitialSelection(props.politician, []),
   )
-  return <EvaluationView {...props} selection={selection} onSelectionChange={setSelection} />
+  return (
+    <EvaluationView
+      {...props}
+      header={null}
+      selection={selection}
+      onSelectionChange={setSelection}
+    />
+  )
 }
 
 // --- Fixtures ---
@@ -180,10 +187,7 @@ const source3: SourceResponse = {
   language_qids: [],
 }
 
-const politicianWithDifferentSources: Politician = {
-  id: 'pol-1',
-  wikidata_id: 'Q100',
-  terms: terms({ en: 'Multi-Source Politician' }),
+const politicianWithDifferentSources: ReviewData = {
   sources: [source1, source2, source3],
   statements: [],
   actions: [
@@ -221,10 +225,7 @@ const birthplaceStatement = makeStatement('stmt-3', 'P19', entityContent('Q500')
   entityTerms: terms({ en: 'Test City' }),
 })
 
-const politicianWithStatements: Politician = {
-  id: 'pol-2',
-  wikidata_id: 'Q101',
-  terms: terms({ en: 'Statement Politician' }),
+const politicianWithStatements: ReviewData = {
   sources: [source1],
   statements: [birthStatement, positionStatement, birthplaceStatement],
   actions: [
@@ -393,7 +394,7 @@ describe('EvaluationView', () => {
         qualifiers: [startTimeQualifier('+2014-00-00T00:00:00Z', 9)],
         entityTerms: terms({ en: 'Mayor' }),
       })
-      const politician: Politician = {
+      const politician: ReviewData = {
         ...politicianWithStatements,
         statements: [positionStatement, middle, first],
         actions: [
@@ -450,7 +451,7 @@ describe('EvaluationView', () => {
     })
 
     it('falls back to the QID when an entity has no labels', () => {
-      const politician: Politician = {
+      const politician: ReviewData = {
         ...politicianWithStatements,
         statements: [makeStatement('stmt-3', 'P19', entityContent('Q500'), { entityTerms: null })],
         actions: [],
@@ -561,7 +562,7 @@ describe('EvaluationView', () => {
     })
 
     it('hides decision buttons until the action source is viewed', () => {
-      const politician: Politician = {
+      const politician: ReviewData = {
         ...politicianWithDifferentSources,
         actions: [
           createAction('action-1', 'P569', timeContent('+1975-06-15T00:00:00Z'), [
@@ -724,22 +725,6 @@ describe('EvaluationView', () => {
 
       expect(screen.queryByRole('button', { name: '+ Add Source' })).not.toBeInTheDocument()
     })
-
-    it('does not show "+ Add Source" button when politician has no wikidata_id', () => {
-      const politicianNoQid: Politician = {
-        ...politicianWithDifferentSources,
-        wikidata_id: null,
-      }
-      render(
-        <ControlledEvaluationView
-          politician={politicianNoQid}
-          footer={() => <div>Footer</div>}
-          onAddSource={async () => {}}
-        />,
-      )
-
-      expect(screen.queryByRole('button', { name: '+ Add Source' })).not.toBeInTheDocument()
-    })
   })
 })
 
@@ -761,11 +746,8 @@ describe('findInitialSelection', () => {
     language_qids: ['Q150'],
   }
 
-  function makePolitician(actions: Action[]): Politician {
+  function makePolitician(actions: Action[]): ReviewData {
     return {
-      id: 'p',
-      wikidata_id: 'Q1',
-      terms: terms({ en: 'Test' }),
       sources: [enSource, frSource],
       statements: [],
       actions,
@@ -846,11 +828,8 @@ describe('findSelectionForSource', () => {
     language_qids: [],
   }
 
-  function makePolitician(actions: Action[]): Politician {
+  function makePolitician(actions: Action[]): ReviewData {
     return {
-      id: 'p',
-      wikidata_id: 'Q1',
-      terms: terms({ en: 'Test' }),
       sources: [src],
       statements: [],
       actions,
