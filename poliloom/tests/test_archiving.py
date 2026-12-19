@@ -198,7 +198,7 @@ def source(db_session, sample_politician):
     )
     db_session.add(page)
     db_session.flush()
-    sample_politician.sources.append(page)
+    sample_politician.wikidata_entity.sources.append(page)
     db_session.commit()
     return page
 
@@ -240,7 +240,8 @@ class TestExtractSource:
             "In office 2010–2015",
         ]
         assert all(
-            p.source == source and p.politician == sample_politician for p in passages
+            p.source == source and p.subject == sample_politician.wikidata_entity
+            for p in passages
         )
         assert source.status == SourceStatus.PROCESSING  # Awaiting the editor
         assert db_session.query(Action).all() == []

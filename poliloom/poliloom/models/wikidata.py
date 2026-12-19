@@ -428,89 +428,78 @@ class WikidataEntity(Base, TimestampMixin, UpsertMixin):
         back_populates="parent_entity",
         cascade="all, delete-orphan",
     )
-    politician = relationship("Politician", back_populates="wikidata_entity")
-    location = relationship("Location", back_populates="wikidata_entity")
-    position = relationship("Position", back_populates="wikidata_entity")
-    country = relationship("Country", back_populates="wikidata_entity")
-    language = relationship("Language", back_populates="wikidata_entity")
+    statements = relationship(
+        "Statement",
+        foreign_keys="Statement.subject_id",
+        back_populates="subject",
+        passive_deletes="all",
+    )
+    actions = relationship(
+        "Action",
+        foreign_keys="Action.subject_id",
+        back_populates="subject",
+        passive_deletes="all",
+    )
+    passages = relationship("Passage", back_populates="subject", passive_deletes="all")
+    wikipedia_links = relationship(
+        "WikipediaLink", back_populates="subject", passive_deletes="all"
+    )
+    sources = relationship(
+        "Source",
+        secondary="entity_sources",
+        back_populates="subjects",
+        passive_deletes=True,
+    )
+    politician = relationship(
+        "Politician",
+        back_populates="wikidata_entity",
+        passive_deletes="all",
+        uselist=False,
+    )
+    location = relationship(
+        "Location", back_populates="wikidata_entity", passive_deletes="all"
+    )
+    position = relationship(
+        "Position", back_populates="wikidata_entity", passive_deletes="all"
+    )
+    country = relationship(
+        "Country", back_populates="wikidata_entity", passive_deletes="all"
+    )
+    language = relationship(
+        "Language", back_populates="wikidata_entity", passive_deletes="all"
+    )
 
     @classmethod
     def cleanup_orphaned(cls, session: Session) -> int:
-        """Hard-delete wikidata_entities not referenced by any entity table or statement.
+        """Keep classifications, subject data, referenced values and their parents.
 
-        Removes WikidataEntity records that are no longer needed because:
-        - No politician, position, location, country, language, or wikipedia_project references them
-        - No source_languages references them as language_id
-        - No statement references them as entity_id
-        - No relation references them as parent of a kept entity
-
-        Args:
-            session: Database session
-
-        Returns:
-            Number of orphaned entities deleted
+        Unlike dump GC, manual cleanup must not erase a subject's history
+        just because its last classification disappeared.
         """
-        # Build temp table of entities to keep
-        session.execute(
-            text("CREATE TEMP TABLE entities_to_keep (wikidata_id VARCHAR)")
-        )
-
-        # Insert from each entity table
-        session.execute(
-            text("INSERT INTO entities_to_keep SELECT wikidata_id FROM politicians")
-        )
-        session.execute(
-            text("INSERT INTO entities_to_keep SELECT wikidata_id FROM locations")
-        )
-        session.execute(
-            text("INSERT INTO entities_to_keep SELECT wikidata_id FROM positions")
-        )
-        session.execute(
-            text("INSERT INTO entities_to_keep SELECT wikidata_id FROM countries")
-        )
-        session.execute(
-            text("INSERT INTO entities_to_keep SELECT wikidata_id FROM languages")
-        )
-        session.execute(
-            text(
-                "INSERT INTO entities_to_keep SELECT wikidata_id FROM wikipedia_projects"
-            )
-        )
-        session.execute(
-            text(
-                "INSERT INTO entities_to_keep SELECT DISTINCT language_id FROM source_languages"
-            )
-        )
-
-        # Keep entities referenced by statements
         session.execute(
             text("""
-            INSERT INTO entities_to_keep
-            SELECT DISTINCT entity_id
-            FROM statements
-            WHERE entity_id IS NOT NULL
+            CREATE TEMP TABLE entities_to_keep AS
+            SELECT wikidata_id FROM politicians
+            UNION SELECT wikidata_id FROM locations
+            UNION SELECT wikidata_id FROM positions
+            UNION SELECT wikidata_id FROM countries
+            UNION SELECT wikidata_id FROM languages
+            UNION SELECT wikidata_id FROM wikipedia_projects
+            UNION SELECT language_id FROM source_languages
+            UNION SELECT subject_id FROM statements
+            UNION SELECT entity_id FROM statements WHERE entity_id IS NOT NULL
+            UNION SELECT subject_id FROM actions
+            UNION SELECT entity_id FROM actions WHERE entity_id IS NOT NULL
+            UNION SELECT subject_id FROM passages
+            UNION SELECT subject_id FROM wikipedia_links
+            UNION SELECT subject_id FROM entity_sources
         """)
         )
-
-        # Keep parent entities from relations
         session.execute(
             text("""
             INSERT INTO entities_to_keep
-            SELECT DISTINCT parent_entity_id
-            FROM wikidata_relations
-            WHERE child_entity_id IN (
-                SELECT wikidata_id FROM politicians
-                UNION ALL
-                SELECT wikidata_id FROM locations
-                UNION ALL
-                SELECT wikidata_id FROM positions
-                UNION ALL
-                SELECT wikidata_id FROM countries
-                UNION ALL
-                SELECT wikidata_id FROM languages
-                UNION ALL
-                SELECT wikidata_id FROM wikipedia_projects
-            )
+            SELECT DISTINCT parent_entity_id FROM wikidata_relations
+            WHERE child_entity_id IN (SELECT wikidata_id FROM entities_to_keep)
         """)
         )
 
@@ -819,7 +808,7 @@ def delete_stale_records(session: Session, cutoff: datetime) -> dict[str, int]:
     # that will cascade when their value entity is deleted.
     targets = (
         select(Statement.wikidata_statement_id)
-        .outerjoin(WikidataEntity)
+        .outerjoin(WikidataEntity, Statement.entity_id == WikidataEntity.wikidata_id)
         .where(or_(stale_statements, stale_entities))
     )
     session.execute(

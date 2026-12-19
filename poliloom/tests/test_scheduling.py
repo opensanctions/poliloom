@@ -7,7 +7,11 @@ from pydantic_ai import ModelAPIError
 
 from poliloom.archiving import FetchedPage, PageFetchError
 from poliloom.models import Action, ActionSkip, Politician, Source, SourceStatus
-from poliloom.scheduling import enrich_until_serveable, schedule_enrichment
+from poliloom.scheduling import (
+    enrich_until_serveable,
+    process_sources,
+    schedule_enrichment,
+)
 
 from .conftest import create_with_entity, make_terms
 from .test_actions import date_fact
@@ -33,12 +37,11 @@ class TestScheduleEnrichment:
         result = schedule_enrichment(db_session, ["Q1860"])
 
         assert result is not None
-        assert result.politician_id == sample_politician.id
         assert result.wikidata_id == sample_politician.wikidata_id
         assert len(result.source_ids) >= 1
 
         # Source creation claims the linked Wikipedia project.
-        assert len(sample_politician.sources) >= 1
+        assert len(sample_politician.wikidata_entity.sources) >= 1
 
         # Sources should be created as PROCESSING (server_default)
         pages = db_session.query(Source).filter(Source.id.in_(result.source_ids)).all()
@@ -52,14 +55,12 @@ class TestScheduleEnrichment:
         sample_german_wikipedia_project,
         create_wikipedia_link,
     ):
-        sample_politician.wikidata_id_numeric = 123456
         create_wikipedia_link(sample_politician, sample_wikipedia_project)
         create_wikipedia_link(sample_politician, sample_german_wikipedia_project)
         # Q1000000 sorts higher numerically but lower lexicographically than Q123456.
         english_only = create_with_entity(
             Politician, db_session, "Q1000000", make_terms("English Only")
         )
-        english_only.wikidata_id_numeric = 1000000
         db_session.flush()
         create_wikipedia_link(english_only, sample_wikipedia_project)
 
@@ -84,7 +85,9 @@ class TestEnrichUntilServeable:
         previous = create_with_entity(
             Politician, db_session, "Q99", make_terms("Previous")
         )
-        action = Action(politician=previous, action_key="old", after=date_fact("1962"))
+        action = Action(
+            subject_id=previous.wikidata_id, action_key="old", after=date_fact("1962")
+        )
         db_session.add(action)
         db_session.flush()
         db_session.add(ActionSkip(user_id="user-a", action_id=action.id))
@@ -97,7 +100,7 @@ class TestEnrichUntilServeable:
 
             await enrich_until_serveable("user-a", ["Q1860"])
             process.assert_awaited_once()
-            assert process.await_args.args[1] == sample_politician.id
+            assert process.await_args.args[1] == sample_politician.wikidata_id
 
     @pytest.mark.parametrize(
         ("produces_action", "initial_claim", "batches"),
@@ -124,12 +127,12 @@ class TestEnrichUntilServeable:
         db_session.flush()
         monkeypatch.setattr("poliloom.scheduling.get_engine", db_session.connection)
 
-        async def process(source_ids, politician_id):
+        async def process(source_ids, subject_id):
             if produces_action:
                 db_session.add(
                     Action(
-                        politician_id=politician_id,
-                        action_key=str(politician_id),
+                        subject_id=subject_id,
+                        action_key=subject_id,
                         after=date_fact("1962"),
                     )
                 )
@@ -204,3 +207,19 @@ class TestEnrichUntilServeable:
         ) as fetch:
             await enrich_until_serveable("user", ["Q1860"])
         assert fetch.await_count == 2
+
+
+async def test_removed_membership_interrupts_scheduled_work_without_fetching(
+    db_session, sample_politician, sample_wikipedia_link, monkeypatch
+):
+    batch = schedule_enrichment(db_session, ["Q1860"])
+    db_session.delete(sample_politician)
+    db_session.flush()
+    monkeypatch.setattr("poliloom.scheduling.get_engine", db_session.connection)
+    with patch("poliloom.scheduling.extract_source") as extract:
+        assert not await process_sources(batch.source_ids, batch.wikidata_id)
+        extract.assert_not_awaited()
+    db_session.add(Politician(wikidata_id=batch.wikidata_id))
+    db_session.flush()
+    retry = schedule_enrichment(db_session, ["Q1860"])
+    assert retry.source_ids != batch.source_ids

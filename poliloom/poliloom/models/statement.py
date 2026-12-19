@@ -22,7 +22,7 @@ from .base import (
 
 
 class Statement(Base, TimestampMixin, UpsertMixin):
-    """Cached Wikidata REST statement document for a politician.
+    """Cached Wikidata REST statement document for a Wikidata entity.
 
     The document is stored canonically in its Wikibase REST API shape; the
     derived columns (wikidata_statement_id, property_id, entity_id) are
@@ -34,16 +34,14 @@ class Statement(Base, TimestampMixin, UpsertMixin):
         UniqueConstraint(
             "wikidata_statement_id", name="uq_statements_wikidata_statement_id"
         ),
-        Index("idx_statements_politician_property", "politician_id", "property_id"),
+        Index("idx_statements_subject_property", "subject_id", "property_id"),
         Index(
-            "idx_statements_politician_property_entity",
-            "politician_id",
+            "idx_statements_subject_property_entity",
+            "subject_id",
             "property_id",
             "entity_id",
         ),
-        # FK cascade path for entity hard-deletes (dump GC and the
-        # soft-delete drop migration); entity_id is only the third column of
-        # the composite index above, which cannot serve it.
+        # Support cascades from the value entity as well as the subject.
         Index("ix_statements_entity_id", "entity_id"),
         Index("idx_statements_updated_at", "updated_at"),
     )
@@ -55,9 +53,9 @@ class Statement(Base, TimestampMixin, UpsertMixin):
     id = Column(
         UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
     )
-    politician_id = Column(
-        UUID(as_uuid=True),
-        ForeignKey("politicians.id", ondelete="CASCADE"),
+    subject_id = Column(
+        String,
+        ForeignKey("wikidata_entities.wikidata_id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -84,14 +82,16 @@ class Statement(Base, TimestampMixin, UpsertMixin):
     )
 
     # Relationships
-    politician = relationship("Politician", back_populates="statements")
+    subject = relationship(
+        "WikidataEntity", foreign_keys=[subject_id], back_populates="statements"
+    )
 
 
-def active_citizenship_conditions(citizenship, *, politician_id=None, countries=None):
+def active_citizenship_conditions(citizenship, *, subject_id=None, countries=None):
     """Return common live-citizenship predicates for a Statement table or alias."""
     conditions = []
-    if politician_id is not None:
-        conditions.append(citizenship.politician_id == politician_id)
+    if subject_id is not None:
+        conditions.append(citizenship.subject_id == subject_id)
     conditions.append(citizenship.property_id == "P27")
     if countries:
         conditions.append(citizenship.entity_id.in_(countries))

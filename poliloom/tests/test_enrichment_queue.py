@@ -34,7 +34,7 @@ def _entity_fact(property_id, entity):
 
 def _add_statement(db_session, politician, fact):
     statement = Statement(
-        politician_id=politician.id,
+        subject_id=politician.wikidata_id,
         document={
             "id": f"{politician.wikidata_id}${uuid4()}",
             "rank": "normal",
@@ -47,7 +47,9 @@ def _add_statement(db_session, politician, fact):
 
 def _completeness_score(db_session, politician):
     return db_session.scalar(
-        select(Politician.completeness_score).where(Politician.id == politician.id)
+        select(Politician.completeness_score).where(
+            Politician.wikidata_id == politician.wikidata_id
+        )
     )
 
 
@@ -146,7 +148,7 @@ class TestEnrichmentSourceSelection:
             url=sample_wikipedia_link.url,
             wikipedia_project_id=sample_wikipedia_link.wikipedia_project_id,
         )
-        claimed.politicians.append(sample_politician)
+        claimed.subjects.append(sample_politician.wikidata_entity)
         db_session.add(claimed)
         db_session.flush()
 
@@ -172,7 +174,7 @@ class TestEnrichmentCandidatesQuery:
         result = db_session.execute(query).scalars().all()
 
         assert len(result) == 1
-        assert result[0].id == sample_politician.id
+        assert result[0].wikidata_id == sample_politician.wikidata_id
 
     def test_query_prefers_lower_completeness_even_with_lower_qid(
         self,
@@ -185,11 +187,9 @@ class TestEnrichmentCandidatesQuery:
         create_citizenship,
         create_wikipedia_link,
     ):
-        sample_politician.wikidata_id_numeric = 123456
         more_complete = create_with_entity(
             Politician, db_session, "Q234567", make_terms("More Complete")
         )
-        more_complete.wikidata_id_numeric = 234567
         db_session.flush()
         create_wikipedia_link(more_complete, sample_wikipedia_project)
 
@@ -200,9 +200,9 @@ class TestEnrichmentCandidatesQuery:
 
         result = db_session.scalars(enrichment_candidates_query(["Q1860"])).all()
 
-        assert [politician.id for politician in result] == [
-            sample_politician.id,
-            more_complete.id,
+        assert [politician.wikidata_id for politician in result] == [
+            sample_politician.wikidata_id,
+            more_complete.wikidata_id,
         ]
 
     def test_query_excludes_politicians_without_wikipedia_links(
@@ -226,7 +226,7 @@ class TestEnrichmentCandidatesQuery:
             fetch_timestamp=get_enrichment_cooldown_cutoff() - timedelta(seconds=1),
             status=status,
         )
-        source.politicians.append(sample_politician)
+        source.subjects.append(sample_politician.wikidata_entity)
         db_session.add(source)
         db_session.flush()
 
@@ -234,7 +234,9 @@ class TestEnrichmentCandidatesQuery:
             db_session.execute(enrichment_candidates_query(["Q1860"])).scalars().all()
         )
 
-        assert [politician.id for politician in result] == [sample_politician.id]
+        assert [politician.wikidata_id for politician in result] == [
+            sample_politician.wikidata_id
+        ]
 
     @pytest.mark.parametrize(
         ("status", "http_code", "eligible"),
@@ -261,7 +263,7 @@ class TestEnrichmentCandidatesQuery:
         http_code,
         eligible,
     ):
-        sample_politician.sources.append(
+        sample_politician.wikidata_entity.sources.append(
             Source(
                 url=sample_wikipedia_link.url,
                 wikipedia_project_id=sample_wikipedia_link.wikipedia_project_id,
@@ -289,7 +291,7 @@ class TestEnrichmentCandidatesQuery:
         db_session.flush()
         db_session.add(
             WikipediaLink(
-                politician_id=other.id,
+                subject_id=other.wikidata_id,
                 url="https://en.wikipedia.org/wiki/Other_Politician",
                 wikipedia_project_id=sample_wikipedia_project.wikidata_id,
             )
@@ -299,7 +301,7 @@ class TestEnrichmentCandidatesQuery:
             wikipedia_project_id=sample_wikipedia_project.wikidata_id,
             fetch_timestamp=datetime.now(UTC),
         )
-        source.politicians.append(other)
+        source.subjects.append(other.wikidata_entity)
         db_session.add(source)
         db_session.flush()
 
@@ -307,7 +309,9 @@ class TestEnrichmentCandidatesQuery:
             db_session.execute(enrichment_candidates_query(["Q1860"])).scalars().all()
         )
 
-        assert [politician.id for politician in result] == [sample_politician.id]
+        assert [politician.wikidata_id for politician in result] == [
+            sample_politician.wikidata_id
+        ]
 
     def test_query_excludes_link_without_language_of_work_relation(
         self,
@@ -357,7 +361,7 @@ class TestEnrichmentCandidatesQuery:
 
         # Should find politician matching both filters
         assert len(result) == 1
-        assert result[0].id == sample_politician.id
+        assert result[0].wikidata_id == sample_politician.wikidata_id
 
     def test_query_excludes_politician_not_matching_country_filter(
         self,
@@ -422,26 +426,26 @@ class TestEnrichmentCandidatesQuery:
         # Every requested language is considered, regardless of link count.
         query = enrichment_candidates_query(languages=["Q1860"])
         result = db_session.execute(query).scalars().all()
-        result_ids = {p.id for p in result}
-        assert sample_politician.id in result_ids
+        result_ids = {p.wikidata_id for p in result}
+        assert sample_politician.wikidata_id in result_ids
 
         # Query with German
         query = enrichment_candidates_query(languages=["Q188"])
         result = db_session.execute(query).scalars().all()
-        result_ids = {p.id for p in result}
-        assert sample_politician.id in result_ids
+        result_ids = {p.wikidata_id for p in result}
+        assert sample_politician.wikidata_id in result_ids
 
         # Query with French
         query = enrichment_candidates_query(languages=["Q150"])
         result = db_session.execute(query).scalars().all()
-        result_ids = {p.id for p in result}
-        assert sample_politician.id in result_ids
+        result_ids = {p.wikidata_id for p in result}
+        assert sample_politician.wikidata_id in result_ids
 
         # Query with Spanish
         query = enrichment_candidates_query(languages=["Q1321"])
         result = db_session.execute(query).scalars().all()
-        result_ids = {p.id for p in result}
-        assert sample_politician.id in result_ids
+        result_ids = {p.wikidata_id for p in result}
+        assert sample_politician.wikidata_id in result_ids
 
 
 class TestCreateEnrichmentSources:
@@ -479,7 +483,7 @@ class TestCreateEnrichmentSources:
             fetch_timestamp=get_enrichment_cooldown_cutoff() - timedelta(seconds=1),
             status=SourceStatus.FETCH_ERROR,
         )
-        old_source.politicians.append(sample_politician)
+        old_source.subjects.append(sample_politician.wikidata_entity)
         db_session.add(old_source)
         db_session.flush()
         old_source_id = old_source.id
@@ -495,4 +499,4 @@ class TestCreateEnrichmentSources:
         old_source = db_session.get(Source, old_source_id)
         assert old_source.fetch_timestamp == old_fetch_timestamp
         assert old_source.status == SourceStatus.FETCH_ERROR
-        assert len(sample_politician.sources) == 2
+        assert len(sample_politician.wikidata_entity.sources) == 2

@@ -99,42 +99,25 @@ def _insert_politicians_batch(politicians: list[dict], session: Session) -> None
     ]
     WikidataEntity.upsert_batch(session, wikidata_data)
 
-    # Upsert politicians, then map QIDs to politician IDs. Existing rows are
-    # not updated (their terms live on wikidata_entities), so RETURNING would
-    # skip them on re-import.
-    politician_data = [
-        {
-            "wikidata_id": p["wikidata_id"],
-            "wikidata_id_numeric": p.get("wikidata_id_numeric"),
-        }
-        for p in politicians
-    ]
-    Politician.upsert_batch(session, politician_data)
-
-    ids_by_qid = {
-        wikidata_id: politician_id
-        for politician_id, wikidata_id in session.execute(
-            select(Politician.id, Politician.wikidata_id).where(
-                Politician.wikidata_id.in_([p["wikidata_id"] for p in politicians])
-            )
-        ).all()
-    }
+    Politician.upsert_batch(
+        session, [{"wikidata_id": p["wikidata_id"]} for p in politicians]
+    )
 
     # Collect dependent rows for bounded batch upserts
     statement_batch = []
     wikipedia_batch = []
     for politician_data in politicians:
-        politician_id = ids_by_qid[politician_data["wikidata_id"]]
+        subject_id = politician_data["wikidata_id"]
         # Store canonical REST statement documents for tracked claims
         # (birth/death dates, positions, citizenships, birthplaces)
         statement_batch.extend(
-            {"politician_id": politician_id, "document": document}
+            {"subject_id": subject_id, "document": document}
             for document in politician_data.get("statements", [])
         )
 
         wikipedia_batch.extend(
             {
-                "politician_id": politician_id,
+                "subject_id": subject_id,
                 "url": wiki_link["url"],
                 "wikipedia_project_id": wiki_link["wikipedia_project_id"],
             }
@@ -170,18 +153,8 @@ def _process_politicians_chunk(
         # Check if it's a politician and should be imported
         if _is_politician(entity, position_qids) and _should_import_politician(entity):
             # Build complete politician dict with all relationships
-            wikidata_id = entity.get_wikidata_id()
-            # Extract numeric ID from QID (strip 'Q' prefix)
-            wikidata_id_numeric = None
-            if wikidata_id and wikidata_id.startswith("Q"):
-                try:
-                    wikidata_id_numeric = int(wikidata_id[1:])
-                except ValueError:
-                    pass
-
             politician_data = {
-                "wikidata_id": wikidata_id,
-                "wikidata_id_numeric": wikidata_id_numeric,
+                "wikidata_id": entity_id,
                 "terms": entity.get_terms(),
                 "statements": [],
                 "wikipedia_links": [],

@@ -55,7 +55,7 @@ class TestSSE:
         q1 = event_bus.subscribe("user1")
         q2 = event_bus.subscribe("user2")
         event = SourceStatusEvent(
-            politician_ids=["pol-1"],
+            wikidata_ids=["Q123"],
             source_id="page-1",
             status="done",
         )
@@ -64,7 +64,7 @@ class TestSSE:
         assert q2.qsize() == 1
         payload = q1.get_nowait()
         assert payload["type"] == "source_status"
-        assert payload["politician_ids"] == ["pol-1"]
+        assert payload["wikidata_ids"] == ["Q123"]
         assert payload["source_id"] == "page-1"
 
     def test_fanout_no_subscribers(self):
@@ -90,7 +90,7 @@ class TestSSEIntegration:
                 )
                 event_bus.notify(
                     SourceStatusEvent(
-                        politician_ids=["pol-1"], source_id="src-1", status="done"
+                        wikidata_ids=["Q123"], source_id="src-1", status="done"
                     ),
                     db,
                 )
@@ -102,14 +102,14 @@ class TestSSEIntegration:
             ]
             assert {
                 "type": "source_status",
-                "politician_ids": [],
+                "wikidata_ids": [],
                 "source_id": "a",
                 "status": "processing",
                 "http_status_code": None,
             } in payloads
             assert {
                 "type": "source_status",
-                "politician_ids": ["pol-1"],
+                "wikidata_ids": ["Q123"],
                 "source_id": "src-1",
                 "status": "done",
                 "http_status_code": None,

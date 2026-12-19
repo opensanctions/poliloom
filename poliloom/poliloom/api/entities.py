@@ -11,6 +11,7 @@ from ..models import (
     Country,
     Language,
     Location,
+    Politician,
     Position,
     Statement,
     WikidataEntity,
@@ -65,6 +66,7 @@ async def get_languages(
             WikipediaLink,
             WikipediaLink.wikipedia_project_id == WikipediaProject.wikidata_id,
         )
+        .join(Politician, Politician.wikidata_id == WikipediaLink.subject_id)
         .group_by(WikidataRelation.parent_entity_id)
         .subquery()
     )
@@ -125,6 +127,7 @@ async def get_countries(
             Statement.entity_id.label("country_id"),
             func.count(Statement.id).label("citizenships_count"),
         )
+        .join(Politician, Politician.wikidata_id == Statement.subject_id)
         .where(*active_citizenship_conditions(Statement))
         .group_by(Statement.entity_id)
         .subquery()

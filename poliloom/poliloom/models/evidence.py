@@ -1,6 +1,6 @@
-"""Source passages shared by actions about the same politician."""
+"""Source passages shared by actions about the same subject."""
 
-from sqlalchemy import Column, DateTime, ForeignKey, Index, Text, func, text
+from sqlalchemy import Column, DateTime, ForeignKey, Index, String, Text, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
@@ -13,9 +13,9 @@ class Passage(Base):
     id = Column(
         UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
     )
-    politician_id = Column(
-        UUID(as_uuid=True),
-        ForeignKey("politicians.id", ondelete="CASCADE"),
+    subject_id = Column(
+        String,
+        ForeignKey("wikidata_entities.wikidata_id", ondelete="CASCADE"),
         nullable=False,
     )
     source_id = Column(
@@ -30,11 +30,11 @@ class Passage(Base):
     __table_args__ = (
         Index(
             "uq_passages_quotation",
-            politician_id,
+            subject_id,
             source_id,
             func.md5(quotation),
             unique=True,
         ),
     )
-    politician = relationship("Politician")
+    subject = relationship("WikidataEntity", back_populates="passages")
     source = relationship("Source")

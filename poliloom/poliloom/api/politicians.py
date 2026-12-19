@@ -12,7 +12,7 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import and_, case, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..database import get_db_session
 from ..enrichment_queue import create_enrichment_sources
@@ -67,23 +67,30 @@ router = APIRouter()
 # =============================================================================
 
 
-_ACTION_EVIDENCE_LOAD = (
-    selectinload(Action.passages)
-    .selectinload(Passage.source)
-    .selectinload(Source.source_languages)
-)
+def _politician_query(action_filter, sources=WikidataEntity.sources):
+    """Membership gates access; all review data belongs to the subject."""
+    return select(Politician).options(
+        joinedload(Politician.wikidata_entity).options(
+            selectinload(WikidataEntity.statements),
+            selectinload(WikidataEntity.actions.and_(action_filter))
+            .selectinload(Action.passages)
+            .selectinload(Passage.source)
+            .selectinload(Source.source_languages),
+            selectinload(sources).selectinload(Source.source_languages),
+        )
+    )
 
 
 def _load_value_entities(
-    db: Session, politicians: Sequence[Politician]
+    db: Session, subjects: Sequence[WikidataEntity]
 ) -> dict[str, WikidataEntity]:
     """Load terms for statement and action values in one query."""
     entity_ids = {
         entity_id
-        for politician in politicians
+        for subject in subjects
         for entity_id in (
-            *(statement.entity_id for statement in politician.statements),
-            *(statement_entity_id(action.after) for action in politician.actions),
+            *(statement.entity_id for statement in subject.statements),
+            *(statement_entity_id(action.after) for action in subject.actions),
         )
         if entity_id is not None
     }
@@ -116,7 +123,7 @@ def _build_action_evidence(action: Action) -> list[ActionEvidenceResponse]:
 
 
 def build_politician_response(
-    politician: Politician, entities_by_id: dict[str, WikidataEntity]
+    subject: WikidataEntity, entities_by_id: dict[str, WikidataEntity]
 ) -> PoliticianResponse:
     """Build PoliticianResponse with context statements and reviewable actions."""
 
@@ -130,7 +137,7 @@ def build_politician_response(
             document=statement.document,
             entity_terms=entity_terms(statement.entity_id),
         )
-        for statement in politician.statements
+        for statement in subject.statements
     ]
 
     actions = [
@@ -151,14 +158,13 @@ def build_politician_response(
             entity_terms=entity_terms(statement_entity_id(action.after)),
             evidence=_build_action_evidence(action),
         )
-        for action in politician.actions
+        for action in subject.actions
     ]
 
     return PoliticianResponse(
-        id=politician.id,
-        wikidata_id=politician.wikidata_id,
-        terms=TermMaps.from_entity(politician.wikidata_entity),
-        sources=[SourceResponse.model_validate(s) for s in politician.sources],
+        wikidata_id=subject.wikidata_id,
+        terms=TermMaps.from_entity(subject),
+        sources=[SourceResponse.model_validate(s) for s in subject.sources],
         statements=statements,
         actions=actions,
     )
@@ -237,26 +243,14 @@ async def search_politicians(
     )
 
     query = (
-        Politician.query_base()
+        _politician_query(action_filter)
         .where(Politician.wikidata_id.in_(entity_ids))
         .order_by(ordering)
-        .options(
-            selectinload(Politician.wikidata_entity),
-            selectinload(Politician.statements),
-            selectinload(Politician.actions.and_(action_filter)).options(
-                _ACTION_EVIDENCE_LOAD,
-            ),
-            selectinload(Politician.sources).selectinload(Source.source_languages),
-        )
     )
+    subjects = [p.wikidata_entity for p in db.scalars(query)]
 
-    politicians = db.execute(query).scalars().all()
-
-    entities_by_id = _load_value_entities(db, politicians)
-    return [
-        build_politician_response(politician, entities_by_id)
-        for politician in politicians
-    ]
+    entities_by_id = _load_value_entities(db, subjects)
+    return [build_politician_response(subject, entities_by_id) for subject in subjects]
 
 
 @router.get("/{qid}", response_model=PoliticianResponse)
@@ -301,23 +295,16 @@ async def get_politician(
     # Pass the rule as set membership so that join stays a single conjunct.
     visible_source_ids = select(Source.id).where(source_filter)
     query = (
-        Politician.query_base()
-        .where(Politician.wikidata_id == qid)
-        .options(
-            selectinload(Politician.wikidata_entity),
-            selectinload(Politician.statements),
-            selectinload(Politician.actions.and_(action_filter)).options(
-                _ACTION_EVIDENCE_LOAD,
-            ),
-            selectinload(
-                Politician.sources.and_(Source.id.in_(visible_source_ids))
-            ).selectinload(Source.source_languages),
+        _politician_query(
+            action_filter,
+            WikidataEntity.sources.and_(Source.id.in_(visible_source_ids)),
         )
+        .where(Politician.wikidata_id == qid)
         .execution_options(populate_existing=True)
         .with_for_update(of=Politician)
     )
 
-    politician = db.execute(query).scalars().first()
+    politician = db.scalar(query)
 
     if not politician:
         raise HTTPException(status_code=404, detail="Politician not found")
@@ -327,13 +314,12 @@ async def get_politician(
         create_enrichment_sources(politician, db, languages=languages) if enrich else []
     )
 
-    response = build_politician_response(
-        politician, _load_value_entities(db, [politician])
-    )
+    subject = politician.wikidata_entity
+    response = build_politician_response(subject, _load_value_entities(db, [subject]))
 
     db.commit()
     if new_sources:
-        asyncio.create_task(process_sources([s.id for s in new_sources], politician.id))
+        asyncio.create_task(process_sources([s.id for s in new_sources], qid))
 
     return response
 
@@ -356,11 +342,7 @@ async def patch_actions(
     """
     errors = []
 
-    politician = (
-        db.execute(select(Politician).where(Politician.wikidata_id == qid))
-        .scalars()
-        .first()
-    )
+    politician = db.get(Politician, qid, with_for_update={"of": Politician})
     if not politician:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -368,7 +350,7 @@ async def patch_actions(
         )
 
     user_id = str(current_user.user_id)
-    refresh_claims(db, user_id, politician.id)
+    refresh_claims(db, user_id, qid)
     cutoff = claim_cutoff()
 
     decided_actions = []
@@ -381,7 +363,7 @@ async def patch_actions(
         ).scalar_one_or_none()
         if action is None:
             continue
-        if action.politician_id != politician.id:
+        if action.subject_id != qid:
             errors.append(f"Action {submitted.id} does not belong to politician {qid}")
             continue
         if action.is_accepted is not None:
@@ -405,7 +387,7 @@ async def patch_actions(
         ).scalar_one_or_none()
         if action is None:
             continue
-        if action.politician_id != politician.id:
+        if action.subject_id != qid:
             errors.append(f"Action {skip_id} does not belong to politician {qid}")
             continue
         if action.is_accepted is not None:
@@ -465,11 +447,7 @@ async def create_source(
     Add a source link to a politician. Creates a Source and
     processes it in the background (fetch + extract). Returns 202 immediately.
     """
-    politician = (
-        db.execute(select(Politician).where(Politician.wikidata_id == qid))
-        .scalars()
-        .first()
-    )
+    politician = db.get(Politician, qid, with_for_update={"of": Politician})
     if not politician:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -483,10 +461,10 @@ async def create_source(
     )
     db.add(source)
     db.flush()
-    politician.sources.append(source)
+    politician.wikidata_entity.sources.append(source)
     db.commit()
 
-    asyncio.create_task(process_sources([source.id], politician.id))
+    asyncio.create_task(process_sources([source.id], qid))
 
     return SourceResponse(
         id=source.id,

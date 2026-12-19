@@ -26,7 +26,9 @@ def test_exact_duplicate_ignored_but_new_evidence_is_reviewable(
     db_session, sample_politician, sample_source, decision
 ):
     first, second, third = [
-        Passage(source=sample_source, politician=sample_politician, quotation=q)
+        Passage(
+            source=sample_source, subject=sample_politician.wikidata_entity, quotation=q
+        )
         for q in ("London", "Born 1962", "1962 birth")
     ]
     db_session.add_all([first, second, third])
@@ -34,7 +36,7 @@ def test_exact_duplicate_ignored_but_new_evidence_is_reviewable(
 
     def candidate(*passages):
         return Action(
-            politician_id=sample_politician.id,
+            subject_id=sample_politician.wikidata_id,
             after=date_fact("1962"),
             references_to_add=[],
             passages=list(passages),
@@ -64,7 +66,7 @@ def test_exact_duplicate_ignored_but_new_evidence_is_reviewable(
 
 
 def test_new_action_requires_evidence(db_session, sample_politician):
-    action = Action(politician_id=sample_politician.id, after=date_fact("1962"))
+    action = Action(subject_id=sample_politician.wikidata_id, after=date_fact("1962"))
     with pytest.raises(ValueError, match="at least one stored passage"):
         store_actions(db_session, sample_politician, [action])
 
@@ -74,16 +76,16 @@ async def test_batch_uses_all_passages_and_commits_actions_only_after_editor_suc
     db_session, sample_politician, sample_source, monkeypatch, tmp_path, fail
 ):
     prior = Passage(
-        politician=sample_politician,
+        subject=sample_politician.wikidata_entity,
         source=sample_source,
         quotation="Her name was Jane.",
     )
     db_session.add(prior)
     sources = [Source(url=f"https://example.org/{n}") for n in range(2)]
     failed = Source(url="https://example.org/failed")
-    sample_politician.sources.extend([*sources, failed])
+    sample_politician.wikidata_entity.sources.extend([*sources, failed])
     db_session.flush()
-    politician_id = sample_politician.id
+    subject_id = sample_politician.wikidata_id
     ids = [s.id for s in sources]
     failed_id = failed.id
     monkeypatch.setattr("poliloom.scheduling.get_engine", db_session.connection)
@@ -118,7 +120,7 @@ async def test_batch_uses_all_passages_and_commits_actions_only_after_editor_suc
         ),
         editor_agent.override(model=FunctionModel(respond)),
     ):
-        await process_sources([failed_id, *ids], politician_id)
+        await process_sources([failed_id, *ids], subject_id)
     db_session.expire_all()
     assert failed.status == SourceStatus.INTERNAL_ERROR
     assert len(prompts) == 1

@@ -30,7 +30,6 @@ logger = logging.getLogger(__name__)
 class ScheduledEnrichment:
     """Result of scheduling a politician for enrichment."""
 
-    politician_id: UUID
     wikidata_id: str
     source_ids: list[UUID]
 
@@ -75,7 +74,6 @@ def schedule_enrichment(
         db.commit()
 
         return ScheduledEnrichment(
-            politician_id=politician.id,
             wikidata_id=politician.wikidata_id,
             source_ids=[s.id for s in sources],
         )
@@ -88,7 +86,7 @@ def schedule_enrichment(
         return None
 
 
-async def process_sources(source_ids: list[UUID], politician_id: UUID) -> bool:
+async def process_sources(source_ids: list[UUID], subject_id: str) -> bool:
     """Finish the whole batch. Return whether it is safe to schedule more work."""
     slots = asyncio.Semaphore(MAX_ENRICHMENT_SOURCES)
 
@@ -96,7 +94,13 @@ async def process_sources(source_ids: list[UUID], politician_id: UUID) -> bool:
         async with slots:
             with Session(get_engine()) as db:
                 source = db.get_one(Source, source_id)
-                politician = db.get_one(Politician, politician_id)
+                politician = db.get(Politician, subject_id)
+                if politician is None:
+                    # Membership disappeared after scheduling. Finish the attempt
+                    # without fetching, leaving it retryable if membership returns.
+                    source.status = SourceStatus.INTERNAL_ERROR
+                    db.commit()
+                    return
                 await extract_source(db, source, politician)
 
     await asyncio.gather(*(extract(sid) for sid in source_ids))
@@ -107,7 +111,7 @@ async def process_sources(source_ids: list[UUID], politician_id: UUID) -> bool:
         results = db.execute(
             select(Source, enrichment_interrupted())
             .where(Source.id.in_(source_ids))
-            .options(selectinload(Source.politicians))
+            .options(selectinload(Source.subjects))
         ).all()
         ready = [
             source for source, _ in results if source.status == SourceStatus.PROCESSING
@@ -117,11 +121,11 @@ async def process_sources(source_ids: list[UUID], politician_id: UUID) -> bool:
             return uninterrupted
 
         try:
-            await enrich_politician(db, politician_id)
+            await enrich_politician(db, subject_id)
             status = SourceStatus.DONE
         except Exception as exc:
             db.rollback()
-            logger.exception("Editor failed for politician %s", politician_id)
+            logger.exception("Editor failed for politician %s", subject_id)
             status = (
                 SourceStatus.ENRICHMENT_ERROR
                 if isinstance(exc, AgentRunError)
@@ -149,13 +153,15 @@ async def enrich_until_serveable(
             candidates = review_candidates_query(user_id, languages, countries)
             if initial:
                 # The page may not have claimed the just-produced actions yet.
-                candidates = candidates.where(Politician.id != initial.politician_id)
+                candidates = candidates.where(
+                    Politician.wikidata_id != initial.wikidata_id
+                )
             if db.scalar(select(candidates.exists())):
                 return None
             return schedule_enrichment(db, languages, countries)
 
     scheduled = initial or await run_in_threadpool(schedule_next)
     while scheduled:
-        if not await process_sources(scheduled.source_ids, scheduled.politician_id):
+        if not await process_sources(scheduled.source_ids, scheduled.wikidata_id):
             return
         scheduled = await run_in_threadpool(schedule_next)

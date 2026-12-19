@@ -20,6 +20,13 @@ data migrations. Do not use `alembic stamp` to skip them.
 Fresh installations and databases already at v0.2.7 (`2210003f3103`) or later
 can upgrade directly.
 
+Revision `872f0b5acdb1` replaces politician UUIDs with Wikidata QIDs. Plan a
+maintenance window: it rewrites the subject tables and indexes and recalculates
+action keys. It stops on unmappable politicians rather than discarding them.
+Rollback requires a backup. Upgrade the API and GUI together: politician
+responses identify people only by `wikidata_id`, and `source_status` events
+carry `wikidata_ids`.
+
 With the required services running, install dependencies and configure the
 backend from `poliloom/`:
 
@@ -183,6 +190,12 @@ uv run alembic revision --autogenerate -m "Description"
 ## Architecture
 
 **Data flow**: Wikidata dump → PostgreSQL → AI enrichment → Evaluation API → GUI
+
+A Wikidata entity owns its statements, actions, passages, Wikipedia links and
+source associations. `subject_id` is its QID; `entity_id` refers to a value.
+Membership in `politicians` controls search, enrichment and review. Removing
+membership preserves history. Deleting the entity cascades to its records,
+not to shared sources. Dump GC can also expire cached statements independently.
 
 **Key components**:
 

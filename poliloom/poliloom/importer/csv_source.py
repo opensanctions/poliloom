@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..database import get_engine
-from ..models import Politician, Source
+from ..models import Politician, Source, WikidataEntity
 from ..scheduling import process_sources
 
 logger = logging.getLogger(__name__)
@@ -82,14 +82,14 @@ def parse_csv_file(path: str) -> list[tuple[str, str]]:
     return rows
 
 
-async def _run_extractions(tasks: list[tuple[uuid.UUID, uuid.UUID]]) -> None:
+async def _run_extractions(tasks: list[tuple[uuid.UUID, str]]) -> None:
     """Run one editor per politician, even for nonadjacent CSV rows."""
     batches = defaultdict(list)
-    for source_id, politician_id in tasks:
-        batches[politician_id].append(source_id)
+    for source_id, subject_id in tasks:
+        batches[subject_id].append(source_id)
     total = len(batches)
-    for idx, (politician_id, source_ids) in enumerate(batches.items(), start=1):
-        await process_sources(source_ids, politician_id)
+    for idx, (subject_id, source_ids) in enumerate(batches.items(), start=1):
+        await process_sources(source_ids, subject_id)
         if idx % _EXTRACTION_PROGRESS_INTERVAL == 0 or idx == total:
             logger.info("Enriched %d/%d politicians", idx, total)
 
@@ -124,29 +124,26 @@ def import_csv_sources(
 
     with Session(get_engine()) as db:
         qids = [qid for qid, _ in pairs]
-        by_qid = {
-            p.wikidata_id: p
-            for p in db.execute(
-                select(Politician).where(Politician.wikidata_id.in_(qids))
-            ).scalars()
+        subjects = {
+            subject.wikidata_id: subject
+            for subject in db.scalars(
+                select(WikidataEntity)
+                .join(Politician)
+                .where(Politician.wikidata_id.in_(qids))
+            )
         }
-
-        missing = [qid for qid in dict.fromkeys(qids) if qid not in by_qid]
+        missing = [qid for qid in dict.fromkeys(qids) if qid not in subjects]
         if missing:
             raise MissingPoliticiansError(missing)
 
         if dry_run:
             return 0
 
-        links: list[tuple[Source, Politician]] = []
-        for qid, url in pairs:
-            politician = by_qid[qid]
-            source = Source(url=url)
-            politician.sources.append(source)
-            links.append((source, politician))
+        links = [(Source(url=url, subjects=[subjects[qid]]), qid) for qid, url in pairs]
+        db.add_all(source for source, _ in links)
         db.flush()  # assigns source.id
 
-        tasks = [(source.id, politician.id) for source, politician in links]
+        tasks = [(source.id, qid) for source, qid in links]
         db.commit()
         logger.info("Created %d sources", len(tasks))
 

@@ -31,7 +31,7 @@ def create_action(db_session, politician, *, is_accepted=None, decided_at=None):
     """Create an action with an optional decision."""
     action = Action(
         action_key=uuid4().hex,
-        politician_id=politician.id,
+        subject_id=politician.wikidata_id,
         after=birth_date_fact(),
         is_accepted=is_accepted,
         decided_at=decided_at,
@@ -60,7 +60,7 @@ def set_terms(entity, *, labels=None, descriptions=None, aliases=None):
 def create_citizenship(db_session, politician, country_qid, statement_id):
     """Create a live P27 citizenship statement for a politician."""
     statement = Statement(
-        politician_id=politician.id,
+        subject_id=politician.wikidata_id,
         document=citizenship_document(statement_id, country_qid),
     )
     db_session.add(statement)
@@ -77,7 +77,7 @@ def create_enrichment_source(db_session, politician, *, fetch_timestamp):
     )
     db_session.add(source)
     db_session.flush()
-    source.politicians.append(politician)
+    source.subjects.append(politician.wikidata_entity)
     return source
 
 
@@ -283,7 +283,7 @@ class TestStatsCountryCoverage:
 
         db_session.add(
             Statement(
-                politician_id=politician.id,
+                subject_id=politician.wikidata_id,
                 document={
                     "id": "Q1$P39-1",
                     "rank": "normal",
@@ -360,7 +360,7 @@ class TestStatsCountryCoverage:
             SourceStatus.ENRICHMENT_ERROR,
             SourceStatus.FETCH_ERROR,
         ):
-            sample_politician.sources.append(
+            sample_politician.wikidata_entity.sources.append(
                 Source(url="https://example.com", status=status)
             )
         db_session.commit()

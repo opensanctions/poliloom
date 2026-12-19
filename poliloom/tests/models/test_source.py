@@ -213,7 +213,7 @@ class TestSource:
         assert references_json[2]["property"]["id"] == "P813"
 
     @patch("poliloom.sse.EventBus.notify")
-    def test_status_change_broadcasts_sse_with_politician_ids(
+    def test_status_change_broadcasts_sse_with_wikidata_ids(
         self, mock_notify, db_session, sample_politician
     ):
         """Status change broadcasts SourceStatusEvent with linked politician IDs."""
@@ -223,7 +223,7 @@ class TestSource:
             status=SourceStatus.PROCESSING,
         )
         db_session.add(source)
-        sample_politician.sources.append(source)
+        sample_politician.wikidata_entity.sources.append(source)
         db_session.flush()
         mock_notify.reset_mock()
 
@@ -232,12 +232,12 @@ class TestSource:
 
         assert mock_notify.call_count == 1
         event = mock_notify.call_args[0][0]
-        assert event.politician_ids == [str(sample_politician.id)]
+        assert event.wikidata_ids == [sample_politician.wikidata_id]
         assert event.source_id == str(source.id)
         assert event.status == "done"
 
     @patch("poliloom.sse.EventBus.notify")
-    def test_status_change_broadcasts_multiple_politician_ids(
+    def test_status_change_broadcasts_multiple_wikidata_ids(
         self, mock_notify, db_session, sample_politician
     ):
         """Status change includes all linked politician IDs."""
@@ -254,8 +254,8 @@ class TestSource:
             status=SourceStatus.PROCESSING,
         )
         db_session.add(source)
-        sample_politician.sources.append(source)
-        second_politician.sources.append(source)
+        sample_politician.wikidata_entity.sources.append(source)
+        second_politician.wikidata_entity.sources.append(source)
         db_session.flush()
         mock_notify.reset_mock()
 
@@ -264,8 +264,8 @@ class TestSource:
 
         assert mock_notify.call_count == 1
         event = mock_notify.call_args[0][0]
-        assert set(event.politician_ids) == {
-            str(sample_politician.id),
-            str(second_politician.id),
+        assert set(event.wikidata_ids) == {
+            sample_politician.wikidata_id,
+            second_politician.wikidata_id,
         }
         assert event.status == "done"

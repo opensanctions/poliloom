@@ -28,7 +28,6 @@ from poliloom.models import (
     Language,
     Location,
     Passage,
-    Politician,
     Position,
     Source,
     WikidataDump,
@@ -587,21 +586,21 @@ def clean_actions(dry_run):
 
             if dry_run:
                 click.echo(f"  • [DRY RUN] Would delete {count_query} pending actions")
-                # Count affected politicians
-                affected_politicians = (
-                    session.query(Action.politician_id)
+                # Count affected subjects
+                affected_subjects = (
+                    session.query(Action.subject_id)
                     .filter(pending_filter)
                     .distinct()
                     .count()
                 )
                 click.echo(
-                    f"  • [DRY RUN] Would remove unreferenced Wikipedia sources for {affected_politicians} politicians"
+                    f"  • [DRY RUN] Would remove unreferenced Wikipedia sources for {affected_subjects} subjects"
                 )
             else:
-                # Get affected politician IDs before deleting actions
-                affected_politician_ids = [
+                # Get affected subject QIDs before deleting actions
+                affected_subject_ids = [
                     row[0]
-                    for row in session.query(Action.politician_id)
+                    for row in session.query(Action.subject_id)
                     .filter(pending_filter)
                     .distinct()
                     .all()
@@ -615,14 +614,14 @@ def clean_actions(dry_run):
                 )
 
                 # Remove only Wikipedia sources no longer used as provenance. ORM
-                # deletion cleans source_languages; the politician_sources FK cascades.
+                # deletion cleans source_languages; the entity_sources FK cascades.
                 has_passages = exists().where(Passage.source_id == Source.id)
                 sources_to_delete = (
                     session.query(Source)
                     .filter(
                         Source.wikipedia_project_id.isnot(None),
-                        Source.politicians.any(
-                            Politician.id.in_(affected_politician_ids)
+                        Source.subjects.any(
+                            WikidataEntity.wikidata_id.in_(affected_subject_ids)
                         ),
                         ~has_passages,
                     )

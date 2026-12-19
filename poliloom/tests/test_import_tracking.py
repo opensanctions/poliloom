@@ -48,10 +48,10 @@ def _statement_document(statement_id):
     }
 
 
-def _add_statement(session, politician_id, statement_id, *, timestamp=None):
+def _add_statement(session, subject_id, statement_id, *, timestamp=None):
     """Set historical timestamps on INSERT; UPDATE would refresh updated_at."""
     statement = Statement(
-        politician_id=politician_id,
+        subject_id=subject_id,
         document=_statement_document(statement_id),
         created_at=timestamp,
         updated_at=timestamp,
@@ -85,19 +85,21 @@ class TestCleanupFunctionality:
             "value": {"type": "value", "content": "Q200"},
             "qualifiers": [],
         }
-        db_session.add(Statement(politician_id=recent_politician.id, document=document))
+        db_session.add(
+            Statement(subject_id=recent_politician.wikidata_id, document=document)
+        )
 
         before = statement_fact(document)
         pending_edit = Action(
             action_key=uuid4().hex,
-            politician_id=recent_politician.id,
+            subject_id=recent_politician.wikidata_id,
             target_wikidata_statement_id=statement_id,
             before=before,
             after=before,
         )
         decided_edit = Action(
             action_key=uuid4().hex,
-            politician_id=recent_politician.id,
+            subject_id=recent_politician.wikidata_id,
             target_wikidata_statement_id=statement_id,
             before=before,
             after=before,
@@ -133,7 +135,7 @@ class TestCleanupFunctionality:
         db_session.add(WikidataEntity(**entity, updated_at=old))
         db_session.flush()
         statement = {
-            "politician_id": politician.id,
+            "subject_id": politician.wikidata_id,
             "document": _statement_document("Q600$birth"),
         }
         relation = {
@@ -162,13 +164,13 @@ class TestCleanupFunctionality:
         db_session.add(politician)
         db_session.flush()
         passage = Passage(
-            politician_id=politician.id,
+            subject_id=politician.wikidata_id,
             source_id=sample_source.id,
             quotation="Born in 1990.",
         )
         db_session.add_all(
             Action(
-                politician_id=politician.id,
+                subject_id=politician.wikidata_id,
                 action_key=uuid4().hex,
                 after=statement_fact(_statement_document("Q1$birth")),
                 is_accepted=accepted,
@@ -196,18 +198,20 @@ class TestCleanupFunctionality:
 
         old = datetime.now(UTC) - timedelta(hours=3)
         statement_id = "Q610$delete-me"
-        doomed = _add_statement(db_session, politician.id, statement_id, timestamp=old)
+        doomed = _add_statement(
+            db_session, politician.wikidata_id, statement_id, timestamp=old
+        )
         before = statement_fact(doomed.document)
         pending_edit = Action(
             action_key=uuid4().hex,
-            politician_id=politician.id,
+            subject_id=politician.wikidata_id,
             target_wikidata_statement_id=statement_id,
             before=before,
             after=before,
         )
         decided_edit = Action(
             action_key=uuid4().hex,
-            politician_id=politician.id,
+            subject_id=politician.wikidata_id,
             target_wikidata_statement_id=statement_id,
             before=before,
             after=before,
@@ -238,7 +242,9 @@ class TestCleanupFunctionality:
         db_session.flush()
 
         old = datetime.now(UTC) - timedelta(hours=3)
-        _add_statement(db_session, politician.id, "Q620$resurrect", timestamp=old)
+        _add_statement(
+            db_session, politician.wikidata_id, "Q620$resurrect", timestamp=old
+        )
         db_session.flush()
 
         # Statement is missing from the current dump and older than the cutoff
@@ -258,7 +264,7 @@ class TestCleanupFunctionality:
             db_session,
             [
                 {
-                    "politician_id": politician.id,
+                    "subject_id": politician.wikidata_id,
                     "document": _statement_document("Q620$resurrect"),
                 }
             ],
@@ -270,7 +276,7 @@ class TestCleanupFunctionality:
             .filter_by(wikidata_statement_id="Q620$resurrect")
             .one()
         )
-        assert fresh.politician_id == politician.id
+        assert fresh.subject_id == politician.wikidata_id
 
 
 def _completed_dump(timestamp):
@@ -374,7 +380,7 @@ class TestIntegrationWorkflow:
         db_session.flush()
         for name, timestamp in (("old", old), ("live", between_dumps)):
             _add_statement(
-                db_session, politician.id, f"Q703${name}", timestamp=timestamp
+                db_session, politician.wikidata_id, f"Q703${name}", timestamp=timestamp
             )
             db_session.add(
                 WikidataRelation(
@@ -442,7 +448,7 @@ class TestIntegrationWorkflow:
             ]
         )
         db_session.flush()
-        _add_statement(db_session, politician.id, "Q1$old", timestamp=old)
+        _add_statement(db_session, politician.wikidata_id, "Q1$old", timestamp=old)
         db_session.flush()
 
         monkeypatch.setattr(cli, "get_engine", db_session.connection)

@@ -27,7 +27,7 @@ from .politician import (
 
 # Sources
 from .source import (
-    PoliticianSource,
+    EntitySource,
     Source,
     SourceLanguage,
     SourceStatus,
@@ -62,6 +62,7 @@ __all__ = [
     # Wikidata
     "DownloadAlreadyCompleteError",
     "DownloadInProgressError",
+    "EntitySource",
     # User
     "Language",
     "LanguageCodeMixin",
@@ -69,7 +70,6 @@ __all__ = [
     "Passage",
     # Politician
     "Politician",
-    "PoliticianSource",
     "Position",
     "PropertyType",
     "RelationType",

@@ -174,7 +174,7 @@ class _Editor:
 
     def _active(self, target: Statement) -> bool:
         return (
-            target.politician_id == self.politician.id
+            target.subject_id == self.politician.wikidata_id
             and target.wikidata_statement_id.partition("$")[0].upper()
             == self.politician.wikidata_id
             and target.document["rank"] != "deprecated"
@@ -246,7 +246,7 @@ class _Editor:
         if edit.type == "add_reference" and not references:
             return None
         action = Action(
-            politician_id=self.politician.id,
+            subject_id=self.politician.wikidata_id,
             target_wikidata_statement_id=None
             if target is None
             else target.wikidata_statement_id,
@@ -255,7 +255,7 @@ class _Editor:
             references_to_add=references,
             passages=passages,
         )
-        validate_proposal(action, self.politician.wikidata_id)
+        validate_proposal(action)
         return action
 
     def entity_fact(self, prop: str, qid: str) -> dict:
@@ -386,7 +386,7 @@ def _statement_context(editor: _Editor) -> dict:
 def _evidence_context(editor: _Editor, passages: list[Passage]) -> list[dict]:
     by_source: dict[UUID, list[Passage]] = defaultdict(list)
     for passage in passages:
-        if passage.politician_id != editor.politician.id:
+        if passage.subject_id != editor.politician.wikidata_id:
             raise ValueError("An editor passage belongs to another politician")
         by_source[passage.source_id].append(passage)
     groups = []
@@ -420,7 +420,7 @@ async def edit(
         relevant = sorted(
             (
                 s
-                for s in politician.statements
+                for s in politician.wikidata_entity.statements
                 if statement_property_id(s.document) in _EDITABLE
             ),
             key=lambda s: s.wikidata_statement_id,

@@ -72,16 +72,16 @@ def test_clean_actions_keeps_sources_with_passages(
         )
         for page in ("kept", "unused")
     ]
-    sample_politician.sources.extend([kept, unused])
+    sample_politician.wikidata_entity.sources.extend([kept, unused])
     db_session.add(
         Passage(
-            politician=sample_politician,
+            subject=sample_politician.wikidata_entity,
             source=kept,
             quotation="Born 1962",
         )
     )
     db_session.add(
-        Action(politician_id=sample_politician.id, action_key="pending", after={})
+        Action(subject_id=sample_politician.wikidata_id, action_key="pending", after={})
     )
     db_session.flush()
     monkeypatch.setattr(cli, "get_engine", db_session.connection)

@@ -17,7 +17,7 @@ def set_terms(entity, *, labels=None, descriptions=None, aliases=None):
 def citizenship_statement(politician, country, statement_id):
     """Build a live P27 citizenship statement for a politician."""
     return Statement(
-        politician_id=politician.id,
+        subject_id=politician.wikidata_id,
         document={
             "id": statement_id,
             "rank": "normal",

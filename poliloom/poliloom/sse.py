@@ -27,7 +27,7 @@ class SourceStatusEvent(Event):
     """Sent when a source's status changes."""
 
     type: str = field(init=False, default="source_status")
-    politician_ids: list[str] = field(default_factory=list)
+    wikidata_ids: list[str] = field(default_factory=list)
     source_id: str = ""
     status: str = ""
     http_status_code: int | None = None

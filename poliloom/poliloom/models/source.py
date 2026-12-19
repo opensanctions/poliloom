@@ -31,14 +31,14 @@ from .wikidata import WikidataRelation
 logger = logging.getLogger(__name__)
 
 
-class PoliticianSource(Base, TimestampMixin):
-    """Junction table for many-to-many relationship between politicians and sources."""
+class EntitySource(Base, TimestampMixin):
+    """Junction table for many-to-many relationship between subjects and sources."""
 
-    __tablename__ = "politician_sources"
+    __tablename__ = "entity_sources"
 
-    politician_id = Column(
-        UUID(as_uuid=True),
-        ForeignKey("politicians.id", ondelete="CASCADE"),
+    subject_id = Column(
+        String,
+        ForeignKey("wikidata_entities.wikidata_id", ondelete="CASCADE"),
         primary_key=True,
     )
     source_id = Column(
@@ -123,9 +123,9 @@ class Source(Base, TimestampMixin):
     )
 
     # Relationships
-    politicians = relationship(
-        "Politician",
-        secondary="politician_sources",
+    subjects = relationship(
+        "WikidataEntity",
+        secondary="entity_sources",
         back_populates="sources",
     )
     source_languages = relationship(
@@ -246,7 +246,7 @@ def _broadcast_source_status(session, flush_context):
             continue
         event_bus.notify(
             SourceStatusEvent(
-                politician_ids=[str(pol.id) for pol in obj.politicians],
+                wikidata_ids=[subject.wikidata_id for subject in obj.subjects],
                 source_id=str(obj.id),
                 status=obj.status.value,
                 http_status_code=obj.http_status_code,

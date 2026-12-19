@@ -20,7 +20,7 @@ from .base import Base, TimestampMixin
 
 
 class Action(Base, TimestampMixin):
-    """Statement proposal for a politician.
+    """Statement proposal for a Wikidata entity.
 
     Lifecycle: pending (is_accepted NULL) → accepted/discarded (TRUE/FALSE)
     → applied (applied_at set when satisfied).
@@ -30,8 +30,8 @@ class Action(Base, TimestampMixin):
     __table_args__ = (
         UniqueConstraint("action_key", name="uq_actions_action_key"),
         Index(
-            "idx_actions_politician_pending",
-            "politician_id",
+            "idx_actions_subject_pending",
+            "subject_id",
             postgresql_where=text("is_accepted IS NULL"),
         ),
         Index(
@@ -52,9 +52,9 @@ class Action(Base, TimestampMixin):
     id = Column(
         UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
     )
-    politician_id = Column(
-        UUID(as_uuid=True),
-        ForeignKey("politicians.id", ondelete="CASCADE"),
+    subject_id = Column(
+        String,
+        ForeignKey("wikidata_entities.wikidata_id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -85,7 +85,9 @@ class Action(Base, TimestampMixin):
     applied_at = Column(DateTime(timezone=True), nullable=True)
 
     # Relationships
-    politician = relationship("Politician", back_populates="actions")
+    subject = relationship(
+        "WikidataEntity", foreign_keys=[subject_id], back_populates="actions"
+    )
     passages = relationship(
         "Passage",
         secondary="action_evidence",
@@ -104,7 +106,10 @@ class ActionEvidence(Base):
         primary_key=True,
     )
     passage_id = Column(
-        UUID(as_uuid=True), ForeignKey("passages.id"), primary_key=True, index=True
+        UUID(as_uuid=True),
+        ForeignKey("passages.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
     )
 
 

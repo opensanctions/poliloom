@@ -33,13 +33,13 @@ def create_action(db_session):
     def _create(politician, *, sources=(), is_accepted=None):
         action = Action(
             action_key=uuid4().hex,
-            politician_id=politician.id,
+            subject_id=politician.wikidata_id,
             after=birth_date_fact(),
             is_accepted=is_accepted,
         )
         action.passages = [
             Passage(
-                politician_id=politician.id,
+                subject_id=politician.wikidata_id,
                 source_id=source.id,
                 quotation=f"Evidence for action {action.action_key}",
             )

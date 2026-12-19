@@ -46,5 +46,5 @@ class TestCreateSource:
         assert source.user_id == "12345"  # from mock_auth fixture
 
         db_session.refresh(sample_politician)
-        assert source in sample_politician.sources
-        mock_process.assert_called_once_with([source.id], sample_politician.id)
+        assert source in sample_politician.wikidata_entity.sources
+        mock_process.assert_called_once_with([source.id], sample_politician.wikidata_id)

@@ -13,7 +13,7 @@ from ..enrichment_queue import (
     get_enrichment_cooldown_days,
 )
 from ..models import Action, Politician
-from ..models.source import PoliticianSource, Source, SourceStatus
+from ..models.source import EntitySource, Source, SourceStatus
 from ..models.statement import Statement, active_citizenship_conditions
 from ..models.wikidata import WikidataEntity
 from .auth import User, get_current_user
@@ -148,7 +148,7 @@ async def get_stats(
 
     # CTE: Politicians with actions decided within cooldown
     decided_politicians_cte = (
-        select(Action.politician_id)
+        select(Action.subject_id)
         .where(
             Action.is_accepted.isnot(None),
             Action.decided_at >= cooldown_cutoff,
@@ -157,14 +157,12 @@ async def get_stats(
         .cte("decided_politicians")
     )
 
-    # Alias for country WikidataEntity (to avoid conflict with politician's entity)
-    country_entity = WikidataEntity.__table__.alias("country_entity")
     enriched_recently = exists(
         select(1)
-        .select_from(PoliticianSource)
-        .join(Source, Source.id == PoliticianSource.source_id)
+        .select_from(EntitySource)
+        .join(Source, Source.id == EntitySource.source_id)
         .where(
-            PoliticianSource.politician_id == Politician.id,
+            EntitySource.subject_id == Politician.wikidata_id,
             Source.fetch_timestamp >= cooldown_cutoff,
             Source.status == SourceStatus.DONE,
         )
@@ -175,38 +173,35 @@ async def get_stats(
     coverage_counts = (
         select(
             Statement.entity_id.label("wikidata_id"),
-            func.count(func.distinct(Politician.id)).label("total_count"),
-            func.count(func.distinct(case((enriched_recently, Politician.id)))).label(
-                "enriched_count"
-            ),
+            func.count(func.distinct(Politician.wikidata_id)).label("total_count"),
+            func.count(
+                func.distinct(case((enriched_recently, Politician.wikidata_id)))
+            ).label("enriched_count"),
             func.count(
                 func.distinct(
                     case(
                         (
-                            decided_politicians_cte.c.politician_id.isnot(None),
-                            Politician.id,
+                            decided_politicians_cte.c.subject_id.isnot(None),
+                            Politician.wikidata_id,
                         )
                     )
                 )
             ).label("decided_count"),
         )
         .select_from(Politician)
-        # Join to the politician's WikidataEntity
-        .join(
-            WikidataEntity,
-            WikidataEntity.wikidata_id == Politician.wikidata_id,
-        )
         # LEFT JOIN to live Wikidata P27 citizenship statements
         .outerjoin(
             Statement,
             and_(
-                *active_citizenship_conditions(Statement, politician_id=Politician.id),
+                *active_citizenship_conditions(
+                    Statement, subject_id=Politician.wikidata_id
+                ),
             ),
         )
         # LEFT JOIN to decided politicians CTE
         .outerjoin(
             decided_politicians_cte,
-            decided_politicians_cte.c.politician_id == Politician.id,
+            decided_politicians_cte.c.subject_id == Politician.wikidata_id,
         )
         .group_by(Statement.entity_id)
         .subquery("coverage_counts")
@@ -217,9 +212,9 @@ async def get_stats(
     coverage_query = (
         select(
             coverage_counts.c.wikidata_id,
-            country_entity.c.labels,
-            country_entity.c.descriptions,
-            country_entity.c.aliases,
+            WikidataEntity.labels,
+            WikidataEntity.descriptions,
+            WikidataEntity.aliases,
             coverage_counts.c.total_count,
             coverage_counts.c.enriched_count,
             coverage_counts.c.decided_count,
@@ -227,8 +222,8 @@ async def get_stats(
         .select_from(coverage_counts)
         # LEFT JOIN to get country terms (NULL when citizenship is absent)
         .outerjoin(
-            country_entity,
-            country_entity.c.wikidata_id == coverage_counts.c.wikidata_id,
+            WikidataEntity,
+            WikidataEntity.wikidata_id == coverage_counts.c.wikidata_id,
         )
         .order_by(coverage_counts.c.total_count.desc())
     )

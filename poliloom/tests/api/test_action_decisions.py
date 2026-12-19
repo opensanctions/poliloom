@@ -44,7 +44,7 @@ def create_action(db_session, sample_politician):
         action = Action(
             **{
                 "action_key": uuid4().hex,
-                "politician_id": sample_politician.id,
+                "subject_id": sample_politician.wikidata_id,
                 "after": birth_date(),
                 **fields,
             }
@@ -239,7 +239,7 @@ def test_existing_actions_must_be_pending_and_belong_to_this_politician(
             Politician, db_session, "Q777777", make_terms("Other Politician")
         )
         db_session.flush()
-        action = create_action(politician_id=other.id)
+        action = create_action(subject_id=other.wikidata_id)
         reason = "does not belong to politician Q123456"
 
     result = submit(

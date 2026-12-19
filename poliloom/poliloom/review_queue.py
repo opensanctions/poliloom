@@ -97,9 +97,9 @@ def available_to_user(action_model, user_id: str, *, cutoff=None):
     )
 
 
-def _serveable_actions(politician_id, user_id: str, languages: list[str], *, cutoff):
+def _serveable_actions(subject_id, user_id: str, languages: list[str], *, cutoff):
     return select(Action.id).where(
-        Action.politician_id == politician_id,
+        Action.subject_id == subject_id,
         pending(Action),
         language_visible(Action, languages),
         not_skipped(Action, user_id),
@@ -115,8 +115,10 @@ def review_candidates_query(
     cutoff: datetime | None = None,
 ):
     """Select politicians with at least one action this reviewer can claim."""
-    query = select(Politician.id, Politician.wikidata_id).where(
-        _serveable_actions(Politician.id, user_id, languages, cutoff=cutoff).exists()
+    query = select(Politician.wikidata_id).where(
+        _serveable_actions(
+            Politician.wikidata_id, user_id, languages, cutoff=cutoff
+        ).exists()
     )
     if countries:
         query = query.where(
@@ -124,7 +126,7 @@ def review_candidates_query(
                 select(1).where(
                     *active_citizenship_conditions(
                         Statement,
-                        politician_id=Politician.id,
+                        subject_id=Politician.wikidata_id,
                         countries=countries,
                     )
                 )
@@ -133,17 +135,15 @@ def review_candidates_query(
     return query
 
 
-def _release_expired_claims(
-    db: Session, cutoff: datetime, *, politician_id=None
-) -> None:
+def _release_expired_claims(db: Session, cutoff: datetime, *, subject_id=None) -> None:
     conditions = [
         ActionClaim.claimed_at <= cutoff,
         ActionClaim.released_at.is_(None),
     ]
-    if politician_id is not None:
+    if subject_id is not None:
         conditions.append(
             ActionClaim.action_id.in_(
-                select(Action.id).where(Action.politician_id == politician_id)
+                select(Action.id).where(Action.subject_id == subject_id)
             )
         )
     db.execute(update(ActionClaim).where(*conditions).values(released_at=func.now()))
@@ -157,17 +157,17 @@ def claim_next(
 ) -> str | None:
     """Atomically claim and return the next deterministic review candidate."""
     cutoff = claim_cutoff()
-    candidates = db.execute(
+    candidates = db.scalars(
         review_candidates_query(user_id, languages, countries, cutoff=cutoff)
-        .order_by(Politician.wikidata_id_numeric.asc())
+        .order_by(func.length(Politician.wikidata_id), Politician.wikidata_id)
         .limit(5)
     ).all()
 
-    for politician_id, wikidata_id in candidates:
+    for subject_id in candidates:
         try:
             locked = db.scalar(
-                select(Politician.id)
-                .where(Politician.id == politician_id)
+                select(Politician.wikidata_id)
+                .where(Politician.wikidata_id == subject_id)
                 .with_for_update(of=Politician)
             )
             if locked is None:
@@ -177,7 +177,7 @@ def claim_next(
             # Release expired claims before acquiring their action again.
             _release_expired_claims(db, cutoff)
             action_ids = db.scalars(
-                _serveable_actions(politician_id, user_id, languages, cutoff=cutoff)
+                _serveable_actions(subject_id, user_id, languages, cutoff=cutoff)
             ).all()
             if not action_ids:
                 db.rollback()
@@ -191,7 +191,7 @@ def claim_next(
             )
             db.flush()
             db.commit()
-            return wikidata_id
+            return subject_id
         except IntegrityError:
             db.rollback()
 
@@ -207,9 +207,9 @@ def claim_visible_actions(
     """Claim all rendered pending actions while its politician is locked."""
     cutoff = claim_cutoff()
     politician_action_ids = select(Action.id).where(
-        Action.politician_id == politician.id
+        Action.subject_id == politician.wikidata_id
     )
-    _release_expired_claims(db, cutoff, politician_id=politician.id)
+    _release_expired_claims(db, cutoff, subject_id=politician.wikidata_id)
     db.execute(
         update(ActionClaim)
         .where(
@@ -222,7 +222,7 @@ def claim_visible_actions(
     claimed_ids = select(ActionClaim.action_id).where(ActionClaim.released_at.is_(None))
     action_ids = db.scalars(
         select(Action.id).where(
-            Action.politician_id == politician.id,
+            Action.subject_id == politician.wikidata_id,
             pending(Action),
             language_visible(Action, languages),
             not_skipped(Action, user_id),
@@ -234,7 +234,7 @@ def claim_visible_actions(
     )
 
 
-def refresh_claims(db: Session, user_id: str, politician_id) -> None:
+def refresh_claims(db: Session, user_id: str, subject_id) -> None:
     """Refresh this user's claims for one politician."""
     db.execute(
         update(ActionClaim)
@@ -242,7 +242,7 @@ def refresh_claims(db: Session, user_id: str, politician_id) -> None:
             ActionClaim.user_id == user_id,
             ActionClaim.released_at.is_(None),
             ActionClaim.action_id.in_(
-                select(Action.id).where(Action.politician_id == politician_id)
+                select(Action.id).where(Action.subject_id == subject_id)
             ),
         )
         .values(claimed_at=func.now())

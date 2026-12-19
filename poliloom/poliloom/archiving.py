@@ -253,7 +253,7 @@ async def extract_source(db: Session, source: Source, politician: Politician) ->
             path = save_archived_content(source.path_root, "html", fetched.html)
             logger.info(f"Saved HTML: {path}")
         # Release the database connection while waiting for the extractor.
-        source_id, politician_id = source.id, politician.id
+        source_id = source.id
         path_root = source.path_root
         wikidata_id = politician.wikidata_id
         languages = prompt_languages(db, {source_id})
@@ -273,7 +273,7 @@ async def extract_source(db: Session, source: Source, politician: Politician) ->
                 insert(Passage).on_conflict_do_nothing(),
                 [
                     {
-                        "politician_id": politician_id,
+                        "subject_id": wikidata_id,
                         "source_id": source_id,
                         "quotation": q,
                     }

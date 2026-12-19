@@ -48,7 +48,7 @@ def create_action(db_session, sample_politician):
     def _create(after, *, target_wikidata_statement_id=None, before=None):
         action = Action(
             action_key=uuid4().hex,
-            politician_id=sample_politician.id,
+            subject_id=sample_politician.wikidata_id,
             target_wikidata_statement_id=target_wikidata_statement_id,
             before=before,
             after=after,
@@ -75,11 +75,11 @@ class TestActionCreation:
         assert action.after == after
         assert action.references_to_add == []
         assert action.entity_id == "Q30185"
-        assert action in sample_politician.actions
+        assert action in sample_politician.wikidata_entity.actions
 
     def test_edit_statement_action(self, db_session, sample_politician, create_action):
         statement = Statement(
-            politician_id=sample_politician.id,
+            subject_id=sample_politician.wikidata_id,
             document={
                 "id": "Q42$birth-1",
                 "rank": "normal",
@@ -186,7 +186,7 @@ class TestActionEvidence:
         other_action = create_action(fact("P570"))
         first, second = [
             Passage(
-                politician_id=action.politician_id,
+                subject_id=action.subject_id,
                 source_id=sample_source.id,
                 quotation=quote,
             )
@@ -206,7 +206,7 @@ class TestActionEvidence:
     def test_duplicate_pair_rejected(self, db_session, create_action, sample_source):
         action = create_action(fact("P569"))
         passage = Passage(
-            politician_id=action.politician_id,
+            subject_id=action.subject_id,
             source_id=sample_source.id,
             quotation="quote",
         )
@@ -281,3 +281,19 @@ class TestActionSkips:
         db_session.flush()
 
         assert db_session.query(ActionSkip).count() == 3
+
+
+@pytest.mark.parametrize("parent, survivor", [(Action, Passage), (Passage, Action)])
+def test_either_parent_cascades_only_to_evidence(
+    db_session, create_action, sample_source, parent, survivor
+):
+    action = create_action(fact("P569"))
+    action.passages.append(
+        Passage(
+            subject_id=action.subject_id, source=sample_source, quotation="Born 1962"
+        )
+    )
+    db_session.flush()
+    db_session.query(parent).delete()
+    assert db_session.query(ActionEvidence).count() == 0
+    assert db_session.query(survivor).count() == 1

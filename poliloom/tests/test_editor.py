@@ -76,7 +76,7 @@ def _statement(
         "qualifiers": list(qualifiers),
         "references": list(references),
     }
-    statement = Statement(politician_id=politician.id, document=document)
+    statement = Statement(subject_id=politician.wikidata_id, document=document)
     db.add(statement)
     db.flush()
     return statement
@@ -85,7 +85,9 @@ def _statement(
 def _passage(db, politician, quotation, *, source=None):
     if source is None:
         source = Source(url="https://parliament.example/bio")
-    passage = Passage(politician_id=politician.id, quotation=quotation, source=source)
+    passage = Passage(
+        subject_id=politician.wikidata_id, quotation=quotation, source=source
+    )
     db.add(passage)
     db.flush()
     return passage
@@ -165,7 +167,7 @@ async def test_cross_source_refinements_preserve_the_fact_and_skip_existing_refe
     # Irrelevant properties must not take up statement slots.
     other = deepcopy(target.document)
     other.update(id=f"{politician.wikidata_id}$another", property={"id": "P106"})
-    db_session.add(Statement(politician_id=politician.id, document=other))
+    db_session.add(Statement(subject_id=politician.wikidata_id, document=other))
     db_session.flush()
     original = deepcopy(target.document)
 
@@ -557,7 +559,7 @@ async def test_reference_only_requires_a_new_non_wikipedia_reference(
 async def test_wrong_politician_passages_are_rejected_before_a_model_run(
     db_session, sample_politician
 ):
-    passage = Passage(id=uuid4(), politician_id=uuid4(), quotation="Wrong person.")
+    passage = Passage(id=uuid4(), subject_id="Q999", quotation="Wrong person.")
     with pytest.raises(ValueError, match="belongs to another politician"):
         await edit(db_session, sample_politician, [passage])
 

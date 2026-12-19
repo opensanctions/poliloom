@@ -103,11 +103,10 @@ class ActionResponse(UUIDBaseModel):
     evidence: list[ActionEvidenceResponse] = []
 
 
-class PoliticianResponse(UUIDBaseModel):
+class PoliticianResponse(BaseModel):
     """Politician with context statements and reviewable actions."""
 
-    id: UUID
-    wikidata_id: str | None = None
+    wikidata_id: str
     terms: TermMaps
     sources: list[SourceResponse] = []
     statements: list[StatementResponse] = []

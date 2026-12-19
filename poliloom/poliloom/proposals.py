@@ -54,7 +54,7 @@ def fact_key(fact: dict) -> str:
 def action_group_key(action: Action) -> str:
     identity = _json(
         (
-            str(action.politician_id),
+            action.subject_id,
             action.target_wikidata_statement_id,
             fact_key(action.before) if action.before is not None else None,
             fact_key(action.after),
@@ -194,7 +194,7 @@ def proposal_mutation(before: dict, after: dict) -> Mutation | None:
     raise ValueError("Only one supported value or timeframe refinement is allowed")
 
 
-def validate_proposal(action: Action, politician_qid: str) -> None:
+def validate_proposal(action: Action) -> None:
     """Validate at proposal persistence and before attempting a Wikidata write."""
     _validate_fact(action.after)
     target = action.target_wikidata_statement_id
@@ -202,9 +202,9 @@ def validate_proposal(action: Action, politician_qid: str) -> None:
         raise ValueError("A target and its before snapshot must be provided together")
     if target is not None:
         owner, separator, identifier = target.partition("$")
-        if not separator or not identifier or owner.upper() != politician_qid:
+        if not separator or not identifier or owner.upper() != action.subject_id:
             raise ValueError(
-                f"Target statement {target} does not belong to {politician_qid}"
+                f"Target statement {target} does not belong to {action.subject_id}"
             )
         _validate_fact(action.before)
         proposal_mutation(action.before, action.after)

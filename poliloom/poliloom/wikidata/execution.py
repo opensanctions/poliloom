@@ -11,14 +11,13 @@ import logging
 import os
 import re
 from datetime import UTC, datetime
-from uuid import UUID
 
 import httpx2
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from .. import USER_AGENT
-from ..models import Action, Statement
+from ..models import Action, Politician, Statement
 from ..proposals import (
     Mutation,
     fact_key,
@@ -97,10 +96,10 @@ def _write_failure(response: httpx2.Response, jwt_token: str) -> _NotApplied:
 
 def group_actions(actions: list[Action]) -> list[list[Action]]:
     """Group creates by proposed fact and edits by target and reviewed snapshot."""
-    groups: dict[tuple[UUID, str | None, str], list[Action]] = {}
+    groups: dict[tuple[str, str | None, str], list[Action]] = {}
     for action in actions:
         fact = action.before if action.before is not None else action.after
-        key = action.politician_id, action.target_wikidata_statement_id, fact_key(fact)
+        key = action.subject_id, action.target_wikidata_statement_id, fact_key(fact)
         groups.setdefault(key, []).append(action)
     return list(groups.values())
 
@@ -174,14 +173,14 @@ def _mutation_operation(mutation: Mutation, document: dict) -> dict:
 def _cache_statement(db: Session, action: Action, document: dict) -> None:
     Statement.upsert_batch(
         db,
-        [{"politician_id": action.politician_id, "document": document}],
+        [{"subject_id": action.subject_id, "document": document}],
     )
 
 
 def _retire_pending_creates(db: Session, action: Action) -> None:
     """Remove equivalent pending creates without recording a review decision."""
     pending_creates = (
-        Action.politician_id == action.politician_id,
+        Action.subject_id == action.subject_id,
         Action.is_accepted.is_(None),
         Action.target_wikidata_statement_id.is_(None),
         Action.after[("property", "id")].astext == action.after["property"]["id"],
@@ -252,8 +251,7 @@ async def _apply_untargeted(
         document = await _write(
             client,
             "POST",
-            f"{WIKIDATA_API_ROOT}/entities/items/"
-            f"{action.politician.wikidata_id}/statements",
+            f"{WIKIDATA_API_ROOT}/entities/items/{action.subject_id}/statements",
             {"statement": statement},
             201,
             jwt_token,
@@ -275,7 +273,7 @@ async def _apply_targeted(
     target_id = action.target_wikidata_statement_id
     target = db.scalar(
         select(Statement).where(
-            Statement.politician_id == action.politician_id,
+            Statement.subject_id == action.subject_id,
             Statement.wikidata_statement_id == target_id,
         )
     )
@@ -327,12 +325,12 @@ async def _apply_targeted(
     return True
 
 
-async def _lock_writes(db: Session, politician_id) -> None:
+async def _lock_writes(db: Session, subject_id: str) -> None:
     # Waiting on a blocking SQL lock would block the event loop while its holder
     # awaits Wikidata. Release the connection between attempts.
     lock = select(
         func.pg_try_advisory_xact_lock(
-            func.hashtextextended(f"poliloom:wikidata:{politician_id}", 0)
+            func.hashtextextended(f"poliloom:wikidata:{subject_id}", 0)
         )
     )
     while not db.scalar(lock):
@@ -359,14 +357,20 @@ async def apply_action_group(
     for action in actions:
         if action.is_accepted is not True or action.applied_at is not None:
             raise ValueError(f"Action {action.id} is not an unapplied approval")
-        validate_proposal(action, action.politician.wikidata_id)
+        validate_proposal(action)
     if len(group_actions(actions)) != 1:
         raise ValueError(
             "Actions must share a target and snapshot or proposed creation"
         )
 
     try:
-        await _lock_writes(db, actions[0].politician_id)
+        subject_id = actions[0].subject_id
+        await _lock_writes(db, subject_id)
+        # The decision was committed before waiting for this subject's writer.
+        if not db.scalar(
+            select(Politician.wikidata_id).where(Politician.wikidata_id == subject_id)
+        ):
+            raise _NotApplied("not sent: subject no longer a politician")
         if actions[0].target_wikidata_statement_id is None:
             return await _apply_untargeted(db, actions, jwt_token)
         return await _apply_targeted(db, actions, jwt_token)
@@ -383,7 +387,7 @@ async def apply_action_group(
         first = actions[0]
         target = first.target_wikidata_statement_id
         operation = "PATCH" if target else "POST"
-        item = first.politician.wikidata_id
+        item = first.subject_id
         prop = first.after["property"]["id"]
         action_ids = [str(action.id) for action in actions]
         reviewer = first.decided_by_user_id

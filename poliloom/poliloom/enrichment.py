@@ -1,7 +1,5 @@
 """Run the editor on accumulated evidence and store distinct review actions."""
 
-from uuid import UUID
-
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, joinedload
@@ -14,11 +12,11 @@ from .proposals import action_key, validate_proposal
 def store_actions(db: Session, politician: Politician, actions: list[Action]) -> None:
     """Keep a change with different evidence separate, even after a decision."""
     for action in actions:
-        if action.politician_id != politician.id or any(
-            p.politician_id != politician.id for p in action.passages
+        if action.subject_id != politician.wikidata_id or any(
+            p.subject_id != politician.wikidata_id for p in action.passages
         ):
             raise ValueError("Action and evidence must belong to this politician")
-        validate_proposal(action, politician.wikidata_id)
+        validate_proposal(action)
         passage_ids = {p.id for p in action.passages}
         if not passage_ids or None in passage_ids:
             raise ValueError("An editor action must cite at least one stored passage")
@@ -26,7 +24,7 @@ def store_actions(db: Session, politician: Politician, actions: list[Action]) ->
         action_id = db.scalar(
             insert(Action)
             .values(
-                politician_id=politician.id,
+                subject_id=politician.wikidata_id,
                 action_key=key,
                 target_wikidata_statement_id=action.target_wikidata_statement_id,
                 before=action.before,
@@ -44,15 +42,17 @@ def store_actions(db: Session, politician: Politician, actions: list[Action]) ->
         )
 
 
-async def enrich_politician(db: Session, politician_id: UUID) -> None:
-    politician = db.get_one(Politician, politician_id)
+async def enrich_politician(db: Session, subject_id: str) -> None:
+    politician = db.get_one(Politician, subject_id)
     passages = list(
         db.scalars(
             select(Passage)
-            .where(Passage.politician_id == politician_id)
+            .where(Passage.subject_id == subject_id)
             .order_by(Passage.created_at, Passage.id)
             .options(joinedload(Passage.source))
         )
     )
     actions = await edit(db, politician, passages)
+    # Do not publish new work if membership disappeared during the model call.
+    db.get_one(Politician, subject_id, with_for_update={"of": Politician, "read": True})
     store_actions(db, politician, actions)

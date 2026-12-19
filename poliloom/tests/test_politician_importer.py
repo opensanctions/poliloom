@@ -207,7 +207,7 @@ class TestWikidataPoliticianImporter:
         )
 
         politician = db_session.query(Politician).filter_by(wikidata_id="Q1").one()
-        statements = politician.statements
+        statements = politician.wikidata_entity.statements
         assert len(statements) == 5
         by_property = {statement.property_id: statement for statement in statements}
         assert {
@@ -403,7 +403,7 @@ class TestWikidataPoliticianImporter:
         # Check Wikipedia links
         wiki_links = (
             db_session.query(WikipediaLink)
-            .filter(WikipediaLink.politician_id == politician.id)
+            .filter(WikipediaLink.subject_id == politician.wikidata_id)
             .all()
         )
         assert len(wiki_links) == 2
@@ -444,8 +444,8 @@ class TestWikidataPoliticianImporter:
         inserted = db_session.query(Politician).order_by(Politician.wikidata_id).all()
         assert [politician.wikidata_id for politician in inserted] == ["Q1", "Q2"]
         for politician in inserted:
-            assert len(politician.statements) == 1
-            assert len(politician.wikipedia_links) == 1
+            assert len(politician.wikidata_entity.statements) == 1
+            assert len(politician.wikidata_entity.wikipedia_links) == 1
 
 
 class TestIsPolitician:

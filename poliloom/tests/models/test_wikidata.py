@@ -580,11 +580,11 @@ class TestCleanupOutsideHierarchy:
 
         # Create P39 statements referencing both positions
         stmt_valid = Statement(
-            politician_id=politician.id,
+            subject_id=politician.wikidata_id,
             document=position_statement("Q999$p39-valid", "Q200"),
         )
         stmt_orphan = Statement(
-            politician_id=politician.id,
+            subject_id=politician.wikidata_id,
             document=position_statement("Q999$p39-orphan", "Q300"),
         )
         db_session.add_all([stmt_valid, stmt_orphan])
@@ -594,14 +594,14 @@ class TestCleanupOutsideHierarchy:
         before = statement_fact(stmt_orphan.document)
         pending_edit = Action(
             action_key=uuid4().hex,
-            politician_id=politician.id,
+            subject_id=politician.wikidata_id,
             target_wikidata_statement_id=stmt_orphan.wikidata_statement_id,
             before=before,
             after=before,
         )
         decided_edit = Action(
             action_key=uuid4().hex,
-            politician_id=politician.id,
+            subject_id=politician.wikidata_id,
             target_wikidata_statement_id=stmt_orphan.wikidata_statement_id,
             before=before,
             after=before,

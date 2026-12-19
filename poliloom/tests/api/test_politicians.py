@@ -73,7 +73,7 @@ def create_statement(db_session):
     """Factory to create cached Statement rows."""
 
     def _create(politician, document):
-        statement = Statement(politician_id=politician.id, document=document)
+        statement = Statement(subject_id=politician.wikidata_id, document=document)
         db_session.add(statement)
         db_session.flush()
         return statement
@@ -97,7 +97,7 @@ def create_action(db_session):
     ):
         action = Action(
             action_key=uuid4().hex,
-            politician_id=politician.id,
+            subject_id=politician.wikidata_id,
             target_wikidata_statement_id=target_wikidata_statement_id,
             before=before,
             after=after,
@@ -105,7 +105,9 @@ def create_action(db_session):
         )
         quotes = supporting_quotes or [f"Evidence for action {action.action_key}"]
         action.passages = [
-            Passage(politician_id=politician.id, source_id=source.id, quotation=quote)
+            Passage(
+                subject_id=politician.wikidata_id, source_id=source.id, quotation=quote
+            )
             for source in sources
             for quote in quotes
         ]
@@ -206,7 +208,7 @@ class TestClaimPoliticianEndpoint:
         top_up.assert_awaited_once()
         user, languages, countries, scheduled = top_up.await_args.args
         assert (user, languages, countries) == ("12345", ["Q1860"], ["Q30"])
-        assert scheduled.politician_id == sample_politician.id
+        assert scheduled.wikidata_id == sample_politician.wikidata_id
 
     def test_returns_null_when_no_politicians(self, client, mock_auth):
         with patch("poliloom.api.politicians.enrich_until_serveable") as top_up:
@@ -287,6 +289,7 @@ class TestGetPoliticianByQidEndpoint:
             "descriptions": {"en": "American test politician"},
             "aliases": {"en": ["John Doe"]},
         }
+        assert "id" not in data
         assert "name" not in data
         assert "properties" not in data
         assert len(data["statements"]) == 2
@@ -605,17 +608,20 @@ class TestGetPoliticianActions:
             claim.action_id
             for claim in db_session.query(ActionClaim).filter_by(user_id="12345")
         }
-        action_ids = {action.id for action in politician_with_pending_actions.actions}
+        action_ids = {
+            action.id
+            for action in politician_with_pending_actions.wikidata_entity.actions
+        }
         assert claimed_ids == action_ids
 
 
-class TestGetPoliticianSources:
+class TestGetEntitySources:
     """Source filtering behavior retained by GET /politicians/{qid}."""
 
     def test_only_page_visits_retry_interrupted_enrichment(
         self, client, mock_auth, db_session, sample_politician, sample_wikipedia_link
     ):
-        sample_politician.sources.append(
+        sample_politician.wikidata_entity.sources.append(
             Source(
                 url=sample_wikipedia_link.url,
                 wikipedia_project_id=sample_wikipedia_link.wikipedia_project_id,
@@ -655,7 +661,7 @@ class TestGetPoliticianSources:
             languages=[sample_language],
         )
         languageless = create_source(url="https://example.com/test", url_hash="test123")
-        sample_politician.sources.extend([english, languageless])
+        sample_politician.wikidata_entity.sources.extend([english, languageless])
         db_session.flush()
 
         data = client.get(
@@ -685,7 +691,7 @@ class TestGetPoliticianSources:
             languages=[sample_language],
         )
         own_languageless = create_source(url="https://example.com/own", url_hash="own")
-        sample_politician.sources.extend([own, own_languageless])
+        sample_politician.wikidata_entity.sources.extend([own, own_languageless])
 
         other_politician = create_with_entity(
             Politician, db_session, "Q654321", make_terms("Other Politician")
@@ -693,7 +699,7 @@ class TestGetPoliticianSources:
         other_languageless = create_source(
             url="https://example.com/other", url_hash="other"
         )
-        other_politician.sources.append(other_languageless)
+        other_politician.wikidata_entity.sources.append(other_languageless)
         db_session.flush()
 
         data = client.get(
@@ -733,7 +739,7 @@ def test_action_evidence_groups_passages_by_source(
     )
     action.passages.append(
         Passage(
-            politician_id=sample_politician.id,
+            subject_id=sample_politician.wikidata_id,
             source_id=german.id,
             quotation=german_quote,
         )
@@ -809,6 +815,7 @@ class TestSearchPoliticiansEndpoint:
         assert len(data) >= 1
 
         entry = next(p for p in data if p["wikidata_id"] == "Q999888")
+        assert "id" not in entry
         assert entry["terms"]["labels"] == {"en": "Unique Search Test Name"}
         assert [s["document"]["id"] for s in entry["statements"]] == ["Q999888$birth-1"]
         action_ids = {a["id"] for a in entry["actions"]}

@@ -157,7 +157,8 @@ class TestRunExtractions:
     """Tests for _run_extractions."""
 
     async def test_batches_sources_by_politician(self):
-        first, second, third, alice, bob = [uuid.uuid4() for _ in range(5)]
+        first, second, third = [uuid.uuid4() for _ in range(3)]
+        alice, bob = "Q42", "Q123"
         tasks = [(first, alice), (second, bob), (third, alice)]
         with patch("poliloom.importer.csv_source.process_sources") as process:
             await _run_extractions(tasks)
@@ -244,9 +245,9 @@ class TestImportCsvSources:
                 "https://example.org",
             }
             by_url = {s.url: s for s in sources}
-            assert {
-                p.wikidata_id for p in by_url["https://example.com"].politicians
-            } == {"Q42"}
-            assert {
-                p.wikidata_id for p in by_url["https://example.org"].politicians
-            } == {"Q123"}
+            assert {p.wikidata_id for p in by_url["https://example.com"].subjects} == {
+                "Q42"
+            }
+            assert {p.wikidata_id for p in by_url["https://example.org"].subjects} == {
+                "Q123"
+            }

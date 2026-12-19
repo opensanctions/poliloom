@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from .models.base import RelationType
 from .models.entities import WikipediaProject
 from .models.politician import Politician, WikipediaLink
-from .models.source import PoliticianSource, Source, SourceStatus
+from .models.source import EntitySource, Source, SourceStatus
 from .models.statement import Statement, active_citizenship_conditions
 from .models.wikidata import WikidataRelation
 
@@ -45,10 +45,10 @@ def _eligible_links_query(languages: list[str]):
     """Select eligible Wikipedia links in the requested languages."""
     recent_source = exists(
         select(1)
-        .select_from(PoliticianSource)
-        .join(Source, Source.id == PoliticianSource.source_id)
+        .select_from(EntitySource)
+        .join(Source, Source.id == EntitySource.source_id)
         .where(
-            PoliticianSource.politician_id == WikipediaLink.politician_id,
+            EntitySource.subject_id == WikipediaLink.subject_id,
             Source.wikipedia_project_id == WikipediaLink.wikipedia_project_id,
             Source.fetch_timestamp >= get_enrichment_cooldown_cutoff(),
             ~enrichment_interrupted(),
@@ -84,7 +84,7 @@ def create_enrichment_sources(
     """
     links = db.scalars(
         _eligible_links_query(languages)
-        .where(WikipediaLink.politician_id == politician.id)
+        .where(WikipediaLink.subject_id == politician.wikidata_id)
         .order_by(WikipediaLink.wikipedia_project_id)
         .limit(MAX_ENRICHMENT_SOURCES)
     ).all()
@@ -93,7 +93,7 @@ def create_enrichment_sources(
         source = Source(url=link.url, wikipedia_project_id=link.wikipedia_project_id)
         db.add(source)
         db.flush()
-        politician.sources.append(source)
+        politician.wikidata_entity.sources.append(source)
         sources.append(source)
     return sources
 
@@ -104,18 +104,22 @@ def enrichment_candidates_query(
 ):
     """Rank the least complete politicians first, using languages only for eligibility."""
     eligible = _eligible_links_query(languages).where(
-        WikipediaLink.politician_id == Politician.id
+        WikipediaLink.subject_id == Politician.wikidata_id
     )
     query = (
-        Politician.query_base()
-        .where(Politician.wikidata_id.isnot(None), eligible.exists())
-        .order_by(Politician.completeness_score, Politician.wikidata_id_numeric.desc())
+        select(Politician)
+        .where(eligible.exists())
+        .order_by(
+            Politician.completeness_score,
+            func.length(Politician.wikidata_id).desc(),
+            Politician.wikidata_id.desc(),
+        )
     )
     if countries:
-        citizens = select(Statement.politician_id).where(
+        citizens = select(Statement.subject_id).where(
             *active_citizenship_conditions(Statement, countries=countries)
         )
         query = query.where(
-            Politician.id == any_(func.array(citizens.scalar_subquery()))
+            Politician.wikidata_id == any_(func.array(citizens.scalar_subquery()))
         )
     return query

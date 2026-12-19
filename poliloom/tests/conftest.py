@@ -414,7 +414,7 @@ def create_wikipedia_link(db_session):
         url = f"{wikipedia_project.official_website}/wiki/{politician.wikidata_id}"
 
         link = WikipediaLink(
-            politician_id=politician.id,
+            subject_id=politician.wikidata_id,
             url=url,
             wikipedia_project_id=wikipedia_project.wikidata_id,
         )
@@ -428,7 +428,7 @@ def create_wikipedia_link(db_session):
 def sample_wikipedia_link(db_session, sample_politician, sample_wikipedia_project):
     """Return a created Wikipedia link entity."""
     wikipedia_link = WikipediaLink(
-        politician_id=sample_politician.id,
+        subject_id=sample_politician.wikidata_id,
         url="https://en.wikipedia.org/wiki/Test_Politician",
         wikipedia_project_id=sample_wikipedia_project.wikidata_id,
     )
@@ -452,7 +452,7 @@ def create_citizenship(db_session):
             Created Statement instance
         """
         statement = Statement(
-            politician_id=politician.id,
+            subject_id=politician.wikidata_id,
             document={
                 "id": f"{politician.wikidata_id}$p27-{uuid.uuid4()}",
                 "rank": "normal",

@@ -6,10 +6,9 @@ from sqlalchemy import (
     Column,
     ForeignKey,
     Index,
-    Integer,
     SmallInteger,
     String,
-    select,
+    func,
     text,
 )
 from sqlalchemy.dialects.postgresql import UUID
@@ -25,71 +24,39 @@ class Politician(
     UpsertMixin,
     WikidataEntityMixin,
 ):
-    """Politician entity."""
+    """Membership and ranking for the politician queues."""
 
     __tablename__ = "politicians"
 
     _search_indexed = True
-    # UpsertMixin configuration: terms live on wikidata_entities
-    _upsert_update_columns: ClassVar[list[str]] = []
-    _upsert_conflict_columns: ClassVar[list[str]] = ["wikidata_id"]
 
-    id = Column(
-        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
-    )
-    # Override wikidata_id from WikidataEntityMixin to not be primary key
-    wikidata_id = Column(
-        String,
-        ForeignKey("wikidata_entities.wikidata_id", ondelete="CASCADE"),
-        unique=True,
-        index=True,
-    )
-    wikidata_id_numeric = Column(Integer, nullable=True, index=True)
-
-    # Maintained by PostgreSQL when statements change.
+    # Maintained by PostgreSQL on membership insertion and statement changes.
     completeness_score = Column(SmallInteger, nullable=False, server_default="0")
-    __table_args__ = (
-        Index(
-            "idx_politicians_enrichment", completeness_score, wikidata_id_numeric.desc()
-        ),
-    )
 
-    @classmethod
-    def query_base(cls):
-        """
-        Build base query for politicians.
 
-        Returns:
-            SQLAlchemy select statement for Politician entities
-        """
-        return select(cls)
-
-    # Relationships
-    wikidata_entity = relationship("WikidataEntity", back_populates="politician")
-    statements = relationship(
-        "Statement", back_populates="politician", cascade="all, delete-orphan"
-    )
-    actions = relationship(
-        "Action", back_populates="politician", cascade="all, delete-orphan"
-    )
-    wikipedia_links = relationship(
-        "WikipediaLink", back_populates="politician", cascade="all, delete-orphan"
-    )
-    sources = relationship(
-        "Source",
-        secondary="politician_sources",
-        back_populates="politicians",
-    )
+# Ordering canonical QIDs by length then text gives numeric order without
+# storing a second representation of the identifier.
+Index(
+    "idx_politicians_qid_order",
+    func.length(Politician.wikidata_id),
+    Politician.wikidata_id,
+)
+Index(
+    "idx_politicians_enrichment",
+    Politician.completeness_score,
+    func.length(Politician.wikidata_id).desc(),
+    Politician.wikidata_id.desc(),
+)
 
 
 class WikipediaLink(Base, TimestampMixin, UpsertMixin):
-    """Wikipedia link entity for storing politician Wikipedia article URLs."""
+    """Wikipedia link entity for storing Wikidata sitelinks."""
 
     __tablename__ = "wikipedia_links"
     __table_args__ = (
         Index(
-            "idx_wikipedia_links_politician_project",
-            "politician_id",
+            "idx_wikipedia_links_subject_project",
+            "subject_id",
             "wikipedia_project_id",
             unique=True,
         ),
@@ -97,7 +64,7 @@ class WikipediaLink(Base, TimestampMixin, UpsertMixin):
 
     # UpsertMixin configuration
     _upsert_conflict_columns: ClassVar[list[str]] = [
-        "politician_id",
+        "subject_id",
         "wikipedia_project_id",
     ]
     _upsert_update_columns: ClassVar[list[str]] = ["url"]
@@ -105,9 +72,9 @@ class WikipediaLink(Base, TimestampMixin, UpsertMixin):
     id = Column(
         UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
     )
-    politician_id = Column(
-        UUID(as_uuid=True),
-        ForeignKey("politicians.id", ondelete="CASCADE"),
+    subject_id = Column(
+        String,
+        ForeignKey("wikidata_entities.wikidata_id", ondelete="CASCADE"),
         nullable=False,
     )
     url = Column(String, nullable=False)
@@ -119,5 +86,5 @@ class WikipediaLink(Base, TimestampMixin, UpsertMixin):
     )
 
     # Relationships
-    politician = relationship("Politician", back_populates="wikipedia_links")
+    subject = relationship("WikidataEntity", back_populates="wikipedia_links")
     wikipedia_project = relationship("WikipediaProject")

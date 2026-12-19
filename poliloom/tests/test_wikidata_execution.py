@@ -146,7 +146,9 @@ def position_entity(db_session):
 @pytest.fixture
 def cache_document(db_session, sample_politician):
     def _cache(document):
-        db_session.add(Statement(politician_id=sample_politician.id, document=document))
+        db_session.add(
+            Statement(subject_id=sample_politician.wikidata_id, document=document)
+        )
         db_session.flush()
         return document
 
@@ -168,7 +170,7 @@ def create_action(db_session, sample_politician):
     ):
         action = Action(
             action_key=uuid4().hex,
-            politician_id=(politician or sample_politician).id,
+            subject_id=(politician or sample_politician).wikidata_id,
             target_wikidata_statement_id=target,
             before=before,
             after=after,
@@ -306,7 +308,7 @@ class TestUntargetedProposal:
             after, is_accepted=None, politician=other
         )
         passage = Passage(
-            politician_id=sibling.politician_id,
+            subject_id=sibling.subject_id,
             source_id=sample_source.id,
             quotation="Held office from 1990 to 2000",
         )
@@ -1039,13 +1041,12 @@ class TestConcurrentAdds:
         release_post = asyncio.Event()
 
         with Session(engine) as seed:
-            politician = create_with_entity(Politician, seed, qid, make_terms())
+            create_with_entity(Politician, seed, qid, make_terms())
             seed.flush()
-            politician_id = politician.id
             actions = [
                 Action(
                     action_key=uuid4().hex,
-                    politician_id=politician_id,
+                    subject_id=qid,
                     before=None,
                     after=after,
                     references_to_add=[reference],
@@ -1110,9 +1111,7 @@ class TestConcurrentAdds:
                         }
                     }
                 documents = second.scalars(
-                    select(Statement.document).where(
-                        Statement.politician_id == politician_id
-                    )
+                    select(Statement.document).where(Statement.subject_id == qid)
                 ).all()
                 assert sorted(documents, key=lambda document: document["id"]) == [
                     first_created,
@@ -1132,3 +1131,15 @@ class TestConcurrentAdds:
                     delete(WikidataEntity).where(WikidataEntity.wikidata_id == qid)
                 )
                 cleanup.commit()
+
+
+async def test_removed_membership_blocks_approved_write(
+    db_session, sample_politician, create_action
+):
+    action = create_action(statement_fact(statement_document()))
+    db_session.delete(sample_politician)
+    db_session.commit()
+    with mock_api_response() as client:
+        assert not await apply_action_group(db_session, [action], "token")
+        client.request.assert_not_awaited()
+    assert action.is_accepted and action.applied_at is None

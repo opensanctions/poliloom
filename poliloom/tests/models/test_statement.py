@@ -52,7 +52,7 @@ class TestStatementGeneratedColumns:
         expected_entity_id,
     ):
         statement = Statement(
-            politician_id=sample_politician.id,
+            subject_id=sample_politician.wikidata_id,
             document=rest_document(
                 f"Q42${property_id.lower()}-1", property_id, expected_entity_id
             ),
@@ -64,11 +64,11 @@ class TestStatementGeneratedColumns:
         assert statement.wikidata_statement_id == f"Q42${property_id.lower()}-1"
         assert statement.property_id == property_id
         assert statement.entity_id == expected_entity_id
-        assert statement in sample_politician.statements
+        assert statement in sample_politician.wikidata_entity.statements
 
     def test_date_property_entity_id_is_null(self, db_session, sample_politician):
         statement = Statement(
-            politician_id=sample_politician.id,
+            subject_id=sample_politician.wikidata_id,
             document=rest_document(
                 "Q42$birth-1",
                 "P569",
@@ -94,14 +94,14 @@ class TestStatementUniqueness:
         time_content = {"time": "+1980-01-01T00:00:00Z", "precision": 11}
         db_session.add(
             Statement(
-                politician_id=sample_politician.id,
+                subject_id=sample_politician.wikidata_id,
                 document=rest_document("Q42$dup-1", "P569", time_content, "time"),
             )
         )
         db_session.flush()
         db_session.add(
             Statement(
-                politician_id=sample_politician.id,
+                subject_id=sample_politician.wikidata_id,
                 document=rest_document("Q42$dup-1", "P569", time_content, "time"),
             )
         )
@@ -121,7 +121,8 @@ class TestStatementUpsert:
             "time",
         )
         Statement.upsert_batch(
-            db_session, [{"politician_id": sample_politician.id, "document": original}]
+            db_session,
+            [{"subject_id": sample_politician.wikidata_id, "document": original}],
         )
         db_session.flush()
 
@@ -132,7 +133,8 @@ class TestStatementUpsert:
             "time",
         )
         Statement.upsert_batch(
-            db_session, [{"politician_id": sample_politician.id, "document": replaced}]
+            db_session,
+            [{"subject_id": sample_politician.wikidata_id, "document": replaced}],
         )
         db_session.flush()
 
@@ -147,7 +149,7 @@ class TestStatementEntityForeignKey:
 
     def test_unknown_entity_rejected(self, db_session, sample_politician):
         statement = Statement(
-            politician_id=sample_politician.id,
+            subject_id=sample_politician.wikidata_id,
             document=rest_document("Q42$birthplace-9", "P19", "Q999999"),
         )
         db_session.add(statement)

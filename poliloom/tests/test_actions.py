@@ -20,14 +20,14 @@ def date_fact(date, prop="P569"):
 
 def test_exact_action_identity_includes_passage_set_but_not_review_decision():
     first, second, third = uuid4(), uuid4(), uuid4()
-    politician_id = uuid4()
-    rejected = Action(
-        politician_id=politician_id, after=date_fact("1962"), is_accepted=False
-    )
-    pending = Action(politician_id=politician_id, after=date_fact("1962"))
-    precise = Action(politician_id=politician_id, after=date_fact("1962-04-15"))
+    subject_id = "Q123"
+    rejected = Action(subject_id=subject_id, after=date_fact("1962"), is_accepted=False)
+    pending = Action(subject_id=subject_id, after=date_fact("1962"))
+    precise = Action(subject_id=subject_id, after=date_fact("1962-04-15"))
 
+    other = Action(subject_id="Q456", after=date_fact("1962"))
     key = action_key(rejected, [first, second])
+    assert key != action_key(other, [first, second])
     assert key == action_key(pending, [second, first, first])
     assert key != action_key(pending, [first, second, third])
     assert key != action_key(precise, [first, second])
