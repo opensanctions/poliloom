@@ -8,6 +8,8 @@ from pydantic import BaseModel, StringConstraints, TypeAdapter
 from pydantic_ai import Agent, ModelRetry, NativeOutput, RunContext
 from pydantic_ai.settings import ModelSettings, ThinkingLevel
 
+from .sessions import record_session
+
 
 class Evidence(BaseModel):
     quotations: list[Annotated[str, StringConstraints(pattern=r"\S")]]
@@ -67,9 +69,9 @@ def verify_passages(ctx: RunContext[str], evidence: Evidence) -> Evidence:
     return Evidence(quotations=quotations)
 
 
-async def extract_evidence(content: str, name: str) -> list[str]:
+async def extract_evidence(content: str, name: str, wikidata_id: str) -> list[str]:
     """Build an extraction without accessing statements or the database session."""
-    async with evidence_agent:
+    async with evidence_agent, record_session("extractor", wikidata_id):
         result = await evidence_agent.run(
             f"Target politician: {name}\n\nWeb page:\n{content}",
             deps=content,

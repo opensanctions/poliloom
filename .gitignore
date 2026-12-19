@@ -1,5 +1,6 @@
 poliloom_db_dump.sql
 /.env
 dumps/
+sessions/
 .pi
 /.key/

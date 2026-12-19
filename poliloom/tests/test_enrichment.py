@@ -4,7 +4,7 @@ import json
 from unittest.mock import patch
 
 import pytest
-from pydantic_ai import ModelAPIError, ModelResponse, TextPart
+from pydantic_ai import ModelAPIError, ModelMessagesTypeAdapter, ModelResponse, TextPart
 from pydantic_ai.messages import UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 from sqlalchemy import select
@@ -88,6 +88,7 @@ async def test_batch_uses_all_passages_and_commits_actions_only_after_editor_suc
     failed_id = failed.id
     monkeypatch.setattr("poliloom.scheduling.get_engine", db_session.connection)
     monkeypatch.setenv("POLILOOM_ARCHIVE_ROOT", str(tmp_path))
+    monkeypatch.setenv("POLILOOM_SESSIONS_ROOT", str(tmp_path / "sessions"))
     prompts = []
 
     async def respond(messages, info):
@@ -122,6 +123,15 @@ async def test_batch_uses_all_passages_and_commits_actions_only_after_editor_suc
     assert failed.status == SourceStatus.INTERNAL_ERROR
     assert len(prompts) == 1
     assert len(prompts[0]["evidence"]) == 3
+
+    sessions = tmp_path / "sessions" / sample_politician.wikidata_id
+    extracts = list((sessions / "extractor").glob("*.json"))
+    assert len(extracts) == 2
+    (edit,) = (sessions / "editor").glob("*.json")
+    for path in [*extracts, edit]:
+        messages = ModelMessagesTypeAdapter.validate_json(path.read_bytes())
+        assert {message.run_id for message in messages} == {path.stem}
+
     assert db_session.query(Passage).count() == 3
     expected = SourceStatus.ENRICHMENT_ERROR if fail else SourceStatus.DONE
     assert all(s.status == expected for s in sources)

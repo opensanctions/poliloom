@@ -254,7 +254,8 @@ async def extract_source(db: Session, source: Source, politician: Politician) ->
         # Release the database connection while waiting for the extractor.
         source_id, politician_id = source.id, politician.id
         path_root = source.path_root
-        name = politician.wikidata_entity.resolved_label or politician.wikidata_id
+        wikidata_id = politician.wikidata_id
+        name = politician.wikidata_entity.resolved_label or wikidata_id
         db.commit()
 
         html = read_archived_content(path_root, "html") if fetched.html else None
@@ -265,7 +266,7 @@ async def extract_source(db: Session, source: Source, politician: Politician) ->
         )
         if not content:
             source.status = SourceStatus.INVALID_CONTENT
-        elif quotations := await extract_evidence(content, name):
+        elif quotations := await extract_evidence(content, name, wikidata_id):
             db.execute(
                 insert(Passage).on_conflict_do_nothing(),
                 [

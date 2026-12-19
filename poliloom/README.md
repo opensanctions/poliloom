@@ -38,6 +38,18 @@ Run the database migrations:
 uv run alembic upgrade head
 ```
 
+## Agent transcripts
+
+The extractor and editor save Pydantic AI message histories under
+`./sessions/<QID>/<agent>/<run_id>.json`, relative to the working directory.
+Failed runs save any messages captured before the error. A write failure is
+logged without changing the enrichment outcome.
+
+For production, set `POLILOOM_SESSIONS_ROOT=gs://your-bucket/sessions` and
+grant the backend write access. Keep the destination private: transcripts
+include source text, prompts, tool calls and responses. Load the JSON bytes
+with `pydantic_ai.ModelMessagesTypeAdapter.validate_json`.
+
 ## Local Meilisearch backup and restore
 
 Run backup commands from the repository root. They enqueue an asynchronous

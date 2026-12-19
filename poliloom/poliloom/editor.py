@@ -30,6 +30,7 @@ from .models import (
     WikidataRelation,
 )
 from .proposals import statement_fact, validate_proposal
+from .sessions import record_session
 from .wikidata.date import WikidataDate
 from .wikidata.document import (
     find_qualifiers,
@@ -506,7 +507,7 @@ async def edit(
             **_statement_context(editor),
             "evidence": _evidence_context(editor, passages),
         }
-    async with editor_agent:
+    async with editor_agent, record_session("editor", politician.wikidata_id):
         result = await editor_agent.run(
             json.dumps(prompt, ensure_ascii=False),
             deps=editor,
