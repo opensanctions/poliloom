@@ -109,9 +109,14 @@ uv run poliloom import-entities --file ./dump.json
 uv run poliloom import-politicians --file ./dump.json
 ```
 
-After a successful import, `garbage-collect` also checks pending proposals
-against the remaining statements. It retires duplicate creations, edits whose
-target fact changed or disappeared, and citations with nothing left to add.
+After a successful import, `garbage-collect` removes Wikipedia sitelinks last
+refreshed at or before the previous completed dump's publication time. Removing
+a sitelink stops future enrichment from that link without deleting past sources
+or reviews.
+
+It also checks pending proposals against the remaining statements. It retires
+duplicate creations, edits whose target fact changed or disappeared, and
+citations with nothing left to add.
 It does not generate replacement proposals or write to Wikidata.
 
 ### Review claims

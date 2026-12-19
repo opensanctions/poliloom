@@ -6,7 +6,7 @@ from datetime import datetime
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from ..models import Action, Statement, WikidataEntity, WikidataRelation
+from ..models import Action, Statement, WikidataEntity, WikidataRelation, WikipediaLink
 from ..proposals import is_applicable
 
 
@@ -55,6 +55,9 @@ def delete_stale_records(session: Session, cutoff: datetime) -> dict[str, int]:
         ).rowcount,
         "relations": session.execute(
             delete(WikidataRelation).where(WikidataRelation.updated_at <= cutoff)
+        ).rowcount,
+        "Wikipedia links": session.execute(
+            delete(WikipediaLink).where(WikipediaLink.updated_at <= cutoff)
         ).rowcount,
         "pending actions": _retire_stale_actions(session),
     }

@@ -24,6 +24,7 @@ from poliloom.models import (
     WikidataDump,
     WikidataEntity,
     WikidataRelation,
+    WikipediaLink,
 )
 from poliloom.proposals import statement_fact
 from poliloom.wikidata.date import WikidataDate
@@ -62,7 +63,58 @@ def _add_statement(session, subject_id, statement_id, *, timestamp=None):
 
 
 class TestCleanupFunctionality:
-    """Test hard-deletion of missing entities, statements, and relations."""
+    def test_removed_sitelink_preserves_other_project_and_review_history(
+        self,
+        db_session,
+        sample_politician,
+        sample_wikipedia_project,
+        sample_german_wikipedia_project,
+        sample_source,
+    ):
+        cutoff = datetime.now(UTC) - timedelta(days=1)
+        subject = sample_politician.wikidata_entity
+        english = {
+            "subject_id": subject.wikidata_id,
+            "wikipedia_project_id": sample_wikipedia_project.wikidata_id,
+            "url": sample_source.url,
+        }
+        german = {
+            "subject_id": subject.wikidata_id,
+            "wikipedia_project_id": sample_german_wikipedia_project.wikidata_id,
+            "url": "https://de.wikipedia.org/wiki/Test",
+        }
+        for link in (english, german):
+            db_session.add(WikipediaLink(**link, updated_at=cutoff))
+        sample_source.wikipedia_project = sample_wikipedia_project
+        subject.sources.append(sample_source)
+        passage = Passage(
+            subject=subject, source=sample_source, quotation="Born in 1990."
+        )
+        review = Action(
+            subject=subject,
+            action_key="reviewed",
+            after=statement_fact(_statement_document(f"{subject.wikidata_id}$birth")),
+            is_accepted=True,
+            passages=[passage],
+        )
+        db_session.add(review)
+        db_session.flush()
+
+        # Only the unchanged German sitelink was present in the new dump.
+        WikipediaLink.upsert_batch(db_session, [german])
+        counts = delete_stale_records(db_session, cutoff)
+        assert counts["Wikipedia links"] == 1
+        assert db_session.scalars(select(WikipediaLink.url)).all() == [german["url"]]
+        db_session.expire_all()
+        assert subject.sources == [sample_source]
+        assert subject.actions == [review] and review.passages == [passage]
+
+        renamed = {**german, "url": "https://de.wikipedia.org/wiki/Neu"}
+        WikipediaLink.upsert_batch(db_session, [english, renamed])
+        assert set(db_session.scalars(select(WikipediaLink.url))) == {
+            english["url"],
+            renamed["url"],
+        }
 
     def test_cleanup_deletes_entity_and_pending_edits_on_cascaded_statements(
         self, db_session: Session
