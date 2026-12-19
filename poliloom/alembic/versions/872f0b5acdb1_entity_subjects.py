@@ -16,23 +16,6 @@ depends_on = None
 
 
 def _migrate_subjects() -> None:
-    # The old unique index allowed multiple NULLs, even for politicians with
-    # no dependents. Do not invent identities or discard their data.
-    invalid = (
-        op.get_bind()
-        .exec_driver_sql("""
-        SELECT p.id, p.wikidata_id FROM politicians p
-        LEFT JOIN wikidata_entities e USING (wikidata_id)
-        WHERE e.wikidata_id IS NULL OR p.wikidata_id !~ '^Q[1-9][0-9]*$'
-        LIMIT 10
-    """)
-        .all()
-    )
-    if invalid:
-        raise ValueError(
-            f"Resolve unmappable politician UUIDs before migrating: {invalid}"
-        )
-
     # TYPE ... USING rewrites each table and its indexes in one pass without
     # firing UPDATE triggers (in particular, statements.updated_at is GC data).
     # A missing lookup fails the existing NOT NULL constraint.

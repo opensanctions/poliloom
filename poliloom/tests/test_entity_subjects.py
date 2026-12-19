@@ -44,14 +44,6 @@ def upgrade_subjects(db_session):
         yield migration.module.upgrade
 
 
-def test_migration_identifies_unmappable_politician(db_session, upgrade_subjects):
-    legacy_id = db_session.scalar(
-        text("INSERT INTO politicians DEFAULT VALUES RETURNING id")
-    )
-    with pytest.raises(ValueError, match=str(legacy_id)):
-        upgrade_subjects()
-
-
 def test_migration_preserves_history_and_rekeys_decisions(db_session, upgrade_subjects):
     db = db_session
     db.execute(

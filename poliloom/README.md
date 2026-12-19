@@ -22,10 +22,9 @@ can upgrade directly.
 
 Revision `872f0b5acdb1` replaces politician UUIDs with Wikidata QIDs. Plan a
 maintenance window: it rewrites the subject tables and indexes and recalculates
-action keys. It stops on unmappable politicians rather than discarding them.
-Rollback requires a backup. Upgrade the API and GUI together: politician
-responses identify people only by `wikidata_id`, and `source_status` events
-carry `wikidata_ids`.
+action keys. Rollback requires a backup. Upgrade the API and GUI together:
+politician responses identify people only by `wikidata_id`, and `source_status`
+events carry `wikidata_ids`.
 
 With the required services running, install dependencies and configure the
 backend from `poliloom/`:
