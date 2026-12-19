@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import pytest
 from pydantic_ai import ModelAPIError
+from sqlalchemy import delete, event
 
 from poliloom.archiving import FetchedPage, PageFetchError
 from poliloom.models import Action, ActionSkip, Politician, Source, SourceStatus
@@ -212,14 +213,20 @@ class TestEnrichUntilServeable:
 async def test_removed_membership_interrupts_scheduled_work_without_fetching(
     db_session, sample_politician, sample_wikipedia_link, monkeypatch
 ):
+    # Remove membership as soon as the scheduler releases its row lock, before
+    # it returns the IDs needed to finish the committed source attempt.
+    conn = db_session.connection()
+    qid = sample_politician.wikidata_id
+
+    @event.listens_for(db_session, "after_commit", once=True)
+    def remove_membership(session):
+        conn.execute(delete(Politician).where(Politician.wikidata_id == qid))
+
     batch = schedule_enrichment(db_session, ["Q1860"])
-    db_session.delete(sample_politician)
-    db_session.flush()
     monkeypatch.setattr("poliloom.scheduling.get_engine", db_session.connection)
     with patch("poliloom.scheduling.extract_source") as extract:
         assert not await process_sources(batch.source_ids, batch.wikidata_id)
         extract.assert_not_awaited()
-    db_session.add(Politician(wikidata_id=batch.wikidata_id))
-    db_session.flush()
+    Politician.upsert_batch(db_session, [{"wikidata_id": qid}])
     retry = schedule_enrichment(db_session, ["Q1860"])
     assert retry.source_ids != batch.source_ids

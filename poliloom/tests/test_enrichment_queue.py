@@ -1,10 +1,13 @@
 """Tests for enrichment candidate selection and source creation."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from time import sleep
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select, text
+from sqlalchemy.orm import Session
 
 from poliloom.enrichment_queue import (
     create_enrichment_sources,
@@ -17,6 +20,7 @@ from poliloom.models import (
     Source,
     SourceStatus,
     Statement,
+    WikidataEntity,
     WikidataRelation,
     WikipediaLink,
 )
@@ -54,6 +58,46 @@ def _completeness_score(db_session, politician):
 
 
 class TestPoliticianCompletenessScore:
+    def test_statement_arriving_during_membership_insert_is_counted(
+        self, setup_test_database
+    ):
+        engine = setup_test_database
+        qid = "Q987123"
+        with Session(engine) as db, db.begin():
+            db.add(WikidataEntity(wikidata_id=qid))
+
+        def add_birth_date():
+            with Session(engine) as db, db.begin():
+                db.execute(text("SET LOCAL lock_timeout = '5s'"))
+                db.add(
+                    Statement(
+                        subject_id=qid,
+                        document={"id": f"{qid}$birth", **date_fact("1962")},
+                    )
+                )
+
+        try:
+            with ThreadPoolExecutor() as pool, Session(engine) as db:
+                db.add(Politician(wikidata_id=qid))
+                db.flush()
+                writer = pool.submit(add_birth_date)
+                # Commit only once the other writer has reached our transaction
+                # or finished without seeing the uncommitted classification.
+                waiting = text("""
+                    SELECT 1 FROM pg_locks
+                    WHERE transactionid = pg_current_xact_id()::xid AND NOT granted
+                """)
+                while not writer.done() and not db.scalar(waiting):
+                    sleep(0.01)
+                db.commit()
+                writer.result()
+                assert db.get_one(Politician, qid).completeness_score == 3
+        finally:
+            with Session(engine) as db, db.begin():
+                db.execute(
+                    delete(WikidataEntity).where(WikidataEntity.wikidata_id == qid)
+                )
+
     def test_weights_each_statement_category_once(
         self,
         db_session,

@@ -450,24 +450,6 @@ class WikidataEntity(Base, TimestampMixin, UpsertMixin):
         back_populates="subjects",
         passive_deletes=True,
     )
-    politician = relationship(
-        "Politician",
-        back_populates="wikidata_entity",
-        passive_deletes="all",
-        uselist=False,
-    )
-    location = relationship(
-        "Location", back_populates="wikidata_entity", passive_deletes="all"
-    )
-    position = relationship(
-        "Position", back_populates="wikidata_entity", passive_deletes="all"
-    )
-    country = relationship(
-        "Country", back_populates="wikidata_entity", passive_deletes="all"
-    )
-    language = relationship(
-        "Language", back_populates="wikidata_entity", passive_deletes="all"
-    )
 
     @classmethod
     def cleanup_orphaned(cls, session: Session) -> int:

@@ -34,6 +34,7 @@ def _migrate_subjects() -> None:
         ALTER TABLE entity_sources RENAME CONSTRAINT politician_archived_pages_archived_page_id_fkey
         TO entity_sources_source_id_fkey
     """)
+    op.drop_index("idx_statements_politician_property", table_name="statements")
     for table in (
         "statements",
         "wikipedia_links",
@@ -60,7 +61,6 @@ def _migrate_subjects() -> None:
         )
     op.execute("DROP FUNCTION pg_temp.subject_qid(uuid)")
     for index in (
-        "idx_statements_politician_property",
         "idx_statements_politician_property_entity",
         "ix_statements_politician_id",
         "idx_wikipedia_links_politician_project",
@@ -131,8 +131,9 @@ def _update_scoring() -> None:
                 RETURN NULL;
             END IF;
 
-            -- Serialize writers before reading the other statements.
-            PERFORM wikidata_id FROM politicians WHERE wikidata_id = ANY(affected)
+            -- A concurrent membership insert may not yet be visible. Serialize
+            -- both writers on the subject before reading membership and statements.
+            PERFORM wikidata_id FROM wikidata_entities WHERE wikidata_id = ANY(affected)
             ORDER BY wikidata_id FOR NO KEY UPDATE;
 
             UPDATE politicians p SET completeness_score = scores.score

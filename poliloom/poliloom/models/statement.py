@@ -34,7 +34,6 @@ class Statement(Base, TimestampMixin, UpsertMixin):
         UniqueConstraint(
             "wikidata_statement_id", name="uq_statements_wikidata_statement_id"
         ),
-        Index("idx_statements_subject_property", "subject_id", "property_id"),
         Index(
             "idx_statements_subject_property_entity",
             "subject_id",

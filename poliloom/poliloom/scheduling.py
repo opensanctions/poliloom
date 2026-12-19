@@ -58,6 +58,7 @@ def schedule_enrichment(
     if not politician:
         return None
 
+    qid = politician.wikidata_id
     try:
         sources = create_enrichment_sources(politician, db, languages=languages)
 
@@ -67,21 +68,16 @@ def schedule_enrichment(
 
         logger.info(
             f"Processing {len(sources)} Wikipedia sources for "
-            f"{politician.wikidata_id}: "
+            f"{qid}: "
             f"{[f'{s.wikipedia_project_id} ({s.url})' for s in sources]}"
         )
 
+        batch = ScheduledEnrichment(wikidata_id=qid, source_ids=[s.id for s in sources])
         db.commit()
-
-        return ScheduledEnrichment(
-            wikidata_id=politician.wikidata_id,
-            source_ids=[s.id for s in sources],
-        )
+        return batch
 
     except SQLAlchemyError as e:
-        logger.error(
-            f"Error scheduling enrichment for politician {politician.wikidata_id}: {e}"
-        )
+        logger.error("Error scheduling enrichment for politician %s: %s", qid, e)
         db.rollback()
         return None
 
