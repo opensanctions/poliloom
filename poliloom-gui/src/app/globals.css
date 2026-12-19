@@ -56,7 +56,7 @@
   --success-bright: var(--color-green-500);
   --success-muted: var(--color-green-100);
   --success-muted-hover: var(--color-green-200);
-  --success-foreground: var(--color-green-700);
+  --success-foreground: var(--color-green-800);
 
   /* Danger (Red) */
   --danger: var(--color-red-600);

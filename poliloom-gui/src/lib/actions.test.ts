@@ -220,6 +220,13 @@ describe('groupStatementsIntoSections', () => {
     expect(sections[0].groups[0].items.map((i) => i.statement!.id)).toEqual(['row-1', 's7'])
   })
 
+  it('keeps the existing birth date before a more precise proposed addition', () => {
+    const year = statement('s7', 'P569', timeContent('+1990-00-00T00:00:00Z', 9))
+    const addition = addAction('a1', 'P569', timeContent('+1990-05-15T00:00:00Z', 11))
+    const sections = groupStatementsIntoSections([year], [addition])
+    expect(sections[0].groups[0].items[0].statement).toBe(year)
+  })
+
   it('sorts statements without a date value last', () => {
     const unknown = statement('s8', 'P569', { type: 'somevalue' })
     const sections = groupStatementsIntoSections([unknown, birthDate], [])

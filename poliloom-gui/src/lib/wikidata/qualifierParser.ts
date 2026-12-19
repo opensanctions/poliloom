@@ -80,7 +80,7 @@ export function formatTimeframe(timeframe: Timeframe): string {
   const { start, end } = timeframe
 
   if (!start && !end) {
-    return 'dates not specified'
+    return 'Dates not recorded'
   }
 
   if (start && end) {
@@ -88,8 +88,8 @@ export function formatTimeframe(timeframe: Timeframe): string {
   }
 
   if (start) {
-    return `${start.display} – present`
+    return `Start date: ${start.display}`
   }
 
-  return `until ${end!.display}`
+  return `End date: ${end!.display}`
 }

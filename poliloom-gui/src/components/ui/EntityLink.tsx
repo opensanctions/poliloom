@@ -11,7 +11,10 @@ export function EntityLink({ entityId, entityName }: EntityLinkProps) {
       rel="noopener noreferrer"
       className="hover:underline font-bold capitalize"
     >
-      {entityName} <span className="text-foreground-muted font-normal">({entityId})</span>
+      {entityName}{' '}
+      {entityName !== entityId && (
+        <span className="text-foreground-tertiary font-normal">({entityId})</span>
+      )}
     </a>
   )
 }

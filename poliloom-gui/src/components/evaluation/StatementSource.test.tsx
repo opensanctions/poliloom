@@ -4,7 +4,6 @@ import { vi } from 'vitest'
 import { ActionEvidence, SourceResponse } from '@/types'
 
 const mockOnShowSource = vi.fn()
-const mockOnHover = vi.fn()
 
 const mockSource: SourceResponse = {
   id: 'archived-1',
@@ -35,13 +34,12 @@ describe('StatementSource', () => {
           evidence={[mockEvidence]}
           activeSourceId={null}
           onViewSource={mockOnShowSource}
-          onHover={mockOnHover}
         />,
       )
 
       const viewButton = screen.getByRole('button', { name: /View/ })
       expect(viewButton).toBeInTheDocument()
-      expect(viewButton).toHaveTextContent('• View')
+      expect(viewButton).toHaveTextContent('View source')
     })
 
     it('shows "Viewing" text when activeSourceId matches', () => {
@@ -50,13 +48,12 @@ describe('StatementSource', () => {
           evidence={[mockEvidence]}
           activeSourceId="archived-1"
           onViewSource={mockOnShowSource}
-          onHover={mockOnHover}
         />,
       )
 
       const viewButton = screen.getByRole('button', { name: /Viewing/ })
       expect(viewButton).toBeInTheDocument()
-      expect(viewButton).toHaveTextContent('• Viewing')
+      expect(viewButton).toHaveTextContent('Viewing source')
     })
 
     it('shows "View" text when activeSourceId does not match', () => {
@@ -65,12 +62,11 @@ describe('StatementSource', () => {
           evidence={[mockEvidence]}
           activeSourceId="other-page"
           onViewSource={mockOnShowSource}
-          onHover={mockOnHover}
         />,
       )
 
       const viewButton = screen.getByRole('button', { name: /View/ })
-      expect(viewButton).toHaveTextContent('• View')
+      expect(viewButton).toHaveTextContent('View source')
       expect(viewButton).not.toHaveTextContent('Viewing')
     })
 
@@ -80,7 +76,6 @@ describe('StatementSource', () => {
           evidence={[mockEvidence]}
           activeSourceId={null}
           onViewSource={mockOnShowSource}
-          onHover={mockOnHover}
         />,
       )
 
@@ -93,29 +88,23 @@ describe('StatementSource', () => {
 
     it('does not render when evidence is empty', () => {
       render(
-        <StatementSource
-          evidence={[]}
-          activeSourceId={null}
-          onViewSource={mockOnShowSource}
-          onHover={mockOnHover}
-        />,
+        <StatementSource evidence={[]} activeSourceId={null} onViewSource={mockOnShowSource} />,
       )
 
       expect(screen.queryByRole('button', { name: /View/ })).not.toBeInTheDocument()
     })
 
-    it('applies active styling to button when activeSourceId matches', () => {
+    it('identifies the specific source for a focused viewer button', () => {
       render(
         <StatementSource
           evidence={[mockEvidence]}
           activeSourceId="archived-1"
           onViewSource={mockOnShowSource}
-          onHover={mockOnHover}
         />,
       )
 
       const viewButton = screen.getByRole('button', { name: /Viewing/ })
-      expect(viewButton).toHaveAttribute('class', expect.stringContaining('bg-accent'))
+      expect(viewButton).toHaveAccessibleDescription(mockSource.url)
     })
   })
 
@@ -132,7 +121,6 @@ describe('StatementSource', () => {
           evidence={[evidenceWithQuotes]}
           activeSourceId={null}
           onViewSource={mockOnShowSource}
-          onHover={mockOnHover}
         />,
       )
 
@@ -146,12 +134,10 @@ describe('StatementSource', () => {
           evidence={[mockEvidenceNoQuotes]}
           activeSourceId={null}
           onViewSource={mockOnShowSource}
-          onHover={mockOnHover}
         />,
       )
 
-      const list = screen.queryByRole('list')
-      expect(list).not.toBeInTheDocument()
+      expect(screen.queryByRole('blockquote')).not.toBeInTheDocument()
     })
 
     it('does not render quotes section when supporting_quotes is empty', () => {
@@ -166,30 +152,10 @@ describe('StatementSource', () => {
           evidence={[evidenceEmptyQuotes]}
           activeSourceId={null}
           onViewSource={mockOnShowSource}
-          onHover={mockOnHover}
         />,
       )
 
-      const list = screen.queryByRole('list')
-      expect(list).not.toBeInTheDocument()
-    })
-  })
-
-  describe('hover behavior', () => {
-    it('calls onHover when mouse enters component', () => {
-      const { container } = render(
-        <StatementSource
-          evidence={[mockEvidence]}
-          activeSourceId={null}
-          onViewSource={mockOnShowSource}
-          onHover={mockOnHover}
-        />,
-      )
-
-      const rootDiv = container.firstChild as Element
-      fireEvent.mouseEnter(rootDiv)
-
-      expect(mockOnHover).toHaveBeenCalledTimes(1)
+      expect(screen.queryByRole('blockquote')).not.toBeInTheDocument()
     })
   })
 
@@ -200,7 +166,6 @@ describe('StatementSource', () => {
           evidence={[mockEvidence]}
           activeSourceId={null}
           onViewSource={mockOnShowSource}
-          onHover={mockOnHover}
         />,
       )
 

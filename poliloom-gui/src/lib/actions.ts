@@ -160,10 +160,13 @@ function compareByStartDate(a: StatementItem, b: StatementItem): number {
   if (!startA) return 1
   if (!startB) return -1
 
-  return compareByPrecisionThenTime(startA, startB)
+  return compareTimes(startA, startB)
 }
 
 function compareByDate(a: StatementItem, b: StatementItem): number {
+  // Birth and death dates are alternatives, not a timeline. Show the current values first.
+  if (a.statement && !b.statement) return -1
+  if (!a.statement && b.statement) return 1
   const dateA = parsedTimeOf(a)
   const dateB = parsedTimeOf(b)
 

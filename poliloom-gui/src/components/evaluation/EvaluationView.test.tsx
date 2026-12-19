@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { useState, ComponentProps } from 'react'
-import { screen, fireEvent, render, waitFor } from '@testing-library/react'
+import { screen, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { mockUseLabelLanguages } from '@/test/mocks'
 import {
   EvaluationView,
@@ -256,8 +256,8 @@ describe('EvaluationView', () => {
       expect(iframe).toHaveAttribute('sandbox', 'allow-same-origin')
       expect(iframe.src).toContain(`/api/sources/${source1.id}/html`)
 
-      const viewButtons = screen.getAllByRole('button', { name: /• View|• Viewing/ })
-      expect(viewButtons[0]).toHaveTextContent('• Viewing')
+      const viewButtons = screen.getAllByRole('button', { name: /View(ing)? source/ })
+      expect(viewButtons[0]).toHaveTextContent('Viewing source')
     })
 
     it('clicking View on an action updates the iframe to show that source', () => {
@@ -271,12 +271,12 @@ describe('EvaluationView', () => {
       const iframe = screen.getByTitle('Source') as HTMLIFrameElement
       expect(iframe.src).toContain(`/api/sources/${source1.id}/html`)
 
-      const viewButtons = screen.getAllByRole('button', { name: /• View|• Viewing/ })
-      const secondViewButton = viewButtons.find((btn) => btn.textContent === '• View')
+      const viewButtons = screen.getAllByRole('button', { name: /View(ing)? source/ })
+      const secondViewButton = viewButtons.find((btn) => btn.textContent === 'View source')
       fireEvent.click(secondViewButton!)
 
       expect(iframe.src).toContain(`/api/sources/${source2.id}/html`)
-      expect(secondViewButton).toHaveTextContent('• Viewing')
+      expect(secondViewButton).toHaveTextContent('Viewing source')
     })
 
     it('switching between actions with different sources updates the iframe', () => {
@@ -290,7 +290,7 @@ describe('EvaluationView', () => {
       const iframe = screen.getByTitle('Source') as HTMLIFrameElement
       expect(iframe.src).toContain(`/api/sources/${source1.id}/html`)
 
-      const viewButtons = screen.getAllByRole('button', { name: /• View|• Viewing/ })
+      const viewButtons = screen.getAllByRole('button', { name: /View(ing)? source/ })
       expect(viewButtons.length).toBe(3)
 
       fireEvent.click(viewButtons[1])
@@ -311,15 +311,15 @@ describe('EvaluationView', () => {
         />,
       )
 
-      const viewButtons = screen.getAllByRole('button', { name: /• View|• Viewing/ })
+      const viewButtons = screen.getAllByRole('button', { name: /View(ing)? source/ })
 
-      expect(viewButtons[0]).toHaveTextContent('• Viewing')
-      expect(viewButtons[1]).toHaveTextContent('• View')
+      expect(viewButtons[0]).toHaveTextContent('Viewing source')
+      expect(viewButtons[1]).toHaveTextContent('View source')
 
       fireEvent.click(viewButtons[1])
 
-      expect(viewButtons[0]).toHaveTextContent('• View')
-      expect(viewButtons[1]).toHaveTextContent('• Viewing')
+      expect(viewButtons[0]).toHaveTextContent('View source')
+      expect(viewButtons[1]).toHaveTextContent('Viewing source')
     })
 
     it('shows no source section for statements without actions', () => {
@@ -331,7 +331,7 @@ describe('EvaluationView', () => {
       )
 
       // Only the edit action has evidence; statements render no View buttons of their own.
-      const viewButtons = screen.getAllByRole('button', { name: /• View|• Viewing/ })
+      const viewButtons = screen.getAllByRole('button', { name: /View(ing)? source/ })
       expect(viewButtons.length).toBe(1)
     })
   })
@@ -346,7 +346,7 @@ describe('EvaluationView', () => {
       )
 
       expect(screen.getByText('Dates')).toBeInTheDocument()
-      expect(screen.getByText('Birth Date')).toBeInTheDocument()
+      expect(screen.getByText('Birth date')).toBeInTheDocument()
       expect(screen.getByText('January 1, 1980')).toBeInTheDocument()
     })
 
@@ -365,7 +365,7 @@ describe('EvaluationView', () => {
       expect(screen.getAllByText('View source to decide').length).toBe(2)
     })
 
-    it('marks an entity group title as new when all its statements are proposals', () => {
+    it('puts the entire new position inside the proposal', () => {
       render(
         <ControlledEvaluationView
           politician={politicianWithDifferentSources}
@@ -373,26 +373,68 @@ describe('EvaluationView', () => {
         />,
       )
 
-      const title = screen.getByRole('link', { name: 'Governor (Q200)' }).closest('h3')
-      expect(title).toHaveTextContent('+ Governor (Q200)')
-      expect(title?.querySelector('.text-success-foreground')).not.toBeNull()
-      expect(screen.queryByText('New statement')).not.toBeInTheDocument()
+      const position = screen.getByRole('group', { name: /Proposed new position/ })
+      expect(within(position).getByRole('link', { name: 'Governor (Q200)' })).toBeInTheDocument()
+      expect(position).toHaveTextContent('Start date: January 1, 2018')
+      expect(within(position).getByText('"elected governor"')).toBeInTheDocument()
+      expect(screen.getByText('Not recorded')).toBeInTheDocument()
     })
 
-    it('keeps an existing entity group title neutral when adding another statement', () => {
+    it('keeps new terms in chronological order and edits and references inside their target terms', () => {
+      const position = entityContent('Q400')
+      const first = makeStatement('first', 'P39', position, {
+        qualifiers: [
+          startTimeQualifier('+2006-00-00T00:00:00Z', 9),
+          endTimeQualifier('+2010-00-00T00:00:00Z', 9),
+        ],
+        entityTerms: terms({ en: 'Mayor' }),
+      })
+      const middle = makeStatement('middle', 'P39', position, {
+        qualifiers: [startTimeQualifier('+2014-00-00T00:00:00Z', 9)],
+        entityTerms: terms({ en: 'Mayor' }),
+      })
       const politician: Politician = {
         ...politicianWithStatements,
+        statements: [positionStatement, middle, first],
         actions: [
-          createAction('action-1', 'P19', entityContent('Q500'), [], {
-            entityTerms: terms({ en: 'Test City' }),
+          createAction('term', 'P39', position, [], {
+            qualifiers: [
+              startTimeQualifier('+2010-01-01T00:00:00Z'),
+              endTimeQualifier('+2013-12-31T00:00:00Z'),
+            ],
           }),
+          refineAction(
+            'end',
+            'middle',
+            middle.document,
+            fact('P39', position, [
+              ...middle.document.qualifiers,
+              endTimeQualifier('+2018-12-31T00:00:00Z'),
+            ]),
+          ),
+          referenceAction('cite', 'first', first.document, [
+            { parts: [{ property: { id: 'P854' }, value: entityContent(source1.url) }] },
+          ]),
         ],
       }
       render(<ControlledEvaluationView politician={politician} footer={() => <div>Footer</div>} />)
-
-      const title = screen.getByRole('link', { name: 'Test City (Q500)' }).closest('h3')
-      expect(title).not.toHaveTextContent('+')
-      expect(screen.getByText('New statement')).toBeInTheDocument()
+      const rows = screen.getAllByRole('listitem')
+      expect(rows).toHaveLength(4)
+      expect(rows[0]).toHaveAccessibleName('On Wikidata 2006 – 2010')
+      expect(within(rows[0]).getByText('Proposed reference')).toBeInTheDocument()
+      expect(within(rows[1]).queryByText('On Wikidata')).not.toBeInTheDocument()
+      expect(
+        within(rows[1]).getByRole('group', { name: /Proposed additional term/ }),
+      ).toHaveTextContent('January 1, 2010 – December 31, 2013')
+      expect(within(rows[1]).getByRole('button', { name: /Accept/ })).toHaveAccessibleDescription(
+        /Mayor.*Proposed additional term/,
+      )
+      expect(rows[2]).toHaveAccessibleName('On Wikidata Start date 2014 End date Not recorded')
+      expect(within(rows[2]).getByRole('button', { name: /Accept/ })).toHaveAccessibleDescription(
+        /Mayor.*2014.*Proposed end date December 31, 2018/,
+      )
+      expect(rows[3]).toHaveAccessibleName('On Wikidata Start date: January 1, 2020')
+      expect(within(rows[3]).queryByRole('button')).not.toBeInTheDocument()
     })
 
     it('renders entity group titles with the best label in the browser language', () => {
@@ -428,9 +470,7 @@ describe('EvaluationView', () => {
       )
 
       expect(
-        screen.getByText(
-          (_, element) => element?.textContent === 'January 1, 1980 → January 2, 1980',
-        ),
+        screen.getByRole('group', { name: 'Proposed change January 2, 1980' }),
       ).toBeInTheDocument()
       expect(screen.getByText('"born January 2"')).toBeInTheDocument()
     })
@@ -443,7 +483,7 @@ describe('EvaluationView', () => {
         />,
       )
 
-      expect(screen.getByText('January 1, 2020 – present')).toBeInTheDocument()
+      expect(screen.getByText('Start date: January 1, 2020')).toBeInTheDocument()
     })
   })
 
@@ -501,10 +541,10 @@ describe('EvaluationView', () => {
 
       const acceptButton = screen.getAllByRole('button', { name: /✓ Accept/ })[0]
       fireEvent.click(acceptButton)
-      expect(acceptButton).toHaveAttribute('class', expect.stringContaining('bg-success '))
+      expect(acceptButton).toHaveAttribute('aria-pressed', 'true')
 
       fireEvent.click(acceptButton)
-      expect(acceptButton).not.toHaveAttribute('class', expect.stringContaining('bg-success '))
+      expect(acceptButton).toHaveAttribute('aria-pressed', 'false')
     })
 
     it('marks an action discarded when Discard is clicked', () => {
@@ -517,7 +557,7 @@ describe('EvaluationView', () => {
 
       const discardButton = screen.getAllByRole('button', { name: /× Discard/ })[0]
       fireEvent.click(discardButton)
-      expect(discardButton).toHaveAttribute('class', expect.stringContaining('bg-danger '))
+      expect(discardButton).toHaveAttribute('aria-pressed', 'true')
     })
 
     it('hides decision buttons until the action source is viewed', () => {
@@ -542,7 +582,7 @@ describe('EvaluationView', () => {
       expect(screen.getAllByText('View source to decide').length).toBe(1)
       expect(screen.getAllByRole('button', { name: /✓ Accept/ }).length).toBe(2)
 
-      const viewButtons = screen.getAllByRole('button', { name: /• View|• Viewing/ })
+      const viewButtons = screen.getAllByRole('button', { name: /View(ing)? source/ })
       fireEvent.click(viewButtons[2])
 
       expect(screen.getAllByText('View source to decide').length).toBe(2)
@@ -613,7 +653,12 @@ describe('EvaluationView', () => {
 
         rerender(view([second, first, unrelated]))
         expect(screen.getAllByText('"born June 15"')).toHaveLength(2)
-        expect(screen.getByRole('button', decisionButton)).toHaveAttribute('aria-pressed', 'true')
+        expect(
+          screen.getByRole('button', {
+            name: accepted ? '✓ Accepted' : '× Discarded',
+            pressed: true,
+          }),
+        ).toBeInTheDocument()
         fireEvent.click(screen.getByRole('button', { name: /Submit Decisions & Next/ }))
 
         await waitFor(() =>
@@ -641,7 +686,7 @@ describe('EvaluationView', () => {
       fireEvent.click(screen.getAllByRole('button', { name: /✓ Accept/ })[0])
 
       // Decide action-2 after viewing its source.
-      fireEvent.click(screen.getAllByRole('button', { name: /• View|• Viewing/ })[1])
+      fireEvent.click(screen.getAllByRole('button', { name: /View(ing)? source/ })[1])
       fireEvent.click(screen.getAllByRole('button', { name: /× Discard/ })[0])
       fireEvent.click(screen.getByRole('button', { name: /Submit Decisions & Next/ }))
 

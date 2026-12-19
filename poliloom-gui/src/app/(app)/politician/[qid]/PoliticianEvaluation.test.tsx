@@ -174,12 +174,6 @@ function notifySource(source: Pick<SourceResponse, 'id' | 'status' | 'http_statu
   })
 }
 
-function boxContaining(text: string): HTMLElement {
-  const box = screen.getByText(text).closest('div.bg-surface')
-  if (!box) throw new Error(`No box contains ${text}`)
-  return box as HTMLElement
-}
-
 describe('PoliticianEvaluation', () => {
   beforeEach(() => {
     CSS.highlights.clear()
@@ -205,7 +199,7 @@ describe('PoliticianEvaluation', () => {
     render(<PoliticianEvaluation politician={politician} />)
 
     expect(screen.getByText('Dates')).toBeInTheDocument()
-    expect(screen.getByText('Birth Date')).toBeInTheDocument()
+    expect(screen.getByText('Birth date')).toBeInTheDocument()
     expect(screen.getByText('January 1, 1970')).toBeInTheDocument()
     expect(screen.getByText('Political Positions')).toBeInTheDocument()
     expect(screen.getByText(/Mayor of Test City/)).toBeInTheDocument()
@@ -218,11 +212,9 @@ describe('PoliticianEvaluation', () => {
     expect(screen.getByText('Citizenships')).toBeInTheDocument()
     expect(screen.getByText('"was born in Test City"')).toBeInTheDocument()
     expect(screen.getByText('"French politician"')).toBeInTheDocument()
+    expect(screen.getByText('January 1, 2020')).toBeInTheDocument()
     expect(
-      screen.getByText(
-        (_, element) =>
-          element?.textContent === 'January 1, 2020 – present → January 1, 2021 – present',
-      ),
+      screen.getByRole('group', { name: 'Proposed start date January 1, 2021' }),
     ).toBeInTheDocument()
   })
 
@@ -231,11 +223,11 @@ describe('PoliticianEvaluation', () => {
 
     const acceptButton = screen.getAllByText('✓ Accept')[0]
     fireEvent.click(acceptButton)
-    expect(acceptButton).toHaveAttribute('class', expect.stringContaining('bg-success '))
+    expect(acceptButton).toHaveAttribute('aria-pressed', 'true')
 
     const discardButton = screen.getAllByText('× Discard')[0]
     fireEvent.click(discardButton)
-    expect(discardButton).toHaveAttribute('class', expect.stringContaining('bg-danger '))
+    expect(discardButton).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('preserves local decisions when refreshed politician props arrive', () => {
@@ -245,7 +237,7 @@ describe('PoliticianEvaluation', () => {
     fireEvent.click(acceptButton)
     rerender(<PoliticianEvaluation politician={{ ...politician }} />)
 
-    expect(acceptButton).toHaveAttribute('class', expect.stringContaining('bg-success '))
+    expect(acceptButton).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('shows "Skip Politician" when no decisions and "Submit Decisions & Next" when decisions exist', () => {
@@ -264,10 +256,14 @@ describe('PoliticianEvaluation', () => {
     render(<PoliticianEvaluation politician={politician} />)
 
     fireEvent.click(
-      within(boxContaining('"was born in Test City"')).getByRole('button', { name: /✓ Accept/ }),
+      within(screen.getByRole('group', { name: /Proposed birthplace/ })).getByRole('button', {
+        name: /✓ Accept/,
+      }),
     )
     fireEvent.click(
-      within(boxContaining('"French politician"')).getByRole('button', { name: /× Discard/ }),
+      within(screen.getByRole('group', { name: /Proposed citizenship/ })).getByRole('button', {
+        name: /× Discard/,
+      }),
     )
 
     fireEvent.click(screen.getByText('Submit Decisions & Next'))
@@ -309,7 +305,9 @@ describe('PoliticianEvaluation', () => {
   it('pauses an open review when permissions change and keeps the choices in this tab', async () => {
     const eligible = vi.mocked(useSession)()
     const { rerender } = render(<PoliticianEvaluation politician={politician} />)
-    fireEvent.click(within(boxContaining('"was born in Test City"')).getByText('✓ Accept'))
+    fireEvent.click(
+      within(screen.getByRole('group', { name: /Proposed birthplace/ })).getByText('✓ Accept'),
+    )
     vi.mocked(useSession).mockReturnValue({
       status: 'authenticated',
       update: eligible.update,

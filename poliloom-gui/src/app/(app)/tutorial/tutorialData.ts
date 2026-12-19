@@ -127,7 +127,8 @@ export const exercises: Exercise[] = [
     title: 'Give It a Try',
     intro:
       'Meet Jane Doe, a fictional politician. We’ve found two possible birth dates for her. Check the source to see which one is hers.',
-    instruction: 'Accept the change you’d make on Wikidata and discard the one you wouldn’t.',
+    instruction:
+      'Compare the two proposed additions with the source. Accept Jane’s birth date and discard the other one.',
     politician: {
       ...jane,
       id: 'birth-dates',
@@ -154,7 +155,7 @@ export const exercises: Exercise[] = [
     intro:
       'Let’s review a few more suggestions about Jane. This time, we’ve found information in several sources.',
     instruction:
-      'Use “View” to look at the source behind each suggestion. Which changes would you make?',
+      'Compare each proposal with what’s on Wikidata. Use “View source” to check the evidence. Which changes would you make?',
     politician: {
       ...jane,
       id: 'mixed-review',

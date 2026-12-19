@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo, useRef, useEffect, useCallback, ReactNode, Fragment } from 'react'
+import { useState, useMemo, useRef, useEffect, useCallback, ReactNode } from 'react'
 import {
   type Action,
   type ActionEvidence,
@@ -9,22 +9,14 @@ import {
   type ReviewSubmitPayload,
   type SourceResponse,
 } from '@/types'
-import {
-  buildSubmission,
-  groupStatementsIntoSections,
-  proposalEvidence,
-  statementItemKey,
-  type ProposalDecisions,
-} from '@/lib/actions'
+import { buildSubmission, groupStatementsIntoSections, type ProposalDecisions } from '@/lib/actions'
 import { best_label } from '@/lib/labels'
 import { useLabelLanguages } from '@/contexts/LabelLanguageContext'
 import { useIframeAutoHighlight } from '@/hooks/useIframeHighlighting'
 import { highlightTextInScope } from '@/lib/textHighlighter'
 import { TwoPanel } from '@/components/layout/TwoPanel'
 import { CenteredCard } from '@/components/ui/CenteredCard'
-import { HeaderedBox } from '@/components/ui/HeaderedBox'
-import { GroupTitle } from './GroupTitle'
-import { StatementItemView } from './StatementItemView'
+import { StatementGroupView } from './StatementGroupView'
 import { PoliticianHeader } from './PoliticianHeader'
 import { SourceViewer } from './SourceViewer'
 import { SourcesSection } from './SourcesSection'
@@ -202,47 +194,17 @@ export function EvaluationView({
             <div key={section.title}>
               <h2 className="text-xl font-semibold text-foreground mb-4">{section.title}</h2>
               <div className="space-y-4">
-                {section.groups.map((group) => {
-                  const first = group.items[0]
-                  const terms =
-                    first.statement?.entity_terms ?? first.proposals[0]?.[0]?.entity_terms ?? null
-                  const isNewGroup =
-                    section.sectionType !== 'date' &&
-                    group.items.every(
-                      (item) => item.statement === null && item.proposals[0][0].change === 'add',
-                    )
-                  return (
-                    <HeaderedBox
-                      key={group.key}
-                      title={
-                        <GroupTitle
-                          sectionType={section.sectionType}
-                          groupKey={group.key}
-                          terms={terms}
-                          proposed={isNewGroup}
-                        />
-                      }
-                      onHover={() => handleEvidenceHover(proposalEvidence(first.proposals.flat()))}
-                    >
-                      <div className="space-y-3">
-                        {group.items.map((item, index) => (
-                          <Fragment key={statementItemKey(item)}>
-                            {index > 0 && <hr className="border-border-muted my-3" />}
-                            <StatementItemView
-                              item={item}
-                              isNewGroup={isNewGroup}
-                              decisions={decisions}
-                              onDecision={handleDecision}
-                              onViewSource={handleViewSource}
-                              onHover={handleEvidenceHover}
-                              activeSourceId={activeSourceId}
-                            />
-                          </Fragment>
-                        ))}
-                      </div>
-                    </HeaderedBox>
-                  )
-                })}
+                {section.groups.map((group) => (
+                  <StatementGroupView
+                    key={group.key}
+                    group={group}
+                    decisions={decisions}
+                    onDecision={handleDecision}
+                    onViewSource={handleViewSource}
+                    onHover={handleEvidenceHover}
+                    activeSourceId={activeSourceId}
+                  />
+                ))}
               </div>
             </div>
           ))}

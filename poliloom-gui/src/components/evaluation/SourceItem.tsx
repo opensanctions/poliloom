@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import { SourceResponse } from '@/types'
 import { Button } from '@/components/ui/Button'
 import { Spinner } from '@/components/ui/Spinner'
@@ -20,31 +21,34 @@ export function SourceItem({
   activeLabel = 'Viewing',
   children,
 }: SourceItemProps) {
+  const urlId = useId()
   const canView = page.status === 'done' || page.status === 'enrichment_error'
   const failure = formatSourceFailure(page)
 
   return (
     <div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <a
+          id={urlId}
+          href={page.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-sm text-accent-foreground dark:text-accent-foreground-hover hover:underline truncate min-w-0 max-w-full basis-52 grow focus:whitespace-normal focus:wrap-anywhere"
+          title={page.url}
+        >
+          {page.url}
+        </a>
         <Button
           size="small"
           variant="info"
           active={isActive}
           onClick={onView}
-          className="flex-shrink-0"
+          className="ms-auto shrink-0"
+          aria-describedby={urlId}
           disabled={!canView}
         >
           {isActive ? activeLabel : label}
         </Button>
-        <a
-          href={page.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-sm text-accent-foreground hover:underline truncate min-w-0"
-          title={page.url}
-        >
-          {page.url}
-        </a>
         {page.status === 'processing' && (
           <div className="ml-auto flex shrink-0 items-center gap-2 text-sm">
             <Spinner />

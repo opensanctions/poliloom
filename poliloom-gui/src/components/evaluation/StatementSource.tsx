@@ -5,21 +5,15 @@ interface StatementSourceProps {
   evidence: ActionEvidence[]
   activeSourceId?: string | null
   onViewSource?: (source: SourceResponse, quotes?: string[]) => void
-  onHover: () => void
 }
 
-export function StatementSource({
-  evidence,
-  activeSourceId,
-  onViewSource,
-  onHover,
-}: StatementSourceProps) {
+export function StatementSource({ evidence, activeSourceId, onViewSource }: StatementSourceProps) {
   if (evidence.length === 0) {
     return null
   }
 
   return (
-    <div className="space-y-2" onMouseEnter={onHover}>
+    <div className="space-y-2">
       {evidence
         .toSorted((a, b) => a.source.url.localeCompare(b.source.url))
         .map((ref) => (
@@ -28,18 +22,14 @@ export function StatementSource({
             page={ref.source}
             isActive={activeSourceId === ref.source.id}
             onView={() => onViewSource?.(ref.source, ref.supporting_quotes ?? undefined)}
-            label="• View"
-            activeLabel="• Viewing"
+            label="View source"
+            activeLabel="Viewing source"
           >
-            {ref.supporting_quotes && ref.supporting_quotes.length > 0 && (
-              <ol className="list-decimal list-outside ml-4 space-y-1 py-2">
-                {ref.supporting_quotes.map((quote, index) => (
-                  <li key={index} className="text-sm text-foreground-tertiary">
-                    &quot;{quote}&quot;
-                  </li>
-                ))}
-              </ol>
-            )}
+            {ref.supporting_quotes?.map((quote, index) => (
+              <blockquote key={index} className="mt-1 text-sm text-foreground-tertiary">
+                &quot;{quote}&quot;
+              </blockquote>
+            ))}
           </SourceItem>
         ))}
     </div>

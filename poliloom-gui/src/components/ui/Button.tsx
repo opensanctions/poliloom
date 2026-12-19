@@ -42,15 +42,15 @@ const variantClasses: Record<ButtonVariant, { base: string; active: string }> = 
   },
   success: {
     base: 'bg-success-muted text-success-foreground font-medium hover:bg-success-muted-hover',
-    active: 'bg-success text-accent-on-solid font-medium',
+    active: 'bg-success-foreground text-surface font-medium',
   },
   danger: {
-    base: 'bg-danger-muted text-danger-foreground font-medium hover:bg-danger-muted-hover',
-    active: 'bg-danger text-accent-on-solid font-medium',
+    base: 'bg-danger-muted text-danger-foreground font-medium hover:bg-danger-muted-hover hover:text-danger-foreground-hover',
+    active: 'bg-danger-foreground text-surface font-medium',
   },
   info: {
-    base: 'bg-accent-muted text-accent-foreground font-medium hover:bg-accent-muted-hover',
-    active: 'bg-accent text-accent-on-solid font-medium hover:bg-accent-hover',
+    base: 'bg-accent-muted text-accent-on-muted font-medium hover:bg-accent-muted-hover',
+    active: 'bg-accent text-accent-on-solid font-medium',
   },
 }
 

@@ -50,6 +50,8 @@ describe('Tutorial', () => {
     expect(screen.getByText('Give It a Try')).toBeInTheDocument()
     expect(screen.getByText(/Nothing you do in this tutorial/)).toBeInTheDocument()
     click("Let's do it")
+    expect(screen.getAllByText('Proposed addition')).toHaveLength(2)
+    expect(screen.getByText('Not recorded')).toBeInTheDocument()
     expect(screen.getByText('March 15, 1975')).toBeInTheDocument()
     expect(screen.getByText('June 8, 1952')).toBeInTheDocument()
     expect(screen.getByTitle('Source')).toHaveAttribute(
@@ -60,9 +62,11 @@ describe('Tutorial', () => {
 
     expect(screen.getByText('Your Turn')).toBeInTheDocument()
     click("Let's do it")
-    expect(screen.getByText('January 2020 – present')).toBeInTheDocument()
+    expect(
+      screen.getByRole('group', { name: 'Proposed start date January 2020' }),
+    ).toBeInTheDocument()
     expect(screen.getByText('Minister of Education')).toBeInTheDocument()
-    expect(screen.getByText('Add reference')).toBeInTheDocument()
+    expect(screen.getByText('Proposed reference')).toBeInTheDocument()
     expect(screen.getByText('View source to decide')).toBeInTheDocument()
     click(/Accept/)
     click(/Discard/, 1)

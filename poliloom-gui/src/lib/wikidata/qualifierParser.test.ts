@@ -161,15 +161,15 @@ describe('formatTimeframe', () => {
     expect(formatTimeframe({ start, end })).toBe('October 23, 2019 – January 18, 2023')
   })
 
-  it('renders an open-ended timeframe as present', () => {
-    expect(formatTimeframe({ start, end: null })).toBe('October 23, 2019 – present')
+  it('does not assume a term is ongoing when the end date is missing', () => {
+    expect(formatTimeframe({ start, end: null })).toBe('Start date: October 23, 2019')
   })
 
-  it('renders an end-only timeframe as until', () => {
-    expect(formatTimeframe({ start: null, end })).toBe('until January 18, 2023')
+  it('identifies an end date without a start date', () => {
+    expect(formatTimeframe({ start: null, end })).toBe('End date: January 18, 2023')
   })
 
   it('renders an unspecified timeframe', () => {
-    expect(formatTimeframe({ start: null, end: null })).toBe('dates not specified')
+    expect(formatTimeframe({ start: null, end: null })).toBe('Dates not recorded')
   })
 })
