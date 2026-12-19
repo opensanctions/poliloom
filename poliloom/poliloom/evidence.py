@@ -30,9 +30,11 @@ Include evidence of birth and death dates, birthplace, citizenship and political
 offices. Include appointments, elections, renewals, periods of service, departures
 and succession, even if the information is incomplete or undated.
 
-Keep relevant headings, table headers and other context needed to interpret the
-passages. Keep passages with pronouns or relative dates; also quote passages
-that identify the person or anchor the date, when available.
+Prefer quoting individual sentences rather than entire paragraphs. Keep
+sentences together when needed to preserve their meaning. Include relevant
+headings, table headers and other context needed to interpret the passages.
+Keep passages with pronouns or relative dates; also quote passages that
+identify the person or anchor the date, when available.
 
 Copy each quotation as one contiguous substring of the page, preserving its
 language, punctuation and whitespace. Quote each passage once, in page order.
