@@ -410,22 +410,8 @@ def create_wikipedia_link(db_session):
     Returns a function that creates a WikipediaLink given a politician and Wikipedia project.
     """
 
-    def _create_link(politician, wikipedia_project, article_title=None):
-        """Create a Wikipedia link for a politician.
-
-        Args:
-            politician: Politician instance
-            wikipedia_project: WikipediaProject instance
-            article_title: Optional article title (defaults to politician name with underscores)
-        """
-        if article_title is None:
-            article_title = (politician.wikidata_entity.resolved_label or "").replace(
-                " ", "_"
-            )
-
-        # Extract domain from official_website (e.g., "https://en.wikipedia.org")
-        domain = wikipedia_project.official_website
-        url = f"{domain}/wiki/{article_title}"
+    def _create_link(politician, wikipedia_project):
+        url = f"{wikipedia_project.official_website}/wiki/{politician.wikidata_id}"
 
         link = WikipediaLink(
             politician_id=politician.id,

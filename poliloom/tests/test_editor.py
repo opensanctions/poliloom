@@ -372,7 +372,7 @@ async def test_only_candidates_seen_for_the_right_type_can_be_used(
     entity = request.getfixturevalue(fixture)
     terms = entity.wikidata_entity
     terms.descriptions = {"en": "Distinguishing description"}
-    label = terms.resolved_label
+    label = terms.labels["en"]
     passage = _passage(db_session, sample_politician, f"Biography: {label}.")
     qid = entity.wikidata_id
 

@@ -125,7 +125,6 @@ class TestWikidataPoliticianImporter:
         assert entity.labels == terms["labels"]
         assert entity.descriptions == terms["descriptions"]
         assert entity.aliases == terms["aliases"]
-        assert entity.resolved_label == "John Doe"
 
     def test_insert_politicians_batch_with_duplicates(self, db_session):
         """Test inserting politicians with some duplicates."""
@@ -160,7 +159,7 @@ class TestWikidataPoliticianImporter:
         final_politicians = db_session.query(Politician).all()
         assert len(final_politicians) == 1
         assert final_politicians[0].wikidata_id == "Q1"
-        assert final_politicians[0].wikidata_entity.resolved_label == "John Doe Updated"
+        assert final_politicians[0].wikidata_entity.labels == {"en": "John Doe Updated"}
 
     def test_insert_politicians_batch_empty(self, db_session):
         """Test inserting empty batch of politicians."""
@@ -208,7 +207,6 @@ class TestWikidataPoliticianImporter:
         )
 
         politician = db_session.query(Politician).filter_by(wikidata_id="Q1").one()
-        assert politician.wikidata_entity.resolved_label == "John Doe"
         statements = politician.statements
         assert len(statements) == 5
         by_property = {statement.property_id: statement for statement in statements}

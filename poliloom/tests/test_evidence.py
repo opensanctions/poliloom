@@ -11,6 +11,8 @@ from poliloom.models import Action, Passage, Source
 
 from .conftest import structured_responses
 
+ENTITIES = {"Q123456": {"labels": ["Test Politician"]}}
+
 
 @pytest.mark.parametrize(
     "quote",
@@ -29,7 +31,7 @@ async def test_rejects_unverifiable_passages(quote):
         evidence_agent.override(model=structured_responses({"quotations": [quote]})),
         pytest.raises(UnexpectedModelBehavior),
     ):
-        await extract_evidence(content, "Test Politician", "Q123456")
+        await extract_evidence(content, "Q123456", ENTITIES)
 
 
 async def test_retry_uses_only_corrected_passages():
@@ -39,7 +41,7 @@ async def test_retry_uses_only_corrected_passages():
         return ModelResponse(parts=[TextPart(next(responses))])
 
     with evidence_agent.override(model=FunctionModel(respond)):
-        quotations = await extract_evidence("Born 1956", "Test Politician", "Q123456")
+        quotations = await extract_evidence("Born 1956", "Q123456", ENTITIES)
 
     assert quotations == ["Born 1956"]
 
@@ -54,11 +56,9 @@ async def test_transcript_failure_preserves_extraction_outcome(
     with evidence_agent.override(model=structured_responses({"quotations": [quote]})):
         if quote == "invented":
             with pytest.raises(UnexpectedModelBehavior):
-                await extract_evidence("Born 1956", "Test Politician", "Q123456")
+                await extract_evidence("Born 1956", "Q123456", ENTITIES)
         else:
-            assert await extract_evidence(
-                "Born 1956", "Test Politician", "Q123456"
-            ) == [quote]
+            assert await extract_evidence("Born 1956", "Q123456", ENTITIES) == [quote]
     assert "Failed to save agent transcript" in caplog.text
 
 

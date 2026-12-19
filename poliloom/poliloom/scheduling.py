@@ -68,7 +68,7 @@ def schedule_enrichment(
 
         logger.info(
             f"Processing {len(sources)} Wikipedia sources for "
-            f"{politician.wikidata_entity.resolved_label}: "
+            f"{politician.wikidata_id}: "
             f"{[f'{s.wikipedia_project_id} ({s.url})' for s in sources]}"
         )
 

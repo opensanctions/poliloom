@@ -1,11 +1,14 @@
 """Tests for the archiving module: page fetching, MHTML conversion, and source processing."""
 
+import json
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
-from pydantic_ai import ModelAPIError
+from pydantic_ai import ModelAPIError, ModelResponse, TextPart
+from pydantic_ai.messages import UserPromptPart
+from pydantic_ai.models.function import FunctionModel
 
 from poliloom.archiving import (
     FetchedPage,
@@ -274,15 +277,43 @@ class TestExtractSource:
         ]
 
     @pytest.mark.asyncio
-    async def test_non_wikipedia_source_normalizes_regional_language(
+    async def test_extractor_uses_normalized_source_language_for_politician_context(
         self, db_session, sample_politician, source, sample_german_language
     ):
-        await self._process_html(
-            '<html lang="de-DE"><body>Text</body></html>',
-            db_session,
-            source,
-            sample_politician,
-        )
+        entity = sample_politician.wikidata_entity
+        entity.labels = {"en": "Test Politician", "de": "Testpolitiker", "fr": "Élu"}
+        entity.aliases = {"de": ["Testpolitiker", "Müller"]}
+        entity.descriptions = {"de": "Abgeordneter", "fr": "député"}
+        prompts = []
+
+        async def respond(messages, info):
+            prompts.extend(
+                p.content for p in messages[0].parts if isinstance(p, UserPromptPart)
+            )
+            return ModelResponse(parts=[TextPart('{"quotations": []}')])
+
+        with evidence_agent.override(model=FunctionModel(respond)):
+            await self._process_html(
+                '<html lang="de-DE"><body>Text</body></html>',
+                db_session,
+                source,
+                sample_politician,
+            )
+
+        (prompt,) = prompts
+        target, page = prompt.split("\n\nWeb page:\n", 1)
+        qid = sample_politician.wikidata_id
+        assert json.loads(target) == {
+            "politician": qid,
+            "entities": {
+                qid: {
+                    "labels": ["Test Politician", "Testpolitiker"],
+                    "aliases": ["Müller"],
+                    "descriptions": ["Abgeordneter"],
+                }
+            },
+        }
+        assert page == "Text"
 
         assert [link.language_id for link in source.source_languages] == [
             sample_german_language.wikidata_id

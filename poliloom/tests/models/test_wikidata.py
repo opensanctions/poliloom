@@ -1122,32 +1122,3 @@ class TestTermMaps:
         assert entity.labels == {}
         assert entity.descriptions == {}
         assert entity.aliases == {}
-
-    def test_resolved_label_prefers_mul_then_en(self, db_session):
-        """resolved_label resolves via the default mul → en chain."""
-        self._insert_entity(
-            db_session,
-            {
-                "wikidata_id": "Q42",
-                "labels": {"mul": "Douglas Adams", "en": "Doug Adams"},
-            },
-        )
-        self._insert_entity(
-            db_session,
-            {"wikidata_id": "Q43", "labels": {"en": "English only"}},
-        )
-        self._insert_entity(
-            db_session,
-            {"wikidata_id": "Q44", "labels": {"sv": "Svenska"}},
-        )
-        self._insert_entity(db_session, {"wikidata_id": "Q45"})
-
-        by_id = {
-            e.wikidata_id: e.resolved_label
-            for e in db_session.query(WikidataEntity).all()
-        }
-
-        assert by_id["Q42"] == "Douglas Adams"
-        assert by_id["Q43"] == "English only"
-        assert by_id["Q44"] == "Svenska"
-        assert by_id["Q45"] is None

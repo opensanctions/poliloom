@@ -12,22 +12,19 @@ from uuid import UUID
 from pydantic import TypeAdapter
 from pydantic_ai import Agent, ModelRetry, NativeOutput, RunContext, UsageLimits
 from pydantic_ai.settings import ModelSettings, ThinkingLevel
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .agent_context import entity_context, prompt_languages
 from .editor_output import Edit, EditorOutput
 from .models import (
     Action,
     Country,
-    Language,
     Location,
     Passage,
     Politician,
     Position,
-    SourceLanguage,
     Statement,
-    WikidataEntity,
-    WikidataRelation,
 )
 from .proposals import statement_fact, validate_proposal
 from .sessions import record_session
@@ -40,7 +37,6 @@ from .wikidata.document import (
     term_dates_reversed,
 )
 from .wikidata.references import missing_references
-from .wikidata.terms import DEFAULT_LANGUAGES
 
 _BIRTH_DATE = "P569"
 _DEATH_DATE = "P570"
@@ -167,32 +163,6 @@ def _set_term_date(target: Statement, prop: str, date: str) -> dict:
     return after
 
 
-def _evidence_languages(db: Session, passages: list[Passage]) -> set[str]:
-    codes = db.scalars(
-        select(
-            func.coalesce(
-                Language.wikimedia_code,
-                Language.iso_639_1,
-                Language.iso_639_3,
-                Language.iso_639_2,
-            )
-        )
-        .join(SourceLanguage, SourceLanguage.language_id == Language.wikidata_id)
-        .where(SourceLanguage.source_id.in_({p.source_id for p in passages}))
-    )
-    return set(DEFAULT_LANGUAGES).union(code for code in codes if code)
-
-
-def _terms(terms: dict[str, str | list[str]], languages: set[str]) -> set[str]:
-    """Use all distinct terms for this field when none match the evidence languages."""
-    selected = {lang for lang in languages if terms.get(lang)}
-    result = set()
-    for lang in selected or terms:
-        values = terms[lang]
-        result.update([values] if isinstance(values, str) else values)
-    return result
-
-
 @dataclass
 class _Editor:
     db: Session
@@ -299,43 +269,6 @@ class _Editor:
             "qualifiers": [],
         }
 
-    def entities(self, ids: set[str]) -> dict:
-        """Describe the requested items and their immediate relations, once per QID."""
-        if not ids:
-            return {}
-        relations = defaultdict(lambda: defaultdict(list))
-        related = set()
-        for child, kind, parent in self.db.execute(
-            select(
-                WikidataRelation.child_entity_id,
-                WikidataRelation.relation_type,
-                WikidataRelation.parent_entity_id,
-            )
-            .where(WikidataRelation.child_entity_id.in_(ids))
-            .distinct()
-            .order_by(WikidataRelation.parent_entity_id)
-        ):
-            relations[child][kind.name.lower().replace("_", " ")].append(parent)
-            related.add(parent)
-
-        entities = {}
-        for entity in self.db.scalars(
-            select(WikidataEntity)
-            .where(WikidataEntity.wikidata_id.in_(ids | related))
-            .order_by(WikidataEntity.wikidata_id)
-        ):
-            qid = entity.wikidata_id
-            labels = _terms(entity.labels, self.languages)
-            item = {"labels": sorted(labels)}
-            if aliases := _terms(entity.aliases, self.languages) - labels:
-                item["aliases"] = sorted(aliases)
-            if descriptions := _terms(entity.descriptions, self.languages):
-                item["descriptions"] = sorted(descriptions)
-            if qid in relations:
-                item["relations"] = relations[qid]
-            entities[qid] = item
-        return entities
-
     async def search(self, prop: str, query: str) -> dict:
         query = query.strip()
         if not 1 <= len(query) <= 200:
@@ -351,7 +284,7 @@ class _Editor:
                     select(model.wikidata_id).where(model.wikidata_id.in_(ids))
                 )
             )
-            entities = self.entities(valid)
+            entities = entity_context(self.db, valid, self.languages)
         self.seen[prop].update(valid)
         return {"results": [qid for qid in ids if qid in valid], "entities": entities}
 
@@ -446,7 +379,7 @@ def _statement_context(editor: _Editor) -> dict:
     return {
         "politician": editor.politician.wikidata_id,
         "statements": statements,
-        "entities": editor.entities(ids),
+        "entities": entity_context(editor.db, ids, editor.languages),
     }
 
 
@@ -496,7 +429,7 @@ async def edit(
             db,
             politician,
             {f"S{i}": s for i, s in enumerate(relevant, 1)},
-            _evidence_languages(db, passages),
+            prompt_languages(db, {p.source_id for p in passages}),
         )
         for statement in relevant:
             if editor._active(statement) and (

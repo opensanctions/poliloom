@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from unmhtml import load_mhtml, to_standalone_html
 
 from . import USER_AGENT
+from .agent_context import entity_context, prompt_languages
 from .evidence import extract_evidence
 from .models import (
     Language,
@@ -255,7 +256,8 @@ async def extract_source(db: Session, source: Source, politician: Politician) ->
         source_id, politician_id = source.id, politician.id
         path_root = source.path_root
         wikidata_id = politician.wikidata_id
-        name = politician.wikidata_entity.resolved_label or wikidata_id
+        languages = prompt_languages(db, {source_id})
+        entities = entity_context(db, {wikidata_id}, languages)
         db.commit()
 
         html = read_archived_content(path_root, "html") if fetched.html else None
@@ -266,7 +268,7 @@ async def extract_source(db: Session, source: Source, politician: Politician) ->
         )
         if not content:
             source.status = SourceStatus.INVALID_CONTENT
-        elif quotations := await extract_evidence(content, name, wikidata_id):
+        elif quotations := await extract_evidence(content, wikidata_id, entities):
             db.execute(
                 insert(Passage).on_conflict_do_nothing(),
                 [

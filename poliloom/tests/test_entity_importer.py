@@ -136,7 +136,6 @@ class TestWikidataEntityImporter:
         q1_position = (
             db_session.query(Position).filter(Position.wikidata_id == "Q1").first()
         )
-        assert q1_position.wikidata_entity.resolved_label == "Position 1 Updated"
         assert q1_position.wikidata_entity.labels == {
             "en": "Position 1 Updated",
             "de": "Amt 1",
@@ -310,7 +309,6 @@ class TestWikidataEntityImporter:
 
         # Verify specific country data
         country1 = db_session.query(Country).filter(Country.wikidata_id == "Q1").first()
-        assert country1.wikidata_entity.resolved_label == "Country 1"
         assert country1.iso_code == "C1"
         assert country1.wikidata_entity.labels == {"en": "Country 1"}
         assert country1.wikidata_entity.descriptions == {"en": "First country"}
@@ -357,7 +355,6 @@ class TestWikidataEntityImporter:
         final_countries = db_session.query(Country).all()
         assert len(final_countries) == 1
         assert final_countries[0].wikidata_id == "Q1"
-        assert final_countries[0].wikidata_entity.resolved_label == "Country 1 Updated"
         assert final_countries[0].wikidata_entity.labels == {"en": "Country 1 Updated"}
         assert final_countries[0].wikidata_entity.aliases == {"en": ["C1"]}
 
@@ -454,7 +451,6 @@ class TestWikidataEntityImporter:
         final_languages = db_session.query(Language).all()
         assert len(final_languages) == 1
         assert final_languages[0].wikidata_id == "Q1"
-        assert final_languages[0].wikidata_entity.resolved_label == "English Language"
         assert final_languages[0].iso_639_1 == "en"
         assert final_languages[0].wikidata_entity.labels == {"en": "English Language"}
         assert final_languages[0].wikidata_entity.aliases == {"en": ["Anglish"]}
@@ -501,7 +497,6 @@ class TestWikidataEntityImporter:
             .filter(WikipediaProject.wikidata_id == "Q328")
             .first()
         )
-        assert project1.wikidata_entity.resolved_label == "English Wikipedia"
         assert project1.wikidata_entity.labels == {"en": "English Wikipedia"}
         assert project1.wikidata_entity.aliases == {"en": ["enwiki"]}
 
@@ -510,7 +505,7 @@ class TestWikidataEntityImporter:
             .filter(WikipediaProject.wikidata_id == "Q200183")
             .first()
         )
-        assert project2.wikidata_entity.resolved_label == "Simple English Wikipedia"
+        assert project2.wikidata_entity.labels == {"en": "Simple English Wikipedia"}
 
     def test_insert_wikipedia_projects_batch_with_duplicates_handling(self, db_session):
         """Test that Wikipedia projects batch uses ON CONFLICT DO NOTHING."""
@@ -556,10 +551,6 @@ class TestWikidataEntityImporter:
         assert len(final_projects) == 1
         assert final_projects[0].wikidata_id == "Q328"
         # Terms are updated because WikidataEntity has update columns
-        assert (
-            final_projects[0].wikidata_entity.resolved_label
-            == "English Wikipedia Updated"
-        )
         assert final_projects[0].wikidata_entity.labels == {
             "en": "English Wikipedia Updated"
         }

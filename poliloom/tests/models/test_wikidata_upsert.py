@@ -88,7 +88,6 @@ class TestUpsertBatch:
             .filter(WikidataEntity.wikidata_id == "Q1")
             .one()
         )
-        assert q1_entity.resolved_label == "Entity 1 Updated"
         assert q1_entity.labels == {"en": "Entity 1 Updated", "de": "Entität 1"}
         assert q1_entity.descriptions == {"en": "First entity updated"}
         assert q1_entity.aliases == {"de": ["E1"]}

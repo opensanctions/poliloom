@@ -29,7 +29,6 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Session, declared_attr, relationship
 
 from poliloom import search
-from poliloom.wikidata.terms import resolve_label
 
 from .action import Action
 from .base import (
@@ -434,11 +433,6 @@ class WikidataEntity(Base, TimestampMixin, UpsertMixin):
     position = relationship("Position", back_populates="wikidata_entity")
     country = relationship("Country", back_populates="wikidata_entity")
     language = relationship("Language", back_populates="wikidata_entity")
-
-    @property
-    def resolved_label(self) -> str | None:
-        """Resolve a display label from the language-keyed labels map."""
-        return resolve_label(self.labels)
 
     @classmethod
     def cleanup_orphaned(cls, session: Session) -> int:

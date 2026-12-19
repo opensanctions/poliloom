@@ -188,6 +188,7 @@ uv run alembic revision --autogenerate -m "Description"
 
 - `importer/` — Wikidata dump processing
 - `enrichment.py` — action persistence and deduplication
+- `agent_context.py` — multilingual Wikidata entities for both agents and search tools
 - `editor.py` — politician-level Wikidata editor, search tools and validation
 - `editor_output.py` — native output schema for the ten supported actions
 - `evidence.py` — Verbatim passage extraction and verification
