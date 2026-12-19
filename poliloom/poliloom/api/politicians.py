@@ -3,13 +3,12 @@
 import asyncio
 import logging
 from collections import defaultdict
-from collections.abc import Sequence
 from datetime import UTC, datetime
 
 import httpx2
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import and_, case, exists, func, or_, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload, selectinload
@@ -67,7 +66,7 @@ router = APIRouter()
 # =============================================================================
 
 
-def _politician_query(action_filter, sources=WikidataEntity.sources):
+def _politician_query(action_filter, sources):
     """Membership gates access; all review data belongs to the subject."""
     return select(Politician).options(
         joinedload(Politician.wikidata_entity).options(
@@ -82,12 +81,11 @@ def _politician_query(action_filter, sources=WikidataEntity.sources):
 
 
 def _load_value_entities(
-    db: Session, subjects: Sequence[WikidataEntity]
+    db: Session, subject: WikidataEntity
 ) -> dict[str, WikidataEntity]:
     """Load terms for statement and action values in one query."""
     entity_ids = {
         entity_id
-        for subject in subjects
         for entity_id in (
             *(statement.entity_id for statement in subject.statements),
             *(statement_entity_id(action.after) for action in subject.actions),
@@ -206,53 +204,6 @@ async def claim_politician(
     return ClaimPoliticianResponse(wikidata_id=qid)
 
 
-@router.get("/search", response_model=list[PoliticianResponse])
-async def search_politicians(
-    q: str = Query(
-        ...,
-        min_length=1,
-        description="Search query for politicians",
-    ),
-    limit: int = Query(
-        default=50, le=100, description="Maximum number of politicians to return"
-    ),
-    db: Session = Depends(get_db_session),
-    current_user: User = Depends(get_current_user),
-):
-    """
-    Search politicians by label.
-
-    Returns matching politicians ranked by relevance with their context
-    statements and pending reviewable actions.
-    """
-    entity_ids = Politician.find_similar(q, limit=limit)
-    if not entity_ids:
-        return []
-
-    # Preserve search ranking order
-    ordering = case(
-        {eid: idx for idx, eid in enumerate(entity_ids)},
-        value=Politician.wikidata_id,
-    )
-
-    user_id = str(current_user.user_id)
-    action_filter = and_(
-        pending(Action),
-        not_skipped(Action, user_id),
-        available_to_user(Action, user_id),
-    )
-
-    query = (
-        _politician_query(action_filter)
-        .where(Politician.wikidata_id.in_(entity_ids))
-        .order_by(ordering)
-    )
-    subjects = [p.wikidata_entity for p in db.scalars(query)]
-
-    entities_by_id = _load_value_entities(db, subjects)
-    return [build_politician_response(subject, entities_by_id) for subject in subjects]
-
-
 @router.get("/{qid}", response_model=PoliticianResponse)
 async def get_politician(
     qid: str,
@@ -315,7 +266,7 @@ async def get_politician(
     )
 
     subject = politician.wikidata_entity
-    response = build_politician_response(subject, _load_value_entities(db, [subject]))
+    response = build_politician_response(subject, _load_value_entities(db, subject))
 
     db.commit()
     if new_sources:

@@ -216,6 +216,7 @@ class TestEntitySearch:
                 ["Springfield, Illinois", "Los Angeles"],
                 "springfield",
             ),
+            ("politician", "Politician", ["Jane Doe", "John Smith"], "jane"),
             ("country", "Country", ["United States of America", "Germany"], "united"),
         ],
     )
@@ -238,6 +239,7 @@ class TestEntitySearch:
 
         results = response.json()
         assert len(results) == 1
+        assert set(results[0]) == {"wikidata_id", "terms"}
         assert results[0]["wikidata_id"] == "Q1"
 
     def test_search_returns_term_maps(self, client, mock_auth, db_session):

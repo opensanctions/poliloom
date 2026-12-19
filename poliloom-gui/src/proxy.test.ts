@@ -288,7 +288,7 @@ describe('live review permissions', () => {
         '/api/stats',
         '/api/settings',
         '/api/events',
-        '/api/politicians/search',
+        '/api/entities/search?type=politician&q=test',
       ]) {
         const response = callMiddleware(`http://localhost:3000${path}`)
         expect(response.status).toBe(200)

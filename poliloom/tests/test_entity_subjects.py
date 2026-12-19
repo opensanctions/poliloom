@@ -159,7 +159,10 @@ def test_membership_gates_work_not_history(
     assert not db.scalar(enrichment_candidates_query(["Q1860"]))
     assert qid not in db.scalars(WikidataEntity.search_index_query()).all()
     with patch.object(Politician, "find_similar", return_value=[qid]):
-        assert client.get("/politicians/search?q=test", headers=mock_auth).json() == []
+        search = client.get(
+            "/entities/search?type=politician&q=test", headers=mock_auth
+        )
+        assert search.json() == []
     assert (
         client.get(f"/politicians/{qid}?languages=Q1860", headers=mock_auth).status_code
         == 404

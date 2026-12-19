@@ -9,7 +9,7 @@ export function SearchBox() {
   const router = useRouter()
 
   const onSearch = useCallback(async (query: string): Promise<SearchEntity[]> => {
-    const res = await fetch(`/api/politicians/search?q=${encodeURIComponent(query)}`)
+    const res = await fetch(`/api/entities/search?type=politician&q=${encodeURIComponent(query)}`)
     if (!res.ok) throw new Error('Search failed')
     return res.json()
   }, [])

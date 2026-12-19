@@ -169,12 +169,14 @@ async def get_countries(
 
 
 class EntityType(str, Enum):
+    politician = "politician"
     position = "position"
     location = "location"
     country = "country"
 
 
 ENTITY_TYPE_MODELS: dict[EntityType, type] = {
+    EntityType.politician: Politician,
     EntityType.position: Position,
     EntityType.location: Location,
     EntityType.country: Country,
@@ -202,20 +204,13 @@ async def search_entities(
     )
 
     query = (
-        select(model_class)
-        .join(
-            WikidataEntity,
-            model_class.wikidata_id == WikidataEntity.wikidata_id,
-        )
+        select(WikidataEntity)
+        .join(model_class, model_class.wikidata_id == WikidataEntity.wikidata_id)
         .where(model_class.wikidata_id.in_(entity_ids))
         .order_by(ordering)
     )
 
-    entities = db.execute(query).scalars().all()
     return [
-        EntitySearchResponse(
-            wikidata_id=e.wikidata_id,
-            terms=TermMaps.from_entity(e.wikidata_entity),
-        )
-        for e in entities
+        EntitySearchResponse(wikidata_id=e.wikidata_id, terms=TermMaps.from_entity(e))
+        for e in db.scalars(query)
     ]

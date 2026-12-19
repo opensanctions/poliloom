@@ -1,4 +1,4 @@
-"""Tests for the /politicians endpoints (claim/get/search)."""
+"""Tests for the /politicians endpoints (claim/get)."""
 
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
@@ -709,8 +709,6 @@ class TestGetEntitySources:
         assert source_ids == {str(own.id), str(own_languageless.id)}
 
 
-@pytest.mark.usefixtures("mock_find_similar")
-@pytest.mark.parametrize("search", [False, True], ids=["get", "search"])
 def test_action_evidence_groups_passages_by_source(
     client,
     mock_auth,
@@ -720,7 +718,6 @@ def test_action_evidence_groups_passages_by_source(
     sample_german_language,
     create_source,
     create_action,
-    search,
 ):
     english = create_source("https://en.example/test", languages=[sample_language])
     german = create_source(
@@ -746,16 +743,10 @@ def test_action_evidence_groups_passages_by_source(
     )
     db_session.flush()
 
-    path = (
-        "/politicians/search?q=Test%20Politician"
-        if search
-        else "/politicians/Q123456?languages=Q1860"
-    )
-    response = client.get(path, headers=mock_auth)
+    response = client.get("/politicians/Q123456?languages=Q1860", headers=mock_auth)
 
     assert response.status_code == 200
-    politician = response.json()[0] if search else response.json()
-    [returned_action] = politician["actions"]
+    [returned_action] = response.json()["actions"]
     evidence = returned_action["evidence"]
     assert len(evidence) == 2
     by_id = {entry["id"]: entry for entry in evidence}
@@ -767,82 +758,3 @@ def test_action_evidence_groups_passages_by_source(
         assert entry["source"]["id"] == str(source.id)
         assert entry["source"]["language_qids"] == [language.wikidata_id]
         assert sorted(entry["supporting_quotes"]) == sorted(quotes)
-
-
-@pytest.mark.usefixtures("mock_find_similar")
-class TestSearchPoliticiansEndpoint:
-    """Test the GET /politicians/search endpoint."""
-
-    def test_search_returns_terms_statements_and_actions(
-        self,
-        client,
-        mock_auth,
-        db_session,
-        sample_source,
-        create_statement,
-        create_action,
-    ):
-        """Test searching politicians by label."""
-        politician = create_with_entity(
-            Politician,
-            db_session,
-            "Q999888",
-            make_terms("Unique Search Test Name"),
-        )
-        db_session.add(politician)
-        db_session.flush()
-
-        create_statement(politician, birth_date_statement("Q999888$birth-1"))
-        pending = create_action(
-            politician,
-            birth_date_fact(),
-            sources=[sample_source],
-        )
-        decided = create_action(
-            politician,
-            birth_date_fact(),
-            is_accepted=True,
-        )
-        db_session.flush()
-
-        response = client.get(
-            "/politicians/search?q=Unique%20Search%20Test", headers=mock_auth
-        )
-
-        assert response.status_code == 200
-        data = response.json()
-        assert isinstance(data, list)
-        assert len(data) >= 1
-
-        entry = next(p for p in data if p["wikidata_id"] == "Q999888")
-        assert "id" not in entry
-        assert entry["terms"]["labels"] == {"en": "Unique Search Test Name"}
-        assert [s["document"]["id"] for s in entry["statements"]] == ["Q999888$birth-1"]
-        action_ids = {a["id"] for a in entry["actions"]}
-        assert str(pending.id) in action_ids
-        assert str(decided.id) not in action_ids
-        evidence = next(a for a in entry["actions"] if a["id"] == str(pending.id))[
-            "evidence"
-        ]
-        assert evidence[0]["source"]["id"] == str(sample_source.id)
-
-    def test_search_does_not_claim_or_schedule_enrichment(self, client, mock_auth):
-        with (
-            patch("poliloom.api.politicians.claim_next") as claim,
-            patch("poliloom.api.politicians.schedule_enrichment") as schedule,
-        ):
-            response = client.get("/politicians/search?q=test", headers=mock_auth)
-
-        assert response.status_code == 200
-        claim.assert_not_called()
-        schedule.assert_not_called()
-
-    def test_search_requires_query(self, client, mock_auth):
-        """Test that search endpoint requires a query parameter."""
-        response = client.get("/politicians/search", headers=mock_auth)
-        assert response.status_code == 422  # Validation error
-
-    def test_search_requires_authentication(self, client):
-        """Test that search endpoint requires authentication."""
-        response = client.get("/politicians/search?q=test")
-        assert response.status_code == 401

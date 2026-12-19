@@ -72,7 +72,7 @@ export default auth((req) => {
   const liveReview =
     pathname === '/' ||
     pathname.startsWith('/politician/') ||
-    (pathname.startsWith('/api/politicians/') && pathname !== '/api/politicians/search')
+    pathname.startsWith('/api/politicians/')
   const restriction = reviewRestriction(req.auth?.wikidata)
   if (
     isAuthenticated &&
