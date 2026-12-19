@@ -204,21 +204,28 @@ describe('PoliticianEvaluation', () => {
     )
   })
 
-  it('renders statements as current Wikidata context', () => {
+  it('shows recorded facts without decision controls when there is nothing to review', () => {
+    render(<PoliticianEvaluation politician={{ ...politician, actions: [] }} />)
+
+    expect(screen.getByText('January 1, 1970')).toBeInTheDocument()
+    expect(screen.getByText(/Mayor of Test City/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Accept|Discard/ })).not.toBeInTheDocument()
+  })
+
+  it('keeps unrelated facts visible alongside proposals', () => {
     render(<PoliticianEvaluation politician={politician} />)
 
-    expect(screen.getByText('Dates')).toBeInTheDocument()
     expect(screen.getByText('Birth date')).toBeInTheDocument()
     expect(screen.getByText('January 1, 1970')).toBeInTheDocument()
-    expect(screen.getByText('Political Positions')).toBeInTheDocument()
+    expect(screen.getByText('Positions')).toBeInTheDocument()
     expect(screen.getByText(/Mayor of Test City/)).toBeInTheDocument()
   })
 
   it('renders create and edit actions with evidence quotes', () => {
     render(<PoliticianEvaluation politician={politician} />)
 
-    expect(screen.getByText('Birthplaces')).toBeInTheDocument()
-    expect(screen.getByText('Citizenships')).toBeInTheDocument()
+    expect(screen.getByText('Birthplace')).toBeInTheDocument()
+    expect(screen.getByText('Citizenship')).toBeInTheDocument()
     expect(screen.getByText('"was born in Test City"')).toBeInTheDocument()
     expect(screen.getByText('"French politician"')).toBeInTheDocument()
     expect(screen.getByText('January 1, 2020')).toBeInTheDocument()
@@ -532,7 +539,7 @@ describe('PoliticianEvaluation', () => {
     expect(mockFetch).toHaveBeenCalledWith(
       '/api/politicians/Q987654?enrich=false&languages=Q1860&languages=Q188',
     )
-    expect(screen.getByText('Birthplaces')).toBeInTheDocument()
+    expect(screen.getByText('Birthplace')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Skip Politician' })).not.toBeDisabled()
     expect(
       screen.queryByText(

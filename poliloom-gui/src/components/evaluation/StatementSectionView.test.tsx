@@ -1,8 +1,8 @@
 import { render, screen, fireEvent, within } from '@testing-library/react'
 import { beforeEach, vi } from 'vitest'
 import { mockUseLabelLanguages } from '@/test/mocks'
-import { StatementGroupView } from './StatementGroupView'
-import type { StatementItem } from '@/lib/actions'
+import { StatementSectionView } from './StatementSectionView'
+import { reviewSections } from '@/lib/actions'
 import type { ComponentProps } from 'react'
 import type {
   Action,
@@ -141,14 +141,15 @@ function referenceAction(
   }
 }
 
-function renderGroup(
-  items: StatementItem[],
-  props: Partial<ComponentProps<typeof StatementGroupView>> = {},
+function renderSection(
+  statements: Statement[],
+  actions: Action[],
+  props: Partial<ComponentProps<typeof StatementSectionView>> = {},
 ) {
   const onDecision = vi.fn()
   render(
-    <StatementGroupView
-      group={{ key: 'group', items }}
+    <StatementSectionView
+      section={reviewSections(statements, actions)[0]}
       onDecision={onDecision}
       decisions={{}}
       {...props}
@@ -171,30 +172,28 @@ const secondEvidence = { id: 'ev-2', source: secondSource, supporting_quotes: ['
 
 describe('Wikidata context', () => {
   it('shows existing terms together without decisions or raw metadata', () => {
-    renderGroup([
-      {
-        statement: statement('s2', 'P39', position, {
+    renderSection(
+      [
+        statement('s2', 'P39', position, {
           qualifiers: [start, end],
           references: [cite(mockSource.url)],
         }),
-        proposals: [],
-      },
-      { statement: term, proposals: [] },
-    ])
+        term,
+      ],
+      [addAction('new', 'P39', entityContent('Q500'))],
+    )
     expect(screen.getAllByText('On Wikidata')).toHaveLength(2)
     expect(screen.getByText('January 1, 2020 – December 31, 2024')).toBeInTheDocument()
     expect(screen.getByText('Dates not recorded')).toBeInTheDocument()
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /Accept/ })).toHaveLength(1)
     expect(screen.queryByText(/P580|P854/)).not.toBeInTheDocument()
   })
 
   it('shows a missing date once even with two proposed additions', () => {
     const alternatives = [birth, timeContent('+1991-00-00T00:00:00Z', 9)]
-    renderGroup(
-      alternatives.map((date, i) => ({
-        statement: null,
-        proposals: [[addAction(String(i), 'P569', date)]],
-      })),
+    renderSection(
+      [],
+      alternatives.map((date, i) => addAction(String(i), 'P569', date)),
     )
     expect(screen.getByText('Not recorded')).toBeInTheDocument()
     expect(screen.getAllByText('Proposed addition')).toHaveLength(2)
@@ -217,7 +216,7 @@ describe('Proposed additions', () => {
         groupKey: 'term',
       }),
     )
-    const decide = renderGroup([{ statement: null, proposals: [actions] }], {
+    const decide = renderSection([], actions, {
       activeSourceId: mockSource.id,
     })
     expect(screen.queryByText('On Wikidata')).not.toBeInTheDocument()
@@ -233,7 +232,7 @@ describe('Proposed additions', () => {
   it('highlights the evidence for the proposal reached by keyboard or pointer', () => {
     const onHover = vi.fn()
     const action = addAction('a1', 'P569', birth, { evidence: [mockEvidence] })
-    renderGroup([{ statement: null, proposals: [[action]] }], {
+    renderSection([], [action], {
       onHover,
       activeSourceId: mockSource.id,
     })
@@ -256,7 +255,7 @@ describe('Proposed additions', () => {
         groupKey: 'place',
       }),
     )
-    renderGroup([{ statement: null, proposals: [actions] }], { onViewSource })
+    renderSection([], actions, { onViewSource })
     expect(screen.getByRole('heading', { name: 'Proposed birthplace' })).toBeInTheDocument()
     expect(screen.getByText('Teststad')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: mockSource.url })).toBeInTheDocument()
@@ -272,7 +271,7 @@ describe('Proposed additions', () => {
     'keeps the decision visible without color when the source is inactive (%s)',
     (accepted) => {
       const action = addAction('a1', 'P27', entityContent('Q300'), { evidence: [mockEvidence] })
-      renderGroup([{ statement: null, proposals: [[action]] }], { decisions: { a1: accepted } })
+      renderSection([], [action], { decisions: { a1: accepted } })
       expect(screen.getByText(accepted ? '✓ Accepted' : '× Discarded')).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: /Accept/ })).not.toBeInTheDocument()
     },
@@ -283,7 +282,7 @@ describe('Proposed changes', () => {
   it('presents the current and more precise dates once each', () => {
     const year = timeContent('+1990-00-00T00:00:00Z', 9)
     const change = refineAction('a1', 's1', fact('P569', year), fact('P569', birth))
-    renderGroup([{ statement: statement('s1', 'P569', year), proposals: [[change]] }])
+    renderSection([statement('s1', 'P569', year)], [change])
     expect(screen.getByText('1990')).toBeInTheDocument()
     expect(screen.getByText('May 15, 1990')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Accept/ })).toHaveAccessibleDescription(
@@ -298,7 +297,7 @@ describe('Proposed changes', () => {
     const change = refineAction('a1', 's1', city.document, fact('P19', entityContent('Q900')), {
       entityTerms: terms({ sv: 'Nya staden' }),
     })
-    renderGroup([{ statement: city, proposals: [[change]] }])
+    renderSection([city], [change])
     expect(screen.getByRole('link', { name: 'Gamla staden (Q500)' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Nya staden (Q900)' })).toBeInTheDocument()
   })
@@ -311,12 +310,7 @@ describe('Proposed changes', () => {
       fact('P39', position, [old, end]),
       fact('P39', position, [start, end]),
     )
-    renderGroup([
-      {
-        statement: statement('s1', 'P39', position, { qualifiers: [old, end] }),
-        proposals: [[change]],
-      },
-    ])
+    renderSection([statement('s1', 'P39', position, { qualifiers: [old, end] })], [change])
     expect(screen.getByText('2020')).toBeInTheDocument()
     expect(screen.getByText('December 31, 2024')).toBeInTheDocument()
     expect(
@@ -328,7 +322,7 @@ describe('Proposed changes', () => {
     const proposals = [start, end].map((snak) => [
       refineAction(snak.property.id, 's1', term.document, fact('P39', position, [snak])),
     ])
-    const decide = renderGroup([{ statement: term, proposals }])
+    const decide = renderSection([term], proposals.flat())
     expect(screen.getAllByText('Not recorded')).toHaveLength(2)
     const first = screen.getByRole('group', { name: 'Proposed start date January 1, 2020' })
     const second = screen.getByRole('group', { name: 'Proposed end date December 31, 2024' })
@@ -341,7 +335,7 @@ describe('Proposed changes', () => {
   it('does not present a missing target’s snapshot as current Wikidata', () => {
     const year = timeContent('+1990-00-00T00:00:00Z', 9)
     const change = refineAction('a1', 'gone', fact('P569', year), fact('P569', birth))
-    renderGroup([{ statement: null, proposals: [[change]] }])
+    renderSection([], [change])
     expect(screen.queryByText('On Wikidata')).not.toBeInTheDocument()
     expect(screen.getByText('Based on: 1990')).toBeInTheDocument()
     expect(screen.getByText('May 15, 1990')).toBeInTheDocument()
@@ -350,7 +344,7 @@ describe('Proposed changes', () => {
   it('distinguishes the original reference target from a different cached value', () => {
     const year = timeContent('+1990-00-00T00:00:00Z', 9)
     const reference = referenceAction('a1', 's1', fact('P569', year), [cite(mockSource.url)])
-    renderGroup([{ statement: statement('s1', 'P569', birth), proposals: [[reference]] }])
+    renderSection([statement('s1', 'P569', birth)], [reference])
     expect(screen.getByText('May 15, 1990')).toBeInTheDocument()
     expect(screen.getByText('Based on: 1990')).toBeInTheDocument()
   })
@@ -364,7 +358,7 @@ describe('Proposed changes', () => {
           groupKey: 'reference',
         }),
       )
-      renderGroup([{ statement: statement('s1', 'P569', birth), proposals: [actions] }], {
+      renderSection([statement('s1', 'P569', birth)], actions, {
         activeSourceId: mockSource.id,
       })
       expect(screen.getByText('May 15, 1990')).toBeInTheDocument()

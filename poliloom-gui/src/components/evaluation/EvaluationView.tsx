@@ -9,12 +9,12 @@ import {
   type ReviewSubmitPayload,
   type SourceResponse,
 } from '@/types'
-import { buildSubmission, groupStatementsIntoSections, type ProposalDecisions } from '@/lib/actions'
+import { buildSubmission, reviewSections, type ProposalDecisions } from '@/lib/actions'
 import { useIframeAutoHighlight } from '@/hooks/useIframeHighlighting'
 import { highlightTextInScope } from '@/lib/textHighlighter'
 import { TwoPanel } from '@/components/layout/TwoPanel'
 import { CenteredCard } from '@/components/ui/CenteredCard'
-import { StatementGroupView } from './StatementGroupView'
+import { StatementSectionView } from './StatementSectionView'
 import { SourceViewer } from './SourceViewer'
 import { SourcesSection } from './SourcesSection'
 
@@ -91,7 +91,7 @@ export function EvaluationView({
   const [submissionError, setSubmissionError] = useState<string | null>(null)
 
   const sections = useMemo(
-    () => groupStatementsIntoSections(politician.statements, politician.actions),
+    () => reviewSections(politician.statements, politician.actions),
     [politician.statements, politician.actions],
   )
 
@@ -182,22 +182,15 @@ export function EvaluationView({
           />
 
           {sections.map((section) => (
-            <div key={section.title}>
-              <h2 className="text-xl font-semibold text-foreground mb-4">{section.title}</h2>
-              <div className="space-y-4">
-                {section.groups.map((group) => (
-                  <StatementGroupView
-                    key={group.key}
-                    group={group}
-                    decisions={decisions}
-                    onDecision={handleDecision}
-                    onViewSource={handleViewSource}
-                    onHover={handleEvidenceHover}
-                    activeSourceId={activeSourceId}
-                  />
-                ))}
-              </div>
-            </div>
+            <StatementSectionView
+              key={section.property}
+              section={section}
+              decisions={decisions}
+              onDecision={handleDecision}
+              onViewSource={handleViewSource}
+              onHover={handleEvidenceHover}
+              activeSourceId={activeSourceId}
+            />
           ))}
         </div>
       </div>

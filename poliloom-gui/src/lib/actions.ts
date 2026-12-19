@@ -34,55 +34,32 @@ export function buildSubmission(
   return { actions: submitted, skips }
 }
 
-// --- Statement grouping ---
+// --- Review sections ---
 
-export type SectionType = 'date' | 'P39' | 'P19' | 'P27'
+const propertyTitles = new Map([
+  ['P569', 'Birth date'],
+  ['P570', 'Death date'],
+  ['P39', 'Positions'],
+  ['P19', 'Birthplace'],
+  ['P27', 'Citizenship'],
+])
 
-/** A cached statement with its proposals, or a standalone proposal. */
-export interface StatementItem {
-  statement: Statement | null
-  /** Proposals for this item, grouped by the server-supplied group key. */
-  proposals: Action[][]
-}
-
-export function statementItemKey(item: StatementItem): string {
-  return item.statement ? item.statement.document.id : item.proposals[0][0].group_key
-}
-
-export interface StatementGroup {
-  /** Entity QID for entity sections, property id for date sections. */
-  key: string
+export interface StatementSection {
+  property: string
+  title: string
   items: StatementItem[]
 }
 
-export interface StatementSection {
-  title: string
-  sectionType: SectionType
-  groups: StatementGroup[]
+/** A cached statement with its proposals, or a standalone proposal. */
+interface StatementItem {
+  statement: Statement | null
+  proposals: Action[][]
+  /** Another term of a proposed position, not the target of an edit. */
+  existingPosition?: Statement
 }
 
-/** The fact an item renders: cached context for statements, the proposal otherwise. */
-export function itemFact(item: StatementItem): StatementFact {
-  if (item.statement) {
-    const { property, value, qualifiers } = item.statement.document
-    return { property, value, qualifiers }
-  }
-  const action = item.proposals[0]?.[0]
-  if (!action) {
-    throw new Error('Statement item has neither a statement nor proposals')
-  }
-  return action.after
-}
-
-/** Group equivalent proposals by the server-supplied group key. */
-export function groupProposals(actions: Action[]): Action[][] {
-  const groups = new Map<string, Action[]>()
-  for (const action of actions) {
-    const group = groups.get(action.group_key) ?? []
-    group.push(action)
-    groups.set(action.group_key, group)
-  }
-  return Array.from(groups.values())
+function itemFact(item: StatementItem): StatementFact {
+  return item.statement?.document ?? item.proposals[0][0].after
 }
 
 /** Combine a proposal's evidence by source, preserving every distinct quote. */
@@ -111,40 +88,34 @@ export function proposalEvidence(actions: Action[]): ActionEvidence[] {
 }
 
 function buildItems(statements: Statement[], actions: Action[]): StatementItem[] {
-  const byDocumentId = new Map(
-    statements.map((statement) => [statement.document.id, { statement, actions: [] as Action[] }]),
+  const targets = new Map<string, StatementItem>(
+    statements.map((statement) => [statement.document.id, { statement, proposals: [] }]),
   )
-  const standalone: Action[] = []
+  const items = Array.from(targets.values())
 
-  for (const action of actions) {
-    if (action.change !== 'add' && action.target_wikidata_statement_id === null) {
+  const proposals = Map.groupBy(actions, (action) => action.group_key)
+  for (const proposal of proposals.values()) {
+    const [action] = proposal
+    const id = action.target_wikidata_statement_id
+    if (action.change !== 'add' && id === null) {
       throw new Error(`Action ${action.id} changes an existing statement but has no target`)
     }
-    const item =
-      action.target_wikidata_statement_id === null
-        ? undefined
-        : byDocumentId.get(action.target_wikidata_statement_id)
-    if (item) {
-      item.actions.push(action)
-    } else {
-      standalone.push(action)
+    const target = id && targets.get(id)
+    if (target) {
+      target.proposals.push(proposal)
+      continue
     }
-  }
 
-  return [
-    ...Array.from(byDocumentId.values(), (item) => ({
-      statement: item.statement,
-      proposals: groupProposals(item.actions),
-    })),
-    ...groupProposals(standalone).map((proposal) => ({ statement: null, proposals: [proposal] })),
-  ]
-}
-
-function compareByPrecisionThenTime(a: ParsedTime, b: ParsedTime): number {
-  if (a.precision !== b.precision) {
-    return b.precision - a.precision
+    const item: StatementItem = { statement: null, proposals: [proposal] }
+    const { property, value } = action.after
+    if (action.change === 'add' && property.id === 'P39' && value.type === 'value') {
+      item.existingPosition = statements.find(
+        ({ document }) => document.value.content === value.content,
+      )
+    }
+    items.push(item)
   }
-  return compareTimes(a, b)
+  return items
 }
 
 function parsedTimeOf(item: StatementItem): ParsedTime | null {
@@ -174,94 +145,24 @@ function compareByDate(a: StatementItem, b: StatementItem): number {
   if (!dateA) return 1
   if (!dateB) return -1
 
-  return compareByPrecisionThenTime(dateA, dateB)
+  return dateB.precision - dateA.precision || compareTimes(dateA, dateB)
 }
 
-function entityQidOf(item: StatementItem): string {
-  const fact = itemFact(item)
-  const value = fact.value
-  if (value.type !== 'value' || typeof value.content !== 'string') {
-    throw new Error(`Expected entity value for ${fact.property.id}`)
+/** Show recorded statements and proposals together, omitting only empty sections. */
+export function reviewSections(statements: Statement[], actions: Action[]): StatementSection[] {
+  const changes = Map.groupBy(actions, (action) => action.after.property.id)
+  const context = Map.groupBy(statements, (statement) => statement.document.property.id)
+  const sections: StatementSection[] = []
+
+  for (const property of changes.keys()) {
+    if (!propertyTitles.has(property)) throw new Error(`Unexpected property ${property} in review`)
   }
-  return value.content
-}
-
-function getSectionTitle(propertyId: 'P39' | 'P19' | 'P27'): string {
-  switch (propertyId) {
-    case 'P39':
-      return 'Political Positions'
-    case 'P19':
-      return 'Birthplaces'
-    case 'P27':
-      return 'Citizenships'
+  for (const [property, title] of propertyTitles) {
+    if (!context.has(property) && !changes.has(property)) continue
+    const items = buildItems(context.get(property) ?? [], changes.get(property) ?? [])
+    if (property === 'P39') items.sort(compareByStartDate)
+    if (property === 'P569' || property === 'P570') items.sort(compareByDate)
+    sections.push({ property, title, items })
   }
-}
-
-export function groupStatementsIntoSections(
-  statements: Statement[],
-  actions: Action[],
-): StatementSection[] {
-  const result: StatementSection[] = []
-
-  // Partition into date items (per property) and entity-based items (per property)
-  const dateItems = new Map<string, StatementItem[]>()
-  const entityItems = new Map<string, StatementItem[]>()
-
-  for (const item of buildItems(statements, actions)) {
-    const propertyId = itemFact(item).property.id
-    if (propertyId === 'P569' || propertyId === 'P570') {
-      const bucket = dateItems.get(propertyId) ?? []
-      bucket.push(item)
-      dateItems.set(propertyId, bucket)
-    } else if (propertyId === 'P39' || propertyId === 'P19' || propertyId === 'P27') {
-      const bucket = entityItems.get(propertyId) ?? []
-      bucket.push(item)
-      entityItems.set(propertyId, bucket)
-    } else {
-      throw new Error(`Unexpected property ${propertyId} in review statements`)
-    }
-  }
-
-  // Date section: group by property (P569/P570), sort by precision then value
-  if (dateItems.size > 0) {
-    for (const bucket of dateItems.values()) {
-      bucket.sort(compareByDate)
-    }
-    result.push({
-      title: 'Dates',
-      sectionType: 'date',
-      groups: Array.from(dateItems.entries(), ([key, items]) => ({ key, items })),
-    })
-  }
-
-  // Entity-based sections in fixed order, grouped by entity QID,
-  // sorted within each group by start date and groups by earliest start date
-  const orderedPropertyIds = ['P39', 'P19', 'P27'] as const
-
-  for (const propertyId of orderedPropertyIds) {
-    const sectionItems = entityItems.get(propertyId)
-    if (!sectionItems) {
-      continue
-    }
-
-    const entityGroups = new Map<string, StatementItem[]>()
-    for (const item of sectionItems) {
-      const key = entityQidOf(item)
-      const bucket = entityGroups.get(key) ?? []
-      bucket.push(item)
-      entityGroups.set(key, bucket)
-    }
-
-    for (const bucket of entityGroups.values()) {
-      bucket.sort(compareByStartDate)
-    }
-
-    const groups = Array.from(entityGroups.entries(), ([key, items]) => ({ key, items })).sort(
-      (a, b) => compareByStartDate(a.items[0], b.items[0]),
-    )
-
-    result.push({ title: getSectionTitle(propertyId), sectionType: propertyId, groups })
-  }
-
-  return result
+  return sections
 }

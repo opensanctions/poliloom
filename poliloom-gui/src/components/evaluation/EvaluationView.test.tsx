@@ -346,7 +346,9 @@ describe('EvaluationView', () => {
         />,
       )
 
-      expect(screen.getByText('Dates')).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Positions' })).toBeInTheDocument()
+      expect(screen.getByText(/Mayor/)).toBeInTheDocument()
+      expect(screen.getByText('Start date: January 1, 2020')).toBeInTheDocument()
       expect(screen.getByText('Birth date')).toBeInTheDocument()
       expect(screen.getByText('January 1, 1980')).toBeInTheDocument()
     })
@@ -421,24 +423,26 @@ describe('EvaluationView', () => {
       render(<ControlledEvaluationView politician={politician} footer={() => <div>Footer</div>} />)
       const rows = screen.getAllByRole('listitem')
       expect(rows).toHaveLength(4)
-      expect(rows[0]).toHaveAccessibleName('On Wikidata 2006 – 2010')
+      expect(rows[0]).toHaveAccessibleName('On Wikidata Mayor (Q400) 2006 – 2010')
       expect(within(rows[0]).getByText('Proposed reference')).toBeInTheDocument()
       expect(within(rows[1]).queryByText('On Wikidata')).not.toBeInTheDocument()
       expect(
         within(rows[1]).getByRole('group', { name: /Proposed additional term/ }),
       ).toHaveTextContent('January 1, 2010 – December 31, 2013')
       expect(within(rows[1]).getByRole('button', { name: /Accept/ })).toHaveAccessibleDescription(
-        /Mayor.*Proposed additional term/,
+        /Proposed additional term Mayor/,
       )
-      expect(rows[2]).toHaveAccessibleName('On Wikidata Start date 2014 End date Not recorded')
+      expect(rows[2]).toHaveAccessibleName(
+        'On Wikidata Mayor (Q400) Start date 2014 End date Not recorded',
+      )
       expect(within(rows[2]).getByRole('button', { name: /Accept/ })).toHaveAccessibleDescription(
         /Mayor.*2014.*Proposed end date December 31, 2018/,
       )
-      expect(rows[3]).toHaveAccessibleName('On Wikidata Start date: January 1, 2020')
+      expect(rows[3]).toHaveAccessibleName('On Wikidata Mayor (Q400) Start date: January 1, 2020')
       expect(within(rows[3]).queryByRole('button')).not.toBeInTheDocument()
     })
 
-    it('renders entity group titles with the best label in the browser language', () => {
+    it('renders position labels in the browser language', () => {
       mockUseLabelLanguages.mockReturnValue(['sv'])
       render(
         <ControlledEvaluationView
@@ -474,17 +478,6 @@ describe('EvaluationView', () => {
         screen.getByRole('group', { name: 'Proposed change January 2, 1980' }),
       ).toBeInTheDocument()
       expect(screen.getByText('"born January 2"')).toBeInTheDocument()
-    })
-
-    it('renders position timeframes from statement qualifiers', () => {
-      render(
-        <ControlledEvaluationView
-          politician={politicianWithStatements}
-          footer={() => <div>Footer</div>}
-        />,
-      )
-
-      expect(screen.getByText('Start date: January 1, 2020')).toBeInTheDocument()
     })
   })
 

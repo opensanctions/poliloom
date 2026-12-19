@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildSubmission, groupProposals, groupStatementsIntoSections, itemFact } from './actions'
+import { buildSubmission, reviewSections } from './actions'
 import type {
   Action,
   RestReference,
@@ -153,25 +153,6 @@ describe('buildSubmission', () => {
   })
 })
 
-// --- Proposal grouping ---
-
-describe('groupProposals', () => {
-  it('groups actions by the supplied group key', () => {
-    const first = addAction('a1', 'P19', entityContent('Q300'), [], 'g1')
-    const second = addAction('a2', 'P19', entityContent('Q300'), [], 'g1')
-    const third = addAction('a3', 'P19', entityContent('Q300'), [], 'g2')
-
-    expect(groupProposals([first, second, third])).toEqual([[first, second], [third]])
-  })
-
-  it('does not infer groups from equal data', () => {
-    const first = addAction('a1', 'P19', entityContent('Q300'), [], 'g1')
-    const second = addAction('a2', 'P19', entityContent('Q300'), [], 'g2')
-
-    expect(groupProposals([first, second])).toEqual([[first], [second]])
-  })
-})
-
 // --- Statement grouping ---
 
 const birthDate = statement('row-1', 'P569', timeContent('+1990-05-15T00:00:00Z', 11), {
@@ -190,74 +171,70 @@ const mayor2020 = statement('row-4', 'P39', entityContent('Q100'), {
 const birthplace = statement('row-5', 'P19', entityContent('Q300'))
 const citizenship = statement('row-6', 'P27', entityContent('Q400'))
 
-describe('groupStatementsIntoSections', () => {
-  it('returns sections with correct titles', () => {
-    const sections = groupStatementsIntoSections(
+describe('reviewSections', () => {
+  it('shows all recorded and proposed properties in review order', () => {
+    const sections = reviewSections(
       [birthDate, governor2018, birthplace, citizenship],
-      [],
+      [
+        action('death', { after: deathDate.document }),
+        action('position', { after: mayor2020.document }),
+        action('birth'),
+      ],
     )
+    expect(sections.map((section) => section.title)).toEqual([
+      'Birth date',
+      'Death date',
+      'Positions',
+      'Birthplace',
+      'Citizenship',
+    ])
+    expect(sections[0].items.map((item) => item.statement)).toEqual([birthDate, null])
+    expect(sections[1].items.map((item) => item.statement)).toEqual([null])
+  })
 
-    expect(sections.map((s) => s.title)).toEqual([
-      'Dates',
-      'Political Positions',
-      'Birthplaces',
-      'Citizenships',
+  it('shows all recorded properties in the usual order when there are no proposals', () => {
+    const sections = reviewSections([mayor2020, deathDate, birthDate], [])
+    expect(sections.map((section) => section.title)).toEqual([
+      'Birth date',
+      'Death date',
+      'Positions',
     ])
   })
 
-  it('groups birth and death dates under the Dates section keyed by property', () => {
-    const sections = groupStatementsIntoSections([birthDate, deathDate], [])
-
-    expect(sections).toHaveLength(1)
-    expect(sections[0].sectionType).toBe('date')
-    expect(sections[0].groups.map((g) => g.key)).toEqual(['P569', 'P570'])
-  })
-
-  it('sorts dates by precision then value', () => {
+  it('sorts existing dates by precision then value, with unknown dates last', () => {
     const vague = statement('s7', 'P569', timeContent('+1990-00-00T00:00:00Z', 9))
-    const sections = groupStatementsIntoSections([vague, birthDate], [])
-
-    expect(sections[0].groups[0].items.map((i) => i.statement!.id)).toEqual(['row-1', 's7'])
+    const unknown = statement('s8', 'P569', { type: 'somevalue' })
+    const [section] = reviewSections([unknown, vague, birthDate], [action('new')])
+    expect(section.items.map((item) => item.statement)).toEqual([birthDate, vague, unknown, null])
   })
 
   it('keeps the existing birth date before a more precise proposed addition', () => {
     const year = statement('s7', 'P569', timeContent('+1990-00-00T00:00:00Z', 9))
     const addition = addAction('a1', 'P569', timeContent('+1990-05-15T00:00:00Z', 11))
-    const sections = groupStatementsIntoSections([year], [addition])
-    expect(sections[0].groups[0].items[0].statement).toBe(year)
+    const sections = reviewSections([year], [addition])
+    expect(sections[0].items[0].statement).toBe(year)
   })
 
-  it('sorts statements without a date value last', () => {
-    const unknown = statement('s8', 'P569', { type: 'somevalue' })
-    const sections = groupStatementsIntoSections([unknown, birthDate], [])
-
-    expect(sections[0].groups[0].items.map((i) => i.statement!.id)).toEqual(['row-1', 's8'])
-  })
-
-  it('groups positions by entity QID', () => {
-    const sections = groupStatementsIntoSections([governor2018, governor2022, mayor2020], [])
-
-    expect(sections).toHaveLength(1)
-    expect(sections[0].groups.map((g) => g.key)).toEqual(['Q200', 'Q100'])
-  })
-
-  it('sorts statements within a group by start date', () => {
-    const sections = groupStatementsIntoSections([governor2022, governor2018], [])
-
-    expect(sections[0].groups[0].items.map((i) => i.statement!.id)).toEqual(['row-3', 'row-3b'])
-  })
-
-  it('sorts groups by their earliest start date', () => {
-    const sections = groupStatementsIntoSections([mayor2020, governor2018], [])
-
-    expect(sections[0].groups.map((g) => g.key)).toEqual(['Q200', 'Q100'])
-  })
-
-  it('sorts statements without a timeframe last', () => {
+  it('interleaves all positions and proposals by start date, regardless of item, with undated terms last', () => {
     const timeless = statement('s9', 'P39', entityContent('Q200'))
-    const sections = groupStatementsIntoSections([timeless, governor2018], [])
-
-    expect(sections[0].groups[0].items.map((i) => i.statement!.id)).toEqual(['row-3', 's9'])
+    const overlapping = addAction(
+      'new',
+      'P39',
+      entityContent('Q500'),
+      mayor2020.document.qualifiers,
+    )
+    const [section] = reviewSections(
+      [timeless, governor2022, mayor2020, governor2018],
+      [overlapping],
+    )
+    expect(section.items.map((item) => item.statement)).toEqual([
+      governor2018,
+      mayor2020,
+      null,
+      governor2022,
+      timeless,
+    ])
+    expect(section.items[2].proposals).toEqual([[overlapping]])
   })
 
   it('attaches edit actions to the cached statement matched by document id', () => {
@@ -267,32 +244,21 @@ describe('groupStatementsIntoSections', () => {
       fact('P569', timeContent('+1990-05-15T00:00:00Z', 11)),
       fact('P569', timeContent('+1990-05-16T00:00:00Z', 11)),
     )
-    const sections = groupStatementsIntoSections([birthDate, mayor2020], [valueRefinement])
+    const sections = reviewSections([birthDate, mayor2020], [valueRefinement])
 
-    const dates = sections[0].groups[0].items[0]
+    const dates = sections[0].items[0]
     expect(dates.statement).toBe(birthDate)
     expect(dates.proposals).toEqual([[valueRefinement]])
   })
 
-  it('places add actions as standalone items in their section', () => {
-    const created = addAction('a1', 'P39', entityContent('Q500'), [
-      startTimeQualifier('+2024-01-01T00:00:00Z'),
-    ])
-    const sections = groupStatementsIntoSections([governor2018], [created])
-
-    expect(sections[0].groups.map((g) => g.key)).toEqual(['Q200', 'Q500'])
-    const standalone = sections[0].groups.find((g) => g.key === 'Q500')!
-    expect(standalone.items).toEqual([{ statement: null, proposals: [[created]] }])
-  })
-
-  it('places equivalent additions in the same standalone item', () => {
+  it('combines additions by server group key, not by matching values', () => {
     const first = addAction('a1', 'P39', entityContent('Q500'), [], 'g1')
     const second = addAction('a2', 'P39', entityContent('Q500'), [], 'g1')
     const differentGroup = addAction('a3', 'P39', entityContent('Q500'), [], 'g2')
 
-    const sections = groupStatementsIntoSections([], [first, second, differentGroup])
+    const sections = reviewSections([], [first, second, differentGroup])
 
-    expect(sections[0].groups[0].items).toEqual([
+    expect(sections[0].items).toEqual([
       { statement: null, proposals: [[first, second]] },
       { statement: null, proposals: [[differentGroup]] },
     ])
@@ -302,11 +268,12 @@ describe('groupStatementsIntoSections', () => {
     const created = addAction('a1', 'P39', entityContent('Q200'), [
       startTimeQualifier('+2000-01-01T00:00:00Z'),
     ])
-    const sections = groupStatementsIntoSections([governor2018], [created])
+    const sections = reviewSections([governor2018], [created])
 
-    expect(sections[0].groups[0].items.map((i) => i.statement?.id ?? i.proposals[0][0].id)).toEqual(
-      ['a1', 'row-3'],
-    )
+    expect(sections[0].items.map((i) => i.statement?.id ?? i.proposals[0][0].id)).toEqual([
+      'a1',
+      'row-3',
+    ])
   })
 
   it('keeps a stable target when its cached statement is missing', () => {
@@ -316,27 +283,16 @@ describe('groupStatementsIntoSections', () => {
       fact('P569', timeContent('+1990-05-15T00:00:00Z', 11)),
       fact('P569', timeContent('+1990-05-16T00:00:00Z', 11)),
     )
-    const sections = groupStatementsIntoSections([], [orphan])
+    const sections = reviewSections([], [orphan])
 
     expect(orphan.target_wikidata_statement_id).toBe('Q1$gone')
-    expect(sections[0].groups[0].items).toEqual([{ statement: null, proposals: [[orphan]] }])
-    expect(itemFact(sections[0].groups[0].items[0])).toEqual(orphan.after)
+    expect(sections[0].items).toEqual([{ statement: null, proposals: [[orphan]] }])
   })
 
-  it('throws for statements with unexpected properties', () => {
-    const occupation = statement('s1', 'P106', entityContent('Q82955'))
-
-    expect(() => groupStatementsIntoSections([occupation], [])).toThrow(/P106/)
-  })
-
-  it('omits empty sections', () => {
-    const sections = groupStatementsIntoSections([birthDate], [])
-
-    expect(sections.map((s) => s.title)).toEqual(['Dates'])
-  })
-
-  it('returns an empty array for no statements and no actions', () => {
-    expect(groupStatementsIntoSections([], [])).toEqual([])
+  it('does not silently hide unsupported proposals', () => {
+    expect(() => reviewSections([], [addAction('a1', 'P106', entityContent('Q82955'))])).toThrow(
+      /P106/,
+    )
   })
 
   it('sorts a reference-only proposal by its cached statement context', () => {
@@ -349,9 +305,9 @@ describe('groupStatementsIntoSections', () => {
         { parts: [{ property: { id: 'P854' }, value: entityContent('https://x') }] },
       ],
     })
-    const sections = groupStatementsIntoSections([birthDate], [reference])
+    const sections = reviewSections([birthDate], [reference])
 
-    expect(sections[0].groups[0].items[0].statement).toBe(birthDate)
-    expect(itemFact(sections[0].groups[0].items[0]).value).toEqual(birthDate.document.value)
+    expect(sections[0].items[0].statement).toBe(birthDate)
+    expect(sections[0].items[0].proposals).toEqual([[reference]])
   })
 })
