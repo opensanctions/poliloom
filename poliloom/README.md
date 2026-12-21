@@ -17,11 +17,19 @@ predates v0.2.7, run `alembic upgrade head` using the
 before upgrading further. That version contains the historical
 data migrations. Do not use `alembic stamp` to skip them.
 
-**Existing MHTML archives:** Use [v0.3.2](https://github.com/opensanctions/poliloom/tree/v0.3.2/poliloom)
-to run `alembic upgrade head` and then `python -m poliloom.migrate_archives`
-with `POLILOOM_ARCHIVE_ROOT` pointing at the existing archive. Stop writers and
-finish the backfill before upgrading further. This release drops the old archive
-key. Fresh installations can upgrade directly.
+**Existing MHTML archives:** Keep `POLILOOM_ARCHIVE_ROOT` unchanged. The upgrade
+links existing `YYYY/MM/DD/<url_hash>.html` files by UTC fetch date so they remain
+available during conversion. It does not check storage. Verify those files exist
+before upgrading. Stop old writers and any backfill during deployment.
+
+To finish conversion after upgrading, run `python -m poliloom.migrate_archives`
+from [v0.3.2](https://github.com/opensanctions/poliloom/tree/v0.3.2/poliloom)
+against the same database and archive root, **not** its Alembic migrations.
+`--before YYYY-MM-DD` selects captures strictly before midnight UTC on that
+date. If old writers captured pages on the cutover day, include those too:
+start the converter without a cutoff while writers are still stopped. It selects
+pending sources once at startup, skips completed snapshots and replaces each
+HTML path when its snapshot is ready. Keep the originals until verified.
 
 Revision `872f0b5acdb1` replaces politician UUIDs with Wikidata QIDs. Plan a
 maintenance window: it rewrites the subject tables and indexes and recalculates
