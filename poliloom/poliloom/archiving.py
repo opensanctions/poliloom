@@ -10,6 +10,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from . import USER_AGENT
 from .agent_context import entity_context, prompt_languages
 from .evidence import extract_evidence
 from .models import (
@@ -115,7 +116,9 @@ async def extract_source(db: Session, source: Source, politician: Politician) ->
     """Archive and store passages. Sources with new evidence await the editor."""
     try:
         storage = archive_storage()
-        pravda = Pravda(os.environ["PLAYWRIGHT_WS_ENDPOINT"], storage)
+        pravda = Pravda(
+            os.environ["PLAYWRIGHT_WS_ENDPOINT"], storage, user_agent=USER_AGENT
+        )
         url = source.url
         db.commit()  # Release the connection during capture.
         snapshot = await pravda.capture(url)

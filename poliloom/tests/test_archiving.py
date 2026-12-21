@@ -9,6 +9,7 @@ from pydantic_ai import ModelAPIError, ModelResponse, TextPart
 from pydantic_ai.messages import UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 
+from poliloom import USER_AGENT
 from poliloom.archiving import extract_source
 from poliloom.evidence import evidence_agent
 from poliloom.models import (
@@ -47,6 +48,18 @@ class TestExtractSource:
         snapshot = await captured_page(source.url, html)
         with patch("poliloom.archiving.Pravda.capture", return_value=snapshot):
             await extract_source(db_session, source, sample_politician)
+
+    async def test_identifies_poliloom_to_wikimedia(
+        self, db_session, source, sample_politician
+    ):
+        with patch("poliloom.archiving.Pravda", autospec=True) as client:
+            client.return_value.capture.return_value = await captured_page(
+                source.url, "<p>Biography</p>"
+            )
+            await extract_source(db_session, source, sample_politician)
+
+        assert client.call_args.kwargs["user_agent"] == USER_AGENT
+        client.return_value.capture.assert_awaited_once_with(source.url)
 
     async def test_stores_verified_passages_without_actions(
         self, db_session, source, sample_politician

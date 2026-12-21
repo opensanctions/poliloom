@@ -22,7 +22,7 @@ dependencies = [
     "meilisearch>=0.33.0",
     "httpx2>=2.12.0",
     "pydantic-ai-slim[openai]>=2.81.0,<3",
-    "opensanctions-pravda[unmhtml]>=0.14.1,<0.15",
+    "opensanctions-pravda[unmhtml]>=0.15.0,<0.16",
 ]
 
 [project.urls]

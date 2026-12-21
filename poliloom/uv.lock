@@ -1788,16 +1788,16 @@ wheels = [
 
 [[package]]
 name = "opensanctions-pravda"
-version = "0.14.1"
+version = "0.15.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fsspec", extra = ["gcs"] },
     { name = "justhtml" },
     { name = "playwright" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/91/99/649305760f4364ab16943cebcfc2055f79ea94e9ab1dd389096b4bf50e19/opensanctions_pravda-0.14.1.tar.gz", hash = "sha256:6ac3c4989dcd0563df8339d558d319a7a0f6270f5c5eab97dcc98959d2536e99", size = 13789, upload-time = "2026-12-19T23:06:36.998Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/81/17/dbc0672bec845c1feda5ec76b3ff4b7e0cb32d68259d707ab8cc1251b66f/opensanctions_pravda-0.15.0.tar.gz", hash = "sha256:3621b522c518572672f2909eeaba66b0f73b69b8e82fc3ba2d7b169074cccd9d", size = 13956, upload-time = "2026-12-21T17:23:53.666Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7b/75/b6958f99b0f85089da24bef09e3b8a1017f8dbe2e9566c58f916e21d128d/opensanctions_pravda-0.14.1-py3-none-any.whl", hash = "sha256:43288ea1cb2f98b649dea05de937c989b3ecb980d01c32427b4ea86f1d695067", size = 16644, upload-time = "2026-12-19T23:06:35.727Z" },
+    { url = "https://files.pythonhosted.org/packages/ac/c4/4b41635c3c667a0fb6b221c8282b7ed909812b1aaf8735895126ee6d99af/opensanctions_pravda-0.15.0-py3-none-any.whl", hash = "sha256:9f00dbb11fc9c310d9b043d5ec01310decb95752c8deff4d584ce33cc92b6212", size = 16827, upload-time = "2026-12-21T17:23:52.46Z" },
 ]
 
 [package.optional-dependencies]
@@ -1956,7 +1956,7 @@ requires-dist = [
     { name = "httpx2", specifier = ">=2.12.0" },
     { name = "indexed-bzip2", specifier = ">=1.5.0" },
     { name = "meilisearch", specifier = ">=0.33.0" },
-    { name = "opensanctions-pravda", extras = ["unmhtml"], specifier = ">=0.14.1,<0.15" },
+    { name = "opensanctions-pravda", extras = ["unmhtml"], specifier = ">=0.15.0,<0.16" },
     { name = "orjson", specifier = ">=3.11.3" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.1.0" },
     { name = "pydantic", specifier = ">=2.0.0" },
