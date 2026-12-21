@@ -9,7 +9,6 @@ from pydantic_ai.messages import UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 from sqlalchemy import select
 
-from poliloom.archiving import FetchedPage
 from poliloom.editor import editor_agent
 from poliloom.enrichment import enrich_politician, store_actions
 from poliloom.evidence import evidence_agent
@@ -17,7 +16,7 @@ from poliloom.models import Action, Passage, Source, SourceStatus, Statement
 from poliloom.proposals import action_group_key, action_key
 from poliloom.scheduling import process_sources
 
-from .conftest import structured_responses
+from .conftest import captured_page, structured_responses
 from .test_actions import date_fact
 
 
@@ -135,7 +134,6 @@ async def test_batch_uses_all_passages_and_commits_actions_only_after_editor_suc
     ids = [s.id for s in sources]
     failed_id = failed.id
     monkeypatch.setattr("poliloom.scheduling.get_engine", db_session.connection)
-    monkeypatch.setenv("POLILOOM_ARCHIVE_ROOT", str(tmp_path))
     monkeypatch.setenv("POLILOOM_SESSIONS_ROOT", str(tmp_path / "sessions"))
     prompts = []
 
@@ -157,10 +155,10 @@ async def test_batch_uses_all_passages_and_commits_actions_only_after_editor_suc
     async def fetch(url):
         if url.endswith("/failed"):
             raise RuntimeError("failed to capture")
-        return FetchedPage("", "<p>Born 1962</p>")
+        return await captured_page(url, "<p>Born 1962</p>")
 
     with (
-        patch("poliloom.archiving.fetch_page", fetch),
+        patch("poliloom.archiving.Pravda.capture", side_effect=fetch),
         evidence_agent.override(
             model=structured_responses({"quotations": ["Born 1962"]})
         ),

@@ -14,11 +14,14 @@ The Python backend for PoliLoom — processes Wikidata dumps, extracts politicia
 **Upgrading an existing database?** Back up PostgreSQL first. If your database
 predates v0.2.7, run `alembic upgrade head` using the
 [v0.2.7 release](https://github.com/opensanctions/poliloom/tree/v0.2.7/poliloom)
-before upgrading with the current release. That version contains the historical
+before upgrading further. That version contains the historical
 data migrations. Do not use `alembic stamp` to skip them.
 
-Fresh installations and databases already at v0.2.7 (`2210003f3103`) or later
-can upgrade directly.
+**Existing MHTML archives:** Use [v0.3.2](https://github.com/opensanctions/poliloom/tree/v0.3.2/poliloom)
+to run `alembic upgrade head` and then `python -m poliloom.migrate_archives`
+with `POLILOOM_ARCHIVE_ROOT` pointing at the existing archive. Stop writers and
+finish the backfill before upgrading further. This release drops the old archive
+key. Fresh installations can upgrade directly.
 
 Revision `872f0b5acdb1` replaces politician UUIDs with Wikidata QIDs. Plan a
 maintenance window: it rewrites the subject tables and indexes and recalculates

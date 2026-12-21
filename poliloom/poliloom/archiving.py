@@ -2,20 +2,14 @@
 
 import logging
 import os
-from dataclasses import dataclass
-from datetime import UTC, datetime
 
-import fsspec
 from bs4 import BeautifulSoup
-from playwright.async_api import Error as PlaywrightError
-from playwright.async_api import async_playwright
+from pravda import InfrastructureError, Pravda, Storage
 from pydantic_ai import AgentRunError
 from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
-from unmhtml import load_mhtml, to_standalone_html
 
-from . import USER_AGENT
 from .agent_context import entity_context, prompt_languages
 from .evidence import extract_evidence
 from .models import (
@@ -29,159 +23,16 @@ from .models import (
 
 logger = logging.getLogger(__name__)
 
-# Page fetch timeout in milliseconds (60 seconds)
-PAGE_FETCH_TIMEOUT_MS = 60000
+
+def archive_storage() -> Storage:
+    return Storage.from_url(os.getenv("POLILOOM_ARCHIVE_ROOT", "./archives"))
 
 
-class PageFetchError(Exception):
-    """Error fetching a web page."""
-
-    def __init__(self, message: str, http_status_code: int | None = None):
-        super().__init__(message)
-        self.http_status_code = http_status_code
-
-
-@dataclass
-class FetchedPage:
-    """Result of fetching a web page."""
-
-    mhtml: str
-    html: str | None
-
-
-def convert_mhtml_to_html(mhtml_content: str | None) -> str | None:
-    """Convert MHTML content to HTML, returning None on failure."""
-    if not mhtml_content:
-        return None
-
-    try:
-        return to_standalone_html(load_mhtml(mhtml_content))
-    except (ValueError, LookupError) as e:
-        logger.warning(f"Failed to convert MHTML to HTML: {e}")
-        return None
-
-
-async def fetch_page(url: str) -> FetchedPage:
-    """Keep navigation failures distinct from faults in the browser service."""
-    async with (
-        async_playwright() as p,
-        await p.chromium.connect(os.environ["PLAYWRIGHT_WS_ENDPOINT"]) as browser,
-    ):
-        context = await browser.new_context(user_agent=USER_AGENT)
-        page = await context.new_page()
-        try:
-            response = await page.goto(
-                url, wait_until="load", timeout=PAGE_FETCH_TIMEOUT_MS
-            )
-        except PlaywrightError as exc:
-            if not browser.is_connected():
-                raise
-            raise PageFetchError(str(exc)) from exc
-
-        if response is None:
-            raise PageFetchError(f"No response received: {url}")
-        if not response.ok:
-            raise PageFetchError(f"HTTP {response.status}: {url}", response.status)
-
-        cdp_session = await context.new_cdp_session(page)
-        snapshot = await cdp_session.send("Page.captureSnapshot", {"format": "mhtml"})
-        mhtml = snapshot["data"]
-        return FetchedPage(mhtml=mhtml, html=convert_mhtml_to_html(mhtml))
-
-
-# --- Archived content storage ---
-
-
-def read_archived_content(path_root: str, extension: str) -> str:
-    """Read content for a source.
-
-    Args:
-        path_root: The path root (timestamp/url_hash) from Source.path_root
-        extension: File extension (e.g., 'md', 'html', 'mhtml')
-
-    Returns:
-        The file content as a string
-
-    Raises:
-        FileNotFoundError: If the file doesn't exist
-    """
-    archive_root = os.getenv("POLILOOM_ARCHIVE_ROOT", "./archives")
-
-    file_path = os.path.join(archive_root, f"{path_root}.{extension}")
-
-    with fsspec.open(file_path, "rt", encoding="utf-8") as f:
-        return f.read()
-
-
-def save_archived_content(
-    path_root: str,
-    extension: str,
-    content: str,
-) -> str:
-    """Save content for a source.
-
-    Args:
-        path_root: The path root (timestamp/url_hash) from Source.path_root
-        extension: File extension (e.g., 'md', 'html', 'mhtml')
-        content: The content to save
-
-    Returns:
-        The path where the file was saved
-    """
-    archive_root = os.getenv("POLILOOM_ARCHIVE_ROOT", "./archives")
-
-    file_path = os.path.join(archive_root, f"{path_root}.{extension}")
-
-    with fsspec.open(file_path, "wt", encoding="utf-8") as f:
-        f.write(content)
-
-    return file_path
-
-
-# --- Source processing ---
-
-
-def extract_permanent_url(html_content: str) -> str | None:
-    """Extract Wikipedia permanent URL with oldid from HTML content.
-
-    Uses the Wikipedia sidebar's permanent link element (id="t-permalink") to extract
-    the canonical permanent URL. This handles redirects correctly since the permanent
-    link always points to the actual page revision being viewed.
-
-    Args:
-        html_content: The HTML content to search
-
-    Returns:
-        The permanent URL with oldid (e.g., "https://en.wikipedia.org/w/index.php?title=Page&oldid=123456789"),
-        or None if not found
-    """
-    try:
-        soup = BeautifulSoup(html_content, "html.parser")
-        permalink_element = soup.find(id="t-permalink")
-
-        if not permalink_element:
-            logger.debug("No t-permalink element found in HTML")
-            return None
-
-        anchor = permalink_element.find("a")
-        if not anchor or not anchor.get("href"):
-            logger.debug("No anchor with href found in t-permalink element")
-            return None
-
-        permanent_url = anchor["href"]
-        logger.debug(f"Found permanent URL via t-permalink: {permanent_url}")
-        return permanent_url
-
-    except (KeyError, TypeError, ValueError) as e:
-        logger.warning(f"Error extracting permanent URL: {e}")
-        return None
-
-
-def _detect_source_language(source: Source, html: str, db: Session) -> None:
+def _detect_source_language(
+    source: Source, document: BeautifulSoup, db: Session
+) -> None:
     """Link a non-Wikipedia source to the language declared by its HTML."""
-    soup = BeautifulSoup(html, "html.parser")
-    html_element = soup.find("html")
-    lang = html_element.get("lang") if html_element else None
+    lang = document.html.get("lang") if document.html else None
     if not isinstance(lang, str) or not lang.strip():
         logger.debug("No HTML language found for source %s", source.id)
         return
@@ -223,73 +74,70 @@ def _detect_source_language(source: Source, html: str, db: Session) -> None:
     )
 
 
+async def _extract_passages(
+    db: Session, source: Source, politician: Politician, html: bytes
+) -> None:
+    document = BeautifulSoup(html.decode(), "html.parser")
+    if source.wikipedia_project_id:
+        # The revision link points at the actual article even after a redirect.
+        link = document.select_one("#t-permalink a[href]")
+        source.permanent_url = link["href"] if link else None
+        source.link_languages_from_project(db)
+    else:
+        _detect_source_language(source, document, db)
+
+    content = " ".join(document.get_text(" ").split())
+    if not content:
+        source.status = SourceStatus.INVALID_CONTENT
+        return
+
+    source_id = source.id
+    wikidata_id = politician.wikidata_id
+    languages = prompt_languages(db, {source_id})
+    entities = entity_context(db, {wikidata_id}, languages)
+    # Keep the review document even if the extractor fails.
+    db.commit()
+    quotations = await extract_evidence(content, wikidata_id, entities)
+    if not quotations:
+        source.status = SourceStatus.DONE
+        return
+
+    db.execute(
+        insert(Passage).on_conflict_do_nothing(),
+        [
+            {"subject_id": wikidata_id, "source_id": source_id, "quotation": quote}
+            for quote in quotations
+        ],
+    )
+
+
 async def extract_source(db: Session, source: Source, politician: Politician) -> None:
     """Archive and store passages. Sources with new evidence await the editor."""
     try:
-        # Fetch & archive
-        fetched = await fetch_page(source.url)
-        now = datetime.now(UTC)
-
-        if source.wikipedia_project_id and fetched.html:
-            permanent_url = extract_permanent_url(fetched.html)
-            if permanent_url:
-                logger.info(f"Extracted permanent URL: {permanent_url}")
-                source.permanent_url = permanent_url
-
-        source.url_hash = Source._generate_url_hash(source.url)
-        source.fetch_timestamp = now
-        db.flush()
-
-        if source.wikipedia_project_id:
-            source.link_languages_from_project(db)
-        elif fetched.html:
-            _detect_source_language(source, fetched.html, db)
-        db.flush()
-
-        if fetched.mhtml:
-            path = save_archived_content(source.path_root, "mhtml", fetched.mhtml)
-            logger.info(f"Saved MHTML archive: {path}")
-        if fetched.html:
-            path = save_archived_content(source.path_root, "html", fetched.html)
-            logger.info(f"Saved HTML: {path}")
-        # Release the database connection while waiting for the extractor.
-        source_id = source.id
-        path_root = source.path_root
-        wikidata_id = politician.wikidata_id
-        languages = prompt_languages(db, {source_id})
-        entities = entity_context(db, {wikidata_id}, languages)
-        db.commit()
-
-        html = read_archived_content(path_root, "html") if fetched.html else None
-        content = (
-            " ".join(BeautifulSoup(html, "html.parser").get_text(" ").split())
-            if html
-            else ""
-        )
-        if not content:
+        storage = archive_storage()
+        pravda = Pravda(os.environ["PLAYWRIGHT_WS_ENDPOINT"], storage)
+        url = source.url
+        db.commit()  # Release the connection during capture.
+        snapshot = await pravda.capture(url)
+        source.record_snapshot(snapshot)
+        if (
+            snapshot.error
+            or snapshot.http_status is None
+            or not 200 <= snapshot.http_status < 300
+        ):
+            source.status = SourceStatus.FETCH_ERROR
+        elif snapshot.rendered_html is None:
             source.status = SourceStatus.INVALID_CONTENT
-        elif quotations := await extract_evidence(content, wikidata_id, entities):
-            db.execute(
-                insert(Passage).on_conflict_do_nothing(),
-                [
-                    {
-                        "subject_id": wikidata_id,
-                        "source_id": source_id,
-                        "quotation": q,
-                    }
-                    for q in quotations
-                ],
-            )
         else:
-            source.status = SourceStatus.DONE
-    except PageFetchError as exc:
-        logger.warning("Fetch error for source %s: %s", source.id, exc)
-        source.status = SourceStatus.FETCH_ERROR
-        source.http_status_code = exc.http_status_code
+            db.commit()  # Retain the snapshot independently of HTML derivation.
+            path = await snapshot.derive_standalone_html(storage)
+            html = await storage.read_artifact(path)
+            source.standalone_html = path
+            await _extract_passages(db, source, politician, html)
     except Exception as exc:
         db.rollback()
         logger.exception("Processing failed for source %s", source.id)
-        if isinstance(exc, PlaywrightError):
+        if isinstance(exc, InfrastructureError):
             source.status = SourceStatus.BROWSER_ERROR
         elif isinstance(exc, AgentRunError):
             source.status = SourceStatus.ENRICHMENT_ERROR

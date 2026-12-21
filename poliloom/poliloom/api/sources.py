@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 
-from ..archiving import read_archived_content
+from ..archiving import archive_storage
 from ..database import get_db_session
 from ..models import Source
 from .auth import User, get_current_user
@@ -30,13 +30,15 @@ async def get_source_html(
         )
 
     source = db.get(Source, source_uuid)
-    if not source:
+    if not source or not source.standalone_html:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Source not found"
         )
 
     try:
-        content = read_archived_content(source.path_root, "html")
-        return HTMLResponse(content=content, media_type="text/html")
-    except FileNotFoundError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+        content = await archive_storage().read_artifact(source.standalone_html)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Source not found"
+        ) from exc
+    return HTMLResponse(content=content, headers={"Content-Security-Policy": "sandbox"})

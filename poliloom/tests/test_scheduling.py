@@ -6,7 +6,6 @@ import pytest
 from pydantic_ai import ModelAPIError
 from sqlalchemy import delete, event
 
-from poliloom.archiving import FetchedPage, PageFetchError
 from poliloom.models import Action, ActionSkip, Politician, Source, SourceStatus
 from poliloom.scheduling import (
     enrich_until_serveable,
@@ -14,7 +13,7 @@ from poliloom.scheduling import (
     schedule_enrichment,
 )
 
-from .conftest import create_with_entity, make_terms
+from .conftest import captured_page, create_with_entity, make_terms
 from .test_actions import date_fact
 
 
@@ -152,29 +151,27 @@ class TestEnrichUntilServeable:
 
     @pytest.mark.parametrize("stage", ["fetch", "extract", "edit"])
     async def test_interruption_stops_before_another_batch_and_allows_retry(
-        self, db_session, monkeypatch, tmp_path, sample_wikipedia_link, stage
+        self, db_session, monkeypatch, sample_wikipedia_link, stage
     ):
         monkeypatch.setattr("poliloom.scheduling.get_engine", db_session.connection)
-        monkeypatch.setenv("POLILOOM_ARCHIVE_ROOT", str(tmp_path))
         failure = ModelAPIError("test", "provider unavailable")
         with (
             patch(
-                "poliloom.archiving.fetch_page",
-                return_value=FetchedPage("", "Born 1962"),
+                "poliloom.archiving.Pravda.capture",
+                return_value=await captured_page(
+                    sample_wikipedia_link.url,
+                    "Born 1962",
+                    status=429 if stage == "fetch" else 200,
+                ),
             ) as fetch,
             patch(
                 "poliloom.archiving.extract_evidence", return_value=["Born 1962"]
             ) as extract,
             patch("poliloom.enrichment.edit", return_value=[]) as edit,
         ):
-            if stage == "fetch":
-                fetch.side_effect = [
-                    PageFetchError("HTTP 429", 429),
-                    FetchedPage("", "ok"),
-                ]
-            elif stage == "extract":
+            if stage == "extract":
                 extract.side_effect = [failure, []]
-            else:
+            elif stage == "edit":
                 edit.side_effect = [failure, []]
             initial = (
                 schedule_enrichment(db_session, ["Q1860"]) if stage == "edit" else None
@@ -204,7 +201,8 @@ class TestEnrichUntilServeable:
         db_session.flush()
         monkeypatch.setattr("poliloom.scheduling.get_engine", db_session.connection)
         with patch(
-            "poliloom.archiving.fetch_page", side_effect=PageFetchError("HTTP 404", 404)
+            "poliloom.archiving.Pravda.capture",
+            return_value=await captured_page(sample_wikipedia_link.url, status=404),
         ) as fetch:
             await enrich_until_serveable("user", ["Q1860"])
         assert fetch.await_count == 2

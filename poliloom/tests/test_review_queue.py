@@ -80,7 +80,6 @@ class TestReviewQueue:
     ):
         source = create_source(
             url="https://en.example/test",
-            url_hash="english",
             languages=[sample_language],
         )
         create_action(sample_politician, sources=[source])
@@ -139,12 +138,10 @@ class TestReviewQueue:
     ):
         english = create_source(
             url="https://en.example/claim",
-            url_hash="claim-en",
             languages=[sample_language],
         )
         german = create_source(
             url="https://de.example/claim",
-            url_hash="claim-de",
             languages=[sample_german_language],
         )
         create_action(sample_politician, sources=[english])

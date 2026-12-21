@@ -12,7 +12,6 @@ export type SourceStatus =
 export interface SourceResponse {
   id: string
   url: string
-  url_hash: string | null
   fetch_timestamp: string | null
   status: SourceStatus
   http_status_code?: number | null

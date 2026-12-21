@@ -2,6 +2,13 @@
 
 from unittest.mock import patch
 
+import pytest
+
+from poliloom.archiving import extract_source
+from poliloom.models import Source
+
+from ..conftest import captured_page
+
 
 class TestSourcesAPI:
     """Test source API endpoints with transaction-based tests."""
@@ -29,35 +36,34 @@ class TestSourcesAPI:
         assert response.status_code == 404
         assert "Source not found" in response.json()["detail"]
 
-    def test_file_not_found_returns_404(self, client, mock_auth, sample_source):
-        """Test that missing files return 404 even when database record exists."""
-        # Mock the archival service's read method to raise FileNotFoundError
-        with patch(
-            "poliloom.api.sources.read_archived_content",
-            side_effect=FileNotFoundError("File not found"),
-        ):
-            response = client.get(
-                f"/sources/{sample_source.id}.html", headers=mock_auth
-            )
-            assert response.status_code == 404
-            assert "File not found" in response.json()["detail"]
+    @pytest.mark.parametrize("path", [None, "example.org/missing.html"])
+    def test_missing_archive_returns_404(self, client, mock_auth, sample_source, path):
+        sample_source.standalone_html = path
+        response = client.get(f"/sources/{sample_source.id}.html", headers=mock_auth)
+        assert response.status_code == 404
 
-    def test_html_endpoint_returns_html_content(self, client, mock_auth, sample_source):
-        """Test that .html endpoint returns HTML content with correct content type."""
+    async def test_changed_page_keeps_both_review_documents(
+        self, db_session, sample_politician, client, mock_auth
+    ):
+        url = "https://example.com/official"
+        sources = []
+        for name in ("First", "Second"):
+            source = Source(url=url)
+            db_session.add(source)
+            snapshot = await captured_page(url, f"<p>{name}</p><script>hidden</script>")
+            with (
+                patch("poliloom.archiving.Pravda.capture", return_value=snapshot),
+                patch(
+                    "poliloom.archiving.extract_evidence", return_value=[]
+                ) as extract,
+            ):
+                await extract_source(db_session, source, sample_politician)
+            assert extract.await_args.args[0] == name
+            sources.append((source.id, name))
 
-        # Mock the archival service's read method to return HTML
-        def mock_read_content(path_root, extension):
-            if extension == "html":
-                return "<h1>Test HTML</h1>"
-            raise FileNotFoundError()
-
-        with patch(
-            "poliloom.api.sources.read_archived_content",
-            side_effect=mock_read_content,
-        ):
-            response = client.get(
-                f"/sources/{sample_source.id}.html", headers=mock_auth
-            )
+        for source_id, name in sources:
+            response = client.get(f"/sources/{source_id}.html", headers=mock_auth)
             assert response.status_code == 200
             assert response.headers["content-type"] == "text/html; charset=utf-8"
-            assert response.text == "<h1>Test HTML</h1>"
+            assert f"<p>{name}</p>" in response.text
+            assert "<script>" not in response.text

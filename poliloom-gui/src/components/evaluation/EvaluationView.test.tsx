@@ -163,7 +163,6 @@ function referenceAction(
 const source1: SourceResponse = {
   id: 'archived-1',
   url: 'https://en.wikipedia.org/wiki/Test',
-  url_hash: 'abc',
   fetch_timestamp: '2024-01-01T00:00:00Z',
   status: 'done',
   language_qids: [],
@@ -172,7 +171,6 @@ const source1: SourceResponse = {
 const source2: SourceResponse = {
   id: 'archived-2',
   url: 'https://gov.example.com/official',
-  url_hash: 'def',
   fetch_timestamp: '2024-02-01T00:00:00Z',
   status: 'done',
   language_qids: [],
@@ -181,7 +179,6 @@ const source2: SourceResponse = {
 const source3: SourceResponse = {
   id: 'archived-3',
   url: 'https://news.example.com/bio',
-  url_hash: 'ghi',
   fetch_timestamp: '2024-03-01T00:00:00Z',
   status: 'done',
   language_qids: [],
@@ -725,7 +722,6 @@ describe('findInitialSelection', () => {
   const enSource: SourceResponse = {
     id: 'src-en',
     url: 'https://en.example.com',
-    url_hash: 'h1',
     fetch_timestamp: '2024-01-01T00:00:00Z',
     status: 'done',
     language_qids: ['Q1860'],
@@ -733,7 +729,6 @@ describe('findInitialSelection', () => {
   const frSource: SourceResponse = {
     id: 'src-fr',
     url: 'https://fr.example.com',
-    url_hash: 'h2',
     fetch_timestamp: '2024-01-01T00:00:00Z',
     status: 'done',
     language_qids: ['Q150'],
@@ -807,7 +802,6 @@ describe('findSelectionForSource', () => {
   const src: SourceResponse = {
     id: 'src-1',
     url: 'https://example.com',
-    url_hash: 'h',
     fetch_timestamp: '2024-01-01T00:00:00Z',
     status: 'done',
     language_qids: [],
@@ -815,7 +809,6 @@ describe('findSelectionForSource', () => {
   const otherSrc: SourceResponse = {
     id: 'src-2',
     url: 'https://other.com',
-    url_hash: 'h2',
     fetch_timestamp: '2024-01-01T00:00:00Z',
     status: 'done',
     language_qids: [],

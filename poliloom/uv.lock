@@ -1926,7 +1926,6 @@ dependencies = [
     { name = "meilisearch" },
     { name = "opensanctions-pravda", extra = ["unmhtml"] },
     { name = "orjson" },
-    { name = "playwright" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
     { name = "pydantic-ai-slim", extra = ["openai"] },
@@ -1934,7 +1933,6 @@ dependencies = [
     { name = "python-dotenv" },
     { name = "sqlalchemy" },
     { name = "tqdm" },
-    { name = "unmhtml" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -1960,7 +1958,6 @@ requires-dist = [
     { name = "meilisearch", specifier = ">=0.33.0" },
     { name = "opensanctions-pravda", extras = ["unmhtml"], specifier = ">=0.14.1,<0.15" },
     { name = "orjson", specifier = ">=3.11.3" },
-    { name = "playwright", specifier = "==1.64.1" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.1.0" },
     { name = "pydantic", specifier = ">=2.0.0" },
     { name = "pydantic-ai-slim", extras = ["openai"], specifier = ">=2.81.0,<3" },
@@ -1968,7 +1965,6 @@ requires-dist = [
     { name = "python-dotenv", specifier = ">=1.0.0" },
     { name = "sqlalchemy", specifier = ">=2.0.0" },
     { name = "tqdm", specifier = ">=4.66.0" },
-    { name = "unmhtml", specifier = ">=0.6.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.20.0" },
 ]
 

@@ -8,12 +8,14 @@ from unittest.mock import Mock as SyncMock
 
 import pytest
 from alembic.config import Config
+from pravda import Snapshot
 from pydantic_ai import ModelResponse, TextPart
 from pydantic_ai.models import override_allow_model_requests
 from pydantic_ai.models.function import FunctionModel
 from sqlalchemy.orm import Session
 
 from alembic import command
+from poliloom.archiving import archive_storage
 from poliloom.database import get_engine
 from poliloom.models import (
     Country,
@@ -71,6 +73,31 @@ def mock_find_similar(db_session, monkeypatch):
         return matches[:limit]
 
     monkeypatch.setattr(WikidataEntityMixin, "find_similar", find_similar)
+
+
+async def captured_page(
+    url: str,
+    html: str | None = None,
+    *,
+    status: int | None = 200,
+    error: str | None = None,
+) -> Snapshot:
+    """Provide recorded evidence instead of visiting a live site in tests."""
+    storage = archive_storage()
+    return Snapshot(
+        id=uuid.uuid4(),
+        url=url,
+        final_url=url,
+        captured_at=datetime.now(UTC),
+        http_status=status,
+        error=error,
+        rendered_html=await storage.put_artifact(html.encode(), "html", url)
+        if html is not None
+        else None,
+        http_archive=await storage.put_artifact(b'{"log":{"entries":[]}}', "har", url)
+        if status is not None
+        else None,
+    )
 
 
 def structured_responses(fields):
@@ -257,7 +284,6 @@ def sample_source(db_session):
     """Return a created source entity."""
     source = Source(
         url="https://en.wikipedia.org/wiki/Test_Page",
-        url_hash="test123",
         fetch_timestamp=datetime.now(UTC),
     )
     db_session.add(source)
@@ -272,12 +298,11 @@ def create_source(db_session):
     Returns a function that creates a Source with optional language associations.
     """
 
-    def _create_source(url, url_hash=None, languages=None):
+    def _create_source(url, languages=None):
         """Create a source with optional language links.
 
         Args:
             url: Page URL
-            url_hash: Optional content hash (auto-generated if not provided)
             languages: Optional list of Language entities to link to this source
 
         Returns:
@@ -285,7 +310,6 @@ def create_source(db_session):
         """
         source = Source(
             url=url,
-            url_hash=url_hash,
             fetch_timestamp=datetime.now(UTC),
         )
         db_session.add(source)

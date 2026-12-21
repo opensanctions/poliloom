@@ -19,7 +19,6 @@ function source(id: (typeof TUTORIAL_PAGE_IDS)[number], url: string): SourceResp
   return {
     id,
     url,
-    url_hash: null,
     fetch_timestamp: '2024-01-15T10:00:00Z',
     status: 'done',
     language_qids: [],

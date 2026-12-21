@@ -13,7 +13,7 @@ const failureDescriptions: Record<Exclude<SourceStatus, 'processing' | 'done'>, 
 export function formatSourceFailure({ status, http_status_code: code }: SourceOutcome) {
   if (status === 'processing' || status === 'done') return null
   const description = failureDescriptions[status]
-  return code == null ? description : `${description} (HTTP ${code})`
+  return code == null || code < 400 ? description : `${description} (HTTP ${code})`
 }
 
 export function isProcessingInterruption({ status, http_status_code: code }: SourceOutcome) {

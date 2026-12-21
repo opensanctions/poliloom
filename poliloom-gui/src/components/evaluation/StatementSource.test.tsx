@@ -8,7 +8,6 @@ const mockOnShowSource = vi.fn()
 const mockSource: SourceResponse = {
   id: 'archived-1',
   url: 'https://en.wikipedia.org/wiki/Test_Politician',
-  url_hash: 'abc123',
   fetch_timestamp: '2024-01-01T00:00:00Z',
   status: 'done',
   language_qids: [],

@@ -516,12 +516,10 @@ class TestGetPoliticianActions:
     ):
         english_page = create_source(
             url="https://en.wikipedia.org/test",
-            url_hash="en123",
             languages=[sample_language],
         )
         german_page = create_source(
             url="https://de.wikipedia.org/test",
-            url_hash="de123",
             languages=[sample_german_language],
         )
         english_action = create_action(
@@ -695,10 +693,9 @@ class TestGetEntitySources:
     ):
         english = create_source(
             url="https://en.wikipedia.org/wiki/Test_Page",
-            url_hash="en-page",
             languages=[sample_language],
         )
-        languageless = create_source(url="https://example.com/test", url_hash="test123")
+        languageless = create_source(url="https://example.com/test")
         sample_politician.wikidata_entity.sources.extend([english, languageless])
         db_session.flush()
 
@@ -725,18 +722,15 @@ class TestGetEntitySources:
     ):
         own = create_source(
             url="https://en.wikipedia.org/wiki/Test_Page",
-            url_hash="en-page",
             languages=[sample_language],
         )
-        own_languageless = create_source(url="https://example.com/own", url_hash="own")
+        own_languageless = create_source(url="https://example.com/own")
         sample_politician.wikidata_entity.sources.extend([own, own_languageless])
 
         other_politician = create_with_entity(
             Politician, db_session, "Q654321", make_terms("Other Politician")
         )
-        other_languageless = create_source(
-            url="https://example.com/other", url_hash="other"
-        )
+        other_languageless = create_source(url="https://example.com/other")
         other_politician.wikidata_entity.sources.append(other_languageless)
         db_session.flush()
 

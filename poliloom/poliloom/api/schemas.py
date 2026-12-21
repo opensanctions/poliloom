@@ -31,7 +31,6 @@ class SourceResponse(UUIDBaseModel):
 
     id: UUID
     url: str
-    url_hash: str | None = None
     fetch_timestamp: datetime | None = None
     status: SourceStatus
     http_status_code: int | None = None

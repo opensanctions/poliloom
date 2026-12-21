@@ -1,23 +1,15 @@
-"""Tests for the archiving module: page fetching, MHTML conversion, and source processing."""
+"""Source processing from Pravda captures to evidence."""
 
 import json
-from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from unittest.mock import patch
 
 import pytest
-from playwright.async_api import Error as PlaywrightError
-from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+from pravda import InfrastructureError
 from pydantic_ai import ModelAPIError, ModelResponse, TextPart
 from pydantic_ai.messages import UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 
-from poliloom.archiving import (
-    FetchedPage,
-    PageFetchError,
-    convert_mhtml_to_html,
-    extract_permanent_url,
-    extract_source,
-    fetch_page,
-)
+from poliloom.archiving import extract_source
 from poliloom.evidence import evidence_agent
 from poliloom.models import (
     Action,
@@ -26,167 +18,7 @@ from poliloom.models import (
     SourceStatus,
 )
 
-from .conftest import structured_responses
-
-
-@pytest.fixture
-def playwright_goto():
-    """Mock Playwright and let fetch tests configure the navigation outcome."""
-    goto = AsyncMock(return_value=Mock(ok=True, status=200))
-    cdp_session = Mock(send=AsyncMock(return_value={"data": "<mhtml>content</mhtml>"}))
-    context = Mock(
-        new_page=AsyncMock(return_value=Mock(goto=goto)),
-        new_cdp_session=AsyncMock(return_value=cdp_session),
-    )
-    browser = MagicMock(new_context=AsyncMock(return_value=context))
-    browser.__aenter__.return_value = browser
-    playwright = Mock(chromium=Mock(connect=AsyncMock(return_value=browser)))
-    manager = MagicMock()
-    manager.__aenter__.return_value = playwright
-
-    with patch("poliloom.archiving.async_playwright", return_value=manager):
-        yield goto
-
-
-class TestFetchPage:
-    @pytest.mark.asyncio
-    async def test_fetch_page_success(self, playwright_goto):
-        with patch(
-            "poliloom.archiving.convert_mhtml_to_html",
-            return_value="<html>converted</html>",
-        ):
-            result = await fetch_page("https://example.com/page")
-
-        assert result == FetchedPage(
-            mhtml="<mhtml>content</mhtml>", html="<html>converted</html>"
-        )
-
-    @pytest.mark.parametrize(
-        ("outcome", "code"),
-        [
-            (Mock(ok=False, status=404), 404),
-            (None, None),
-            (PlaywrightTimeoutError("Timed out"), None),
-            (PlaywrightError("Host unreachable"), None),
-        ],
-    )
-    async def test_navigation_failure_is_a_fetch_error(
-        self, playwright_goto, outcome, code
-    ):
-        if isinstance(outcome, PlaywrightError):
-            playwright_goto.side_effect = outcome
-        else:
-            playwright_goto.return_value = outcome
-
-        with pytest.raises(PageFetchError) as exc:
-            await fetch_page("https://example.com/page")
-
-        assert exc.value.http_status_code == code
-
-
-class TestExtractPermanentUrl:
-    """Test extract_permanent_url function using t-permalink element."""
-
-    def test_extract_permanent_url_basic(self):
-        """Test extracting permanent URL from t-permalink element."""
-        html_snippet = """
-        <li id="t-permalink" class="mw-list-item">
-            <a href="https://en.wikipedia.org/w/index.php?title=Mirjam_Blaak&oldid=1314222018"
-               title="Permanent link to this revision of this page">
-                <span>Permanent link</span>
-            </a>
-        </li>
-        """
-
-        permanent_url = extract_permanent_url(html_snippet)
-        assert (
-            permanent_url
-            == "https://en.wikipedia.org/w/index.php?title=Mirjam_Blaak&oldid=1314222018"
-        )
-
-    def test_extract_permanent_url_uses_t_permalink_not_other_links(self):
-        """Test that only the t-permalink element is used, not other oldid links."""
-        html_snippet = """
-        <a href="https://en.wikipedia.org/w/index.php?title=Other_Page&oldid=9999999">Other</a>
-        <li id="t-permalink" class="mw-list-item">
-            <a href="https://en.wikipedia.org/w/index.php?title=Petra_Butler&oldid=1292404970">Correct</a>
-        </li>
-        <a href="https://en.wikipedia.org/w/index.php?title=Another_Page&oldid=8888888">Another</a>
-        """
-
-        permanent_url = extract_permanent_url(html_snippet)
-        assert (
-            permanent_url
-            == "https://en.wikipedia.org/w/index.php?title=Petra_Butler&oldid=1292404970"
-        )
-
-    def test_extract_permanent_url_no_t_permalink_returns_none(self):
-        """Test that None is returned when no t-permalink element exists."""
-        html_snippet = """
-        <a href="https://en.wikipedia.org/w/index.php?title=Mirjam_Blaak&oldid=1234567890">Link</a>
-        """
-
-        permanent_url = extract_permanent_url(html_snippet)
-        assert permanent_url is None
-
-    def test_extract_permanent_url_no_anchor_in_t_permalink(self):
-        """Test when t-permalink exists but has no anchor tag."""
-        html_snippet = """
-        <li id="t-permalink" class="mw-list-item">
-            <span>Permanent link</span>
-        </li>
-        """
-
-        permanent_url = extract_permanent_url(html_snippet)
-        assert permanent_url is None
-
-    def test_extract_permanent_url_with_fragment(self):
-        """Test that URL fragments are preserved in permanent URL."""
-        html_snippet = """
-        <li id="t-permalink" class="mw-list-item">
-            <a href="https://en.wikipedia.org/w/index.php?title=2025_shootings&oldid=1321768448#Accused">Link</a>
-        </li>
-        """
-
-        permanent_url = extract_permanent_url(html_snippet)
-        assert (
-            permanent_url
-            == "https://en.wikipedia.org/w/index.php?title=2025_shootings&oldid=1321768448#Accused"
-        )
-
-
-class TestConvertMhtmlToHtml:
-    """Test convert_mhtml_to_html function."""
-
-    def test_convert_mhtml_to_html_success(self):
-        mhtml_content = (
-            'MIME-Version: 1.0\nContent-Type: multipart/related; boundary="page"\n\n'
-            '--page\nContent-Type: text/html; charset="utf-8"\n'
-            "Content-Location: https://en.wikipedia.org/wiki/Test_Page\n\n"
-            '<html><body><p>Archived text</p><li id="t-permalink">'
-            '<a href="/w/index.php?oldid=123">Permanent link</a>'
-            "</li></body></html>\n--page--\n"
-        )
-
-        html = convert_mhtml_to_html(mhtml_content)
-
-        assert html is not None
-        assert "Archived text" in html
-        assert (
-            extract_permanent_url(html)
-            == "https://en.wikipedia.org/w/index.php?oldid=123"
-        )
-
-    @pytest.mark.parametrize(
-        "mhtml_content",
-        [
-            None,
-            "MHTML without an HTML part",
-            'Content-Type: text/html; charset="unknown-encoding"\n\n<html></html>',
-        ],
-    )
-    def test_convert_mhtml_to_html_unusable_input(self, mhtml_content):
-        assert convert_mhtml_to_html(mhtml_content) is None
+from .conftest import captured_page, structured_responses
 
 
 @pytest.fixture
@@ -203,10 +35,6 @@ def source(db_session, sample_politician):
     return page
 
 
-FETCHED_PAGE = FetchedPage(mhtml="<mhtml>", html="<html><body>text</body></html>")
-VALID_HTML = "<html><body>Some real text content</body></html>"
-
-
 class TestExtractSource:
     """Test extract_source pipeline."""
 
@@ -216,12 +44,8 @@ class TestExtractSource:
             yield
 
     async def _process_html(self, html, db_session, source, sample_politician) -> None:
-        fetched = FetchedPage(mhtml="<mhtml>", html=html)
-        with (
-            patch("poliloom.archiving.fetch_page", AsyncMock(return_value=fetched)),
-            patch("poliloom.archiving.save_archived_content"),
-            patch("poliloom.archiving.read_archived_content", return_value=html),
-        ):
+        snapshot = await captured_page(source.url, html)
+        with patch("poliloom.archiving.Pravda.capture", return_value=snapshot):
             await extract_source(db_session, source, sample_politician)
 
     async def test_stores_verified_passages_without_actions(
@@ -260,6 +84,8 @@ class TestExtractSource:
                 "<p>Born 1970</p>", db_session, source, sample_politician
             )
         assert source.status == SourceStatus.ENRICHMENT_ERROR
+        assert source.standalone_html is not None
+        assert source.http_status_code == 200
         assert db_session.query(Passage).all() == []
 
     @pytest.mark.asyncio
@@ -368,53 +194,52 @@ class TestExtractSource:
             link.language_id for link in source.source_languages
         }
 
-    @pytest.mark.asyncio
-    @patch("poliloom.archiving.read_archived_content", return_value=VALID_HTML)
-    @patch("poliloom.archiving.save_archived_content")
-    @patch("poliloom.archiving.fetch_page", new_callable=AsyncMock)
-    async def test_empty_result_sets_done(
-        self,
-        mock_fetch,
-        mock_save,
-        mock_read,
-        db_session,
-        sample_politician,
-        source,
+    async def test_records_capture_before_derivation_fails(
+        self, db_session, source, sample_politician
     ):
-        async def fetch_while_processing(url):
-            assert source.status == SourceStatus.PROCESSING
-            return FETCHED_PAGE
+        snapshot = await captured_page(source.url, "<p>Text</p>")
+        with (
+            patch("poliloom.archiving.Pravda.capture", return_value=snapshot),
+            patch(
+                "pravda.Snapshot.derive_standalone_html", side_effect=OSError("storage")
+            ),
+        ):
+            await extract_source(db_session, source, sample_politician)
+        assert source.status == SourceStatus.INTERNAL_ERROR
+        assert source.snapshot_id == snapshot.id
+        assert source.rendered_html == snapshot.rendered_html
+        assert source.http_archive == snapshot.http_archive
+        assert source.standalone_html is None
 
-        mock_fetch.side_effect = fetch_while_processing
-        await extract_source(db_session, source, sample_politician)
-
-        mock_fetch.assert_awaited_once_with(source.url)
-        assert source.status == SourceStatus.DONE
+    @pytest.mark.parametrize(("code", "error"), [(404, None), (None, "Timed out")])
+    async def test_records_failed_capture_without_extracting(
+        self, db_session, source, sample_politician, code, error
+    ):
+        snapshot = await captured_page(
+            source.url, "Not found" if code else None, status=code, error=error
+        )
+        with patch("poliloom.archiving.Pravda.capture", return_value=snapshot):
+            await extract_source(db_session, source, sample_politician)
+        assert source.status == SourceStatus.FETCH_ERROR
+        assert source.http_status_code == code
+        assert source.capture_error == error
+        assert source.snapshot_id == snapshot.id
+        assert source.standalone_html is None
 
     @pytest.mark.parametrize(
-        ("error", "status", "http_status_code"),
+        ("error", "status"),
         [
-            (PageFetchError("HTTP 404", 404), SourceStatus.FETCH_ERROR, 404),
-            (PageFetchError("Timeout"), SourceStatus.FETCH_ERROR, None),
-            (PlaywrightError("Browser disconnected"), SourceStatus.BROWSER_ERROR, None),
-            (RuntimeError("unexpected crash"), SourceStatus.INTERNAL_ERROR, None),
+            (InfrastructureError("Browser disconnected"), SourceStatus.BROWSER_ERROR),
+            (OSError("storage"), SourceStatus.INTERNAL_ERROR),
         ],
     )
-    async def test_processing_error_is_persisted(
-        self,
-        db_session,
-        sample_politician,
-        source,
-        error,
-        status,
-        http_status_code,
+    async def test_capture_exception_is_persisted(
+        self, db_session, sample_politician, source, error, status
     ):
-        with patch("poliloom.archiving.fetch_page", side_effect=error):
+        with patch("poliloom.archiving.Pravda.capture", side_effect=error):
             await extract_source(db_session, source, sample_politician)
-
-        db_session.refresh(source)
         assert source.status == status
-        assert source.http_status_code == http_status_code
+        assert source.snapshot_id is None
 
     @pytest.mark.parametrize("html", [None, "<html><body>   </body></html>"])
     async def test_unreadable_page_is_invalid_content(
@@ -423,36 +248,32 @@ class TestExtractSource:
         await self._process_html(html, db_session, source, sample_politician)
         assert source.status == SourceStatus.INVALID_CONTENT
 
-    @pytest.mark.asyncio
-    @patch("poliloom.archiving.read_archived_content", return_value=VALID_HTML)
-    @patch("poliloom.archiving.save_archived_content")
-    @patch(
-        "poliloom.archiving.extract_permanent_url",
-        return_value="https://en.wikipedia.org/w/index.php?title=Test&oldid=123",
+    @pytest.mark.parametrize(
+        ("sidebar", "expected"),
+        [
+            (
+                '<li id="t-permalink"><a href="/w/index.php?oldid=123#Office">Revision</a></li>',
+                "https://en.wikipedia.org/w/index.php?oldid=123#Office",
+            ),
+            ('<li id="t-permalink"><span>Revision</span></li>', None),
+            ("", None),
+        ],
     )
-    @patch(
-        "poliloom.archiving.fetch_page",
-        new_callable=AsyncMock,
-        return_value=FETCHED_PAGE,
-    )
-    async def test_permanent_url_extracted_for_wikipedia(
+    async def test_only_wikipedia_sidebar_identifies_the_revision(
         self,
-        mock_fetch,
-        mock_perm,
-        mock_save,
-        mock_read,
         db_session,
         sample_politician,
         source,
         sample_wikipedia_project,
+        sidebar,
+        expected,
     ):
         source.wikipedia_project_id = sample_wikipedia_project.wikidata_id
-        db_session.flush()
-
-        await extract_source(db_session, source, sample_politician)
-
-        assert (
-            source.permanent_url
-            == "https://en.wikipedia.org/w/index.php?title=Test&oldid=123"
+        await self._process_html(
+            '<a href="/w/index.php?oldid=999">Another revision</a>' + sidebar,
+            db_session,
+            source,
+            sample_politician,
         )
+        assert source.permanent_url == expected
         assert source.status == SourceStatus.DONE

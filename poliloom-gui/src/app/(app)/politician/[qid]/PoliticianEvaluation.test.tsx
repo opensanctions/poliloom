@@ -52,7 +52,6 @@ const startTimeQualifier = (time: string): RestSnak => ({
 const testSource: SourceResponse = {
   id: 'archived-1',
   url: 'https://en.wikipedia.org/wiki/Test',
-  url_hash: 'abc',
   fetch_timestamp: '2024-01-01T00:00:00Z',
   status: 'done',
   language_qids: [],
@@ -585,6 +584,7 @@ describe('PoliticianEvaluation', () => {
     ['browser_error', null, 'Browser error', true],
     ['internal_error', null, 'Internal error', true],
     ['invalid_content', null, 'No readable content', false],
+    ['invalid_content', 200, 'No readable content', false],
     ['fetch_error', 408, 'Could not load page (HTTP 408)', true],
     ['fetch_error', 429, 'Could not load page (HTTP 429)', true],
     ['fetch_error', 503, 'Could not load page (HTTP 503)', true],

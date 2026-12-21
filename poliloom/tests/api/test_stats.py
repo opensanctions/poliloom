@@ -71,7 +71,6 @@ def create_enrichment_source(db_session, politician, *, fetch_timestamp):
     """Link a fetched source snapshot to a politician."""
     source = Source(
         url=f"https://example.com/{politician.wikidata_id}",
-        url_hash=f"hash-{politician.wikidata_id}-{fetch_timestamp.date()}",
         fetch_timestamp=fetch_timestamp,
         status=SourceStatus.DONE,
     )

@@ -34,7 +34,8 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
       'X-Frame-Options': 'SAMEORIGIN',
-      'Content-Security-Policy': "frame-ancestors 'self'; script-src 'none'",
+      'Content-Security-Policy':
+        "frame-ancestors 'self'; sandbox allow-same-origin; script-src 'none'",
     },
   })
 }
