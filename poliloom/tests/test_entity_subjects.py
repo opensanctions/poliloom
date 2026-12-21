@@ -41,7 +41,15 @@ def upgrade_subjects(db_session):
             list(scripts.walk_revisions(head=migration.down_revision))
         ):
             step.module.upgrade()
-        yield migration.module.upgrade
+
+        def upgrade_to_head():
+            # The assertions below use the current ORM, not the historical schema.
+            for step in reversed(
+                list(scripts.iterate_revisions("heads", migration.down_revision))
+            ):
+                step.module.upgrade()
+
+        yield upgrade_to_head
 
 
 def test_migration_preserves_history_and_rekeys_decisions(db_session, upgrade_subjects):

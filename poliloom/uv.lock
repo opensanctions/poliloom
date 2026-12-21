@@ -782,6 +782,9 @@ wheels = [
 ]
 
 [package.optional-dependencies]
+gcs = [
+    { name = "gcsfs" },
+]
 gs = [
     { name = "gcsfs" },
 ]
@@ -1464,6 +1467,15 @@ wheels = [
 ]
 
 [[package]]
+name = "justhtml"
+version = "3.21.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/54/3d/0dd2e7c9b2bf0ad7a4d1315a0685e082f07464af698e0fb5025aa9aaf515/justhtml-3.21.0.tar.gz", hash = "sha256:0e710e9c6fd267cedf9c20c503bf9d4056eb736d8bd5e821f513758599160d78", size = 994266, upload-time = "2026-12-13T10:43:11.876Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/cd/84/c32bd570265cbc58e04fd7b79336436e6d43ba8fc16bc54dcc722a2fa631/justhtml-3.21.0-py3-none-any.whl", hash = "sha256:cec1d3acf7bd6d354908363c15b0510f09ede3ca7ea1ed7ebd4324e31c771fbc", size = 179678, upload-time = "2026-12-13T10:43:09.878Z" },
+]
+
+[[package]]
 name = "logfire-api"
 version = "6.2.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1843,6 +1855,25 @@ wheels = [
 ]
 
 [[package]]
+name = "opensanctions-pravda"
+version = "0.14.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "fsspec", extra = ["gcs"] },
+    { name = "justhtml" },
+    { name = "playwright" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/91/99/649305760f4364ab16943cebcfc2055f79ea94e9ab1dd389096b4bf50e19/opensanctions_pravda-0.14.1.tar.gz", hash = "sha256:6ac3c4989dcd0563df8339d558d319a7a0f6270f5c5eab97dcc98959d2536e99", size = 13789, upload-time = "2026-12-19T23:06:36.998Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/7b/75/b6958f99b0f85089da24bef09e3b8a1017f8dbe2e9566c58f916e21d128d/opensanctions_pravda-0.14.1-py3-none-any.whl", hash = "sha256:43288ea1cb2f98b649dea05de937c989b3ecb980d01c32427b4ea86f1d695067", size = 16644, upload-time = "2026-12-19T23:06:35.727Z" },
+]
+
+[package.optional-dependencies]
+unmhtml = [
+    { name = "unmhtml" },
+]
+
+[[package]]
 name = "opentelemetry-api"
 version = "1.46.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1961,6 +1992,7 @@ dependencies = [
     { name = "httpx2" },
     { name = "indexed-bzip2" },
     { name = "meilisearch" },
+    { name = "opensanctions-pravda", extra = ["unmhtml"] },
     { name = "orjson" },
     { name = "playwright" },
     { name = "psycopg", extra = ["binary"] },
@@ -1994,6 +2026,7 @@ requires-dist = [
     { name = "httpx2", specifier = ">=2.12.0" },
     { name = "indexed-bzip2", specifier = ">=1.5.0" },
     { name = "meilisearch", specifier = ">=0.33.0" },
+    { name = "opensanctions-pravda", extras = ["unmhtml"], specifier = ">=0.14.1,<0.15" },
     { name = "orjson", specifier = ">=3.11.3" },
     { name = "playwright", specifier = "==1.64.1" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.1.0" },

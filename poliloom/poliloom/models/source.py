@@ -5,8 +5,8 @@ import logging
 from datetime import UTC, datetime
 from enum import Enum
 
+from pravda import Snapshot
 from sqlalchemy import (
-    CheckConstraint,
     Column,
     DateTime,
     ForeignKey,
@@ -115,12 +115,12 @@ class Source(Base, TimestampMixin):
         server_default="PROCESSING",
     )
     http_status_code = Column(Integer, nullable=True)
-    __table_args__ = (
-        CheckConstraint(
-            "http_status_code IS NULL OR status = 'FETCH_ERROR'",
-            name="ck_sources_http_status_code_requires_fetch_error",
-        ),
-    )
+    snapshot_id = Column(UUID(as_uuid=True))
+    final_url = Column(String)
+    capture_error = Column(String)
+    rendered_html = Column(String)
+    http_archive = Column(String)
+    standalone_html = Column(String)
 
     # Relationships
     subjects = relationship(
@@ -137,6 +137,16 @@ class Source(Base, TimestampMixin):
         "WikidataEntity", secondary="source_languages", viewonly=True
     )
     wikipedia_project = relationship("WikipediaProject")
+
+    def record_snapshot(self, snapshot: Snapshot) -> None:
+        """Record capture metadata independently of the enrichment outcome."""
+        self.snapshot_id = snapshot.id
+        self.final_url = snapshot.final_url
+        self.fetch_timestamp = snapshot.captured_at
+        self.http_status_code = snapshot.http_status
+        self.capture_error = snapshot.error
+        self.rendered_html = snapshot.rendered_html
+        self.http_archive = snapshot.http_archive
 
     @staticmethod
     def _generate_url_hash(url: str) -> str:
