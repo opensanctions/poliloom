@@ -41,7 +41,7 @@ class TestExtractSource:
 
     @pytest.fixture(autouse=True)
     def empty_evidence(self):
-        with evidence_agent.override(model=structured_responses({"quotations": []})):
+        with evidence_agent.override(model=structured_responses({"passages": []})):
             yield
 
     async def _process_html(self, html, db_session, source, sample_politician) -> None:
@@ -61,20 +61,34 @@ class TestExtractSource:
         assert client.call_args.kwargs["user_agent"] == USER_AGENT
         client.return_value.capture.assert_awaited_once_with(source.url)
 
-    async def test_stores_verified_passages_without_actions(
+    async def test_stores_ranges_by_occurrence_without_actions(
         self, db_session, source, sample_politician
     ):
-        html = "<p>Born in <b>Liège</b></p><p>In office&nbsp;2010–2015</p>"
+        html = (
+            "<p>Born in <b>Liège</b></p><p>Born in Liège</p>"
+            "<p>She won. She resigned.</p><p>東京。大阪。</p>"
+        )
         model = structured_responses(
-            {"quotations": ["Born in Liège", "Born in Liège", "In office\n2010–2015"]}
+            {
+                "passages": [
+                    {"first": 0, "last": 0},
+                    {"first": 0, "last": 0},
+                    {"first": 1, "last": 1},
+                    {"first": 2, "last": 5},
+                ]
+            }
         )
         with evidence_agent.override(model=model):
             await self._process_html(html, db_session, source, sample_politician)
 
-        passages = db_session.query(Passage).order_by(Passage.created_at).all()
-        assert [p.quotation for p in passages] == [
-            "Born in Liège",
-            "In office 2010–2015",
+        passages = db_session.query(Passage).order_by(Passage.start_node).all()
+        assert [
+            (p.quotation, p.start_node, p.start_offset, p.end_node, p.end_offset)
+            for p in passages
+        ] == [
+            ("Born in Liège", 0, 0, 1, 5),
+            ("Born in Liège", 2, 0, 2, 13),
+            ("She won. She resigned.\n東京。大阪。", 3, 0, 4, 6),
         ]
         assert all(
             p.source == source and p.subject == sample_politician.wikidata_entity
@@ -84,14 +98,17 @@ class TestExtractSource:
         assert db_session.query(Action).all() == []
 
     @pytest.mark.parametrize(
-        "quotations",
-        [["Born 1970", "invented"], ModelAPIError("test", "Provider unavailable")],
+        "passages",
+        [
+            [{"first": 0, "last": 0}, {"first": 0, "last": 1}],
+            ModelAPIError("test", "Provider unavailable"),
+        ],
     )
     async def test_invalid_extraction_leaves_no_partial_passages(
-        self, db_session, source, sample_politician, quotations
+        self, db_session, source, sample_politician, passages
     ):
         with evidence_agent.override(
-            model=structured_responses({"quotations": quotations})
+            model=structured_responses({"passages": passages})
         ):
             await self._process_html(
                 "<p>Born 1970</p>", db_session, source, sample_politician
@@ -130,11 +147,11 @@ class TestExtractSource:
             prompts.extend(
                 p.content for p in messages[0].parts if isinstance(p, UserPromptPart)
             )
-            return ModelResponse(parts=[TextPart('{"quotations": []}')])
+            return ModelResponse(parts=[TextPart('{"passages": []}')])
 
         with evidence_agent.override(model=FunctionModel(respond)):
             await self._process_html(
-                '<html lang="de-DE"><body>Text</body></html>',
+                '<html lang="de-DE"><body><p>Text.</p><p>More.</p></body></html>',
                 db_session,
                 source,
                 sample_politician,
@@ -153,7 +170,7 @@ class TestExtractSource:
                 }
             },
         }
-        assert page == "Text"
+        assert page == "[0] Text.\n[1] More."
 
         assert [link.language_id for link in source.source_languages] == [
             sample_german_language.wikidata_id

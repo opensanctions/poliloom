@@ -198,7 +198,7 @@ async def test_batch_uses_all_passages_and_commits_actions_only_after_editor_suc
     with (
         patch("poliloom.archiving.Pravda.capture", side_effect=fetch),
         evidence_agent.override(
-            model=structured_responses({"quotations": ["Born 1962"]})
+            model=structured_responses({"passages": [{"first": 0, "last": 0}]})
         ),
         editor_agent.override(model=FunctionModel(respond)),
     ):

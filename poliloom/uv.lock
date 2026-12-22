@@ -279,19 +279,6 @@ wheels = [
 ]
 
 [[package]]
-name = "beautifulsoup4"
-version = "4.15.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "soupsieve" },
-    { name = "typing-extensions" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/43/65/318323f98dbee45d42dff61d8f047181bc6f2268a9068cfad035a46be5af/beautifulsoup4-4.15.0.tar.gz", hash = "sha256:288e3ca7d54b06f2ac191970bc275c1939cb46d450b255bf6718b04aa37ab4f7", size = 632571, upload-time = "2026-06-07T16:44:20.453Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/88/c6/92fcd42f1ba33e1184263f25bfabf3d27c383410470f169e4b8163bf9c17/beautifulsoup4-4.15.0-py3-none-any.whl", hash = "sha256:d6f88de62e1d4e38ecb1077eb9724cd0eff29d2a08ca16a401e9b9e93f117cf9", size = 109924, upload-time = "2026-06-07T16:44:21.566Z" },
-]
-
-[[package]]
 name = "camel-converter"
 version = "6.0.2"
 source = { registry = "https://pypi.org/simple" }
@@ -1788,16 +1775,17 @@ wheels = [
 
 [[package]]
 name = "opensanctions-pravda"
-version = "0.15.0"
+version = "0.17.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fsspec", extra = ["gcs"] },
     { name = "justhtml" },
     { name = "playwright" },
+    { name = "uniseg" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/81/17/dbc0672bec845c1feda5ec76b3ff4b7e0cb32d68259d707ab8cc1251b66f/opensanctions_pravda-0.15.0.tar.gz", hash = "sha256:3621b522c518572672f2909eeaba66b0f73b69b8e82fc3ba2d7b169074cccd9d", size = 13956, upload-time = "2026-12-21T17:23:53.666Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d5/64/b3b7587e7dc4990a9f64c8f3dab8fdb527987cedfdc57b9a77b61915a582/opensanctions_pravda-0.17.0.tar.gz", hash = "sha256:0825f108e5b136d120a6980e31b30e34a843495b84ab3bc3ccc44d81b1bd5fb5", size = 15639, upload-time = "2026-12-21T22:10:34.895Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ac/c4/4b41635c3c667a0fb6b221c8282b7ed909812b1aaf8735895126ee6d99af/opensanctions_pravda-0.15.0-py3-none-any.whl", hash = "sha256:9f00dbb11fc9c310d9b043d5ec01310decb95752c8deff4d584ce33cc92b6212", size = 16827, upload-time = "2026-12-21T17:23:52.46Z" },
+    { url = "https://files.pythonhosted.org/packages/23/50/4086c77f7256c331fac46387d1fe7adf4244212bcc23bdedce7d2f755ee0/opensanctions_pravda-0.17.0-py3-none-any.whl", hash = "sha256:5f7cab7fbf2a40e46a77978fd9d0ef639375e767064bf7033e34f598b6e22f20", size = 18532, upload-time = "2026-12-21T22:10:33.833Z" },
 ]
 
 [package.optional-dependencies]
@@ -1917,12 +1905,12 @@ version = "0.4.2"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },
-    { name = "beautifulsoup4" },
     { name = "click" },
     { name = "fastapi" },
     { name = "fsspec", extra = ["gs"] },
     { name = "httpx2" },
     { name = "indexed-bzip2" },
+    { name = "justhtml" },
     { name = "meilisearch" },
     { name = "opensanctions-pravda", extra = ["unmhtml"] },
     { name = "orjson" },
@@ -1949,14 +1937,14 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = ">=1.10.0" },
-    { name = "beautifulsoup4", specifier = ">=4.12.0" },
     { name = "click", specifier = ">=8.0.0" },
     { name = "fastapi", specifier = ">=0.100.0" },
     { name = "fsspec", extras = ["gs"], specifier = ">=2026.9.0" },
     { name = "httpx2", specifier = ">=2.12.0" },
     { name = "indexed-bzip2", specifier = ">=1.5.0" },
+    { name = "justhtml", specifier = ">=3.21.0" },
     { name = "meilisearch", specifier = ">=0.33.0" },
-    { name = "opensanctions-pravda", extras = ["unmhtml"], specifier = ">=0.15.0,<0.16" },
+    { name = "opensanctions-pravda", extras = ["unmhtml"], specifier = ">=0.17.0,<0.18" },
     { name = "orjson", specifier = ">=3.11.3" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.1.0" },
     { name = "pydantic", specifier = ">=2.0.0" },
@@ -2736,15 +2724,6 @@ wheels = [
 ]
 
 [[package]]
-name = "soupsieve"
-version = "4.1.5"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/6a/1a/6be7f2948e3451db491bda7a8aaa4838d93c41953a3bc450ddba343b2038/soupsieve-4.1.5.tar.gz", hash = "sha256:ecf116ecab8a6e45683751760e7b0808a830695ee0323ccb297bb25cb2f40646", size = 193121, upload-time = "2026-12-12T18:35:43.733Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/c5/3b/91a60d8304276888a5f4cbf0430de9d8fe68e5ac15e0721f858d368c4011/soupsieve-4.1.5-py3-none-any.whl", hash = "sha256:dc826c879da19a5f4bac5bc326dbf02972eaae9fb63da33737ffa176112e073e", size = 62697, upload-time = "2026-12-12T18:35:42.488Z" },
-]
-
-[[package]]
 name = "sqlalchemy"
 version = "2.1.10"
 source = { registry = "https://pypi.org/simple" }
@@ -2953,6 +2932,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/7a/29/6a1391d31cd00ff9e927215a224a880e1e84e826b64ba80a499e51c074d8/tzdata-2026.6.tar.gz", hash = "sha256:85d2cd9c09f81f0bb29db27759fc83af4f1e620efb814f8c5bf8b4cc4feece6d", size = 201017, upload-time = "2026-10-28T09:57:09.137Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/0a/66/9a06c2227fedfd4919f0eaaa8b94377d9730882a7e4f95823c9a331ab5e1/tzdata-2026.6-py2.py3-none-any.whl", hash = "sha256:0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec", size = 348210, upload-time = "2026-10-28T09:57:07.276Z" },
+]
+
+[[package]]
+name = "uniseg"
+version = "0.10.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/fc/5e/fc5b1c370dc523a580cb214ee7753c8631a2d4be8fc51283785415b62d92/uniseg-0.10.1.tar.gz", hash = "sha256:5224267916fc01132cb2f7bf60882402dde72ab52c6977184827e4d9d6676de6", size = 8151423, upload-time = "2026-01-09T12:53:03.45Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/80/6c/9eb6d93ad8b9ac96cba13e6d2f419c316d8fdb91013e12dd478a99501699/uniseg-0.10.1-py3-none-any.whl", hash = "sha256:74fe3f7b4ee46bbd703a70ea1e5cd28e04f63eee5af9a10388d93316c554e358", size = 8179942, upload-time = "2026-01-09T12:53:00.64Z" },
 ]
 
 [[package]]

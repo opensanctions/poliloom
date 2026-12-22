@@ -1,7 +1,8 @@
-"""Verification of evidence against the supplied source, not the prompt."""
+"""Selection of contiguous evidence from numbered page segments."""
 
 import pytest
 from click.testing import CliRunner
+from pravda import segment_html
 from pydantic_ai import ModelResponse, TextPart, UnexpectedModelBehavior
 from pydantic_ai.models.function import FunctionModel
 
@@ -14,51 +15,52 @@ from .conftest import structured_responses
 ENTITIES = {"Q123456": {"labels": ["Test Politician"]}}
 
 
-@pytest.mark.parametrize(
-    "quote",
-    [
-        "Test Politician",  # Only present in the prompt
-        "served 2001–2004",  # Changed punctuation
-        "served again",  # Noncontiguous
-        "2001-2004  and 2005",  # Whitespace repair inside a token
-        "again  again",  # Two overlapping matches
-        "   ",
-    ],
-)
-async def test_rejects_unverifiable_passages(quote):
-    content = "He served 2001-2004 and 2005-2006 again again again"
+@pytest.mark.parametrize(("first", "last"), [(-1, 0), (1, 0), (0, 2)])
+async def test_rejects_invalid_ranges(first, last):
+    segments = segment_html(b"<p>First.</p><p>Last.</p>")
     with (
-        evidence_agent.override(model=structured_responses({"quotations": [quote]})),
+        evidence_agent.override(
+            model=structured_responses({"passages": [{"first": first, "last": last}]})
+        ),
         pytest.raises(UnexpectedModelBehavior),
     ):
-        await extract_evidence(content, "Q123456", ENTITIES)
+        await extract_evidence(segments, "Q123456", ENTITIES)
 
 
 async def test_retry_uses_only_corrected_passages():
-    responses = iter(['{"quotations":["Born 1955"]}', '{"quotations":["Born 1956"]}'])
+    segments = segment_html(b"<p>First.</p><p>Second. Third.</p>")
+    responses = iter(
+        [
+            '{"passages":[{"first":0,"last":0},{"first":3,"last":3}]}',
+            '{"passages":[{"first":1,"last":2}]}',
+        ]
+    )
 
     async def respond(messages, info):
         return ModelResponse(parts=[TextPart(next(responses))])
 
     with evidence_agent.override(model=FunctionModel(respond)):
-        quotations = await extract_evidence("Born 1956", "Q123456", ENTITIES)
+        passages = await extract_evidence(segments, "Q123456", ENTITIES)
 
-    assert quotations == ["Born 1956"]
+    assert passages == [segments[1:]]
 
 
-@pytest.mark.parametrize("quote", ["Born 1956", "invented"])
+@pytest.mark.parametrize("last", [0, 1])
 async def test_transcript_failure_preserves_extraction_outcome(
-    quote, tmp_path, monkeypatch, caplog
+    last, tmp_path, monkeypatch, caplog
 ):
     blocked = tmp_path / "sessions"
     blocked.touch()
     monkeypatch.setenv("POLILOOM_SESSIONS_ROOT", str(blocked))
-    with evidence_agent.override(model=structured_responses({"quotations": [quote]})):
-        if quote == "invented":
+    segments = segment_html(b"Born 1956")
+    with evidence_agent.override(
+        model=structured_responses({"passages": [{"first": 0, "last": last}]})
+    ):
+        if last == 1:
             with pytest.raises(UnexpectedModelBehavior):
-                await extract_evidence("Born 1956", "Q123456", ENTITIES)
+                await extract_evidence(segments, "Q123456", ENTITIES)
         else:
-            assert await extract_evidence("Born 1956", "Q123456", ENTITIES) == [quote]
+            assert await extract_evidence(segments, "Q123456", ENTITIES) == [segments]
     assert "Failed to save agent transcript" in caplog.text
 
 

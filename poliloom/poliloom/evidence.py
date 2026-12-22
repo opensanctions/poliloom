@@ -1,23 +1,27 @@
-"""Collect verbatim evidence about one politician from one archived source."""
+"""Select passages about one politician from one segmented source."""
 
 import json
 import os
-import re
-from typing import Annotated
 
-from pydantic import BaseModel, StringConstraints, TypeAdapter
+from pravda import Segment
+from pydantic import BaseModel, StrictInt, TypeAdapter
 from pydantic_ai import Agent, ModelRetry, NativeOutput, RunContext
 from pydantic_ai.settings import ModelSettings, ThinkingLevel
 
 from .sessions import record_session
 
 
+class PassageRange(BaseModel):
+    first: StrictInt
+    last: StrictInt
+
+
 class Evidence(BaseModel):
-    quotations: list[Annotated[str, StringConstraints(pattern=r"\S")]]
+    passages: list[PassageRange]
 
 
 evidence_agent = Agent(
-    deps_type=str,
+    deps_type=int,
     output_type=NativeOutput(Evidence, strict=True),
     retries=1,
     instructions="""
@@ -30,56 +34,42 @@ Include evidence of birth and death dates, birthplace, citizenship and political
 offices. Include appointments, elections, renewals, periods of service, departures
 and succession, even if the information is incomplete or undated.
 
-Prefer quoting individual sentences rather than entire paragraphs. Keep
-sentences together when needed to preserve their meaning. Include relevant
-headings, table headers and other context needed to interpret the passages.
-Keep passages with pronouns or relative dates; also quote passages that
-identify the person or anchor the date, when available.
+The page is split into numbered segments. For each passage return the first
+and last segment numbers of one contiguous range, inclusive. For one segment
+use the same number for both. Select each passage once, in page order.
 
-Copy each quotation as one contiguous substring of the page, preserving its
-language, punctuation and whitespace. Quote each passage once, in page order.
+Prefer individual sentences rather than entire paragraphs. Combine adjacent
+segments when needed to complete a sentence or preserve its meaning. Include
+relevant headings, table headers and other context needed to interpret the
+passages. Keep passages with pronouns or relative dates; also select passages
+that identify the person or anchor the date, when available.
+
 Do not interpret the evidence, reconstruct tenures, normalize names or calculate
 dates. Return an empty list if there is no relevant evidence.
 """,
 )
 
 
-def _source_passage(content: str, quote: str) -> str | None:
-    """Keep exact quotes; repair whitespace only for a unique whole-token match."""
-    if quote in content:
-        return quote
-
-    tokens = r"\s+".join(map(re.escape, quote.split()))
-    pattern = re.compile(rf"(?<!\S){tokens}(?!\S)")
-    match = pattern.search(content)
-    # Start just after the first start so overlapping occurrences count too.
-    if match is None or pattern.search(content, match.start() + 1):
-        return None
-    return match.group()
-
-
 @evidence_agent.output_validator
-def verify_passages(ctx: RunContext[str], evidence: Evidence) -> Evidence:
-    quotations = []
-    errors = []
-    for i, quote in enumerate(evidence.quotations):
-        passage = _source_passage(ctx.deps, quote)
-        if passage is None:
-            errors.append(f"quotations[{i}] is not verbatim source text")
-        else:
-            quotations.append(passage)
-    if errors:
-        raise ModelRetry("\n".join(errors))
-    return Evidence(quotations=quotations)
+def verify_passages(ctx: RunContext[int], evidence: Evidence) -> Evidence:
+    for i, passage in enumerate(evidence.passages):
+        if not 0 <= passage.first <= passage.last < ctx.deps:
+            raise ModelRetry(
+                f"passages[{i}] must satisfy 0 <= first <= last < {ctx.deps}"
+            )
+    return evidence
 
 
-async def extract_evidence(content: str, wikidata_id: str, entities: dict) -> list[str]:
-    """Build an extraction without accessing statements or the database session."""
+async def extract_evidence(
+    segments: tuple[Segment, ...], wikidata_id: str, entities: dict
+) -> list[tuple[Segment, ...]]:
+    """Resolve validated selections against the exact segments shown to the model."""
     target = {"politician": wikidata_id, "entities": entities}
+    content = "\n".join(f"[{i}] {s.text.rstrip()}" for i, s in enumerate(segments))
     async with evidence_agent, record_session("extractor", wikidata_id):
         result = await evidence_agent.run(
             f"{json.dumps(target, ensure_ascii=False)}\n\nWeb page:\n{content}",
-            deps=content,
+            deps=len(segments),
             model=os.getenv("EXTRACTION_MODEL", "openai-responses:gpt-6-luna"),
             model_settings=ModelSettings(
                 thinking=TypeAdapter(ThinkingLevel).validate_python(
@@ -87,4 +77,4 @@ async def extract_evidence(content: str, wikidata_id: str, entities: dict) -> li
                 )
             ),
         )
-    return result.output.quotations
+    return [segments[p.first : p.last + 1] for p in result.output.passages]

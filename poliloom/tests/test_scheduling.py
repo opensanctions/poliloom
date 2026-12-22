@@ -4,6 +4,7 @@ import asyncio
 from unittest.mock import patch
 
 import pytest
+from pravda import segment_html
 from pydantic_ai import ModelAPIError
 from sqlalchemy import delete, event
 
@@ -138,7 +139,8 @@ class TestTopUpReviewQueue:
                 ),
             ) as fetch,
             patch(
-                "poliloom.archiving.extract_evidence", return_value=["Born 1962"]
+                "poliloom.archiving.extract_evidence",
+                return_value=[segment_html(b"Born 1962")],
             ) as extract,
             patch("poliloom.enrichment.edit", return_value=[]) as edit,
         ):

@@ -3,8 +3,9 @@
 import logging
 import os
 
-from bs4 import BeautifulSoup
-from pravda import InfrastructureError, Pravda, Storage
+from fastapi.concurrency import run_in_threadpool
+from justhtml import JustHTML
+from pravda import InfrastructureError, Pravda, Storage, segment_html
 from pydantic_ai import AgentRunError
 from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
@@ -29,11 +30,10 @@ def archive_storage() -> Storage:
     return Storage.from_url(os.getenv("POLILOOM_ARCHIVE_ROOT", "./archives"))
 
 
-def _detect_source_language(
-    source: Source, document: BeautifulSoup, db: Session
-) -> None:
+def _detect_source_language(source: Source, document: JustHTML, db: Session) -> None:
     """Link a non-Wikipedia source to the language declared by its HTML."""
-    lang = document.html.get("lang") if document.html else None
+    root = document.query_one("html")
+    lang = root.attrs.get("lang") if root else None
     if not isinstance(lang, str) or not lang.strip():
         logger.debug("No HTML language found for source %s", source.id)
         return
@@ -78,17 +78,17 @@ def _detect_source_language(
 async def _extract_passages(
     db: Session, source: Source, politician: Politician, html: bytes
 ) -> None:
-    document = BeautifulSoup(html.decode(), "html.parser")
+    segments = await run_in_threadpool(segment_html, html)
+    document = JustHTML(html.decode(), sanitize=False)
     if source.wikipedia_project_id:
         # The revision link points at the actual article even after a redirect.
-        link = document.select_one("#t-permalink a[href]")
-        source.permanent_url = link["href"] if link else None
+        link = document.query_one("#t-permalink a[href]")
+        source.permanent_url = link.attrs["href"] if link else None
         source.link_languages_from_project(db)
     else:
         _detect_source_language(source, document, db)
 
-    content = " ".join(document.get_text(" ").split())
-    if not content:
+    if not segments:
         source.status = SourceStatus.INVALID_CONTENT
         return
 
@@ -98,16 +98,24 @@ async def _extract_passages(
     entities = entity_context(db, {wikidata_id}, languages)
     # Keep the review document even if the extractor fails.
     db.commit()
-    quotations = await extract_evidence(content, wikidata_id, entities)
-    if not quotations:
+    passages = await extract_evidence(segments, wikidata_id, entities)
+    if not passages:
         source.status = SourceStatus.DONE
         return
 
     db.execute(
         insert(Passage).on_conflict_do_nothing(),
         [
-            {"subject_id": wikidata_id, "source_id": source_id, "quotation": quote}
-            for quote in quotations
+            {
+                "subject_id": wikidata_id,
+                "source_id": source_id,
+                "quotation": "".join(s.text for s in passage).strip(),
+                "start_node": passage[0].start[0],
+                "start_offset": passage[0].start[1],
+                "end_node": passage[-1].end[0],
+                "end_offset": passage[-1].end[1],
+            }
+            for passage in passages
         ],
     )
 

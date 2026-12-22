@@ -58,7 +58,8 @@ class TestSourcesAPI:
                 ) as extract,
             ):
                 await extract_source(db_session, source, sample_politician)
-            assert extract.await_args.args[0] == name
+            (segment,) = extract.await_args.args[0]
+            assert segment.text == name
             sources.append((source.id, name))
 
         for source_id, name in sources:

@@ -1,6 +1,16 @@
 """Source passages shared by actions about the same subject."""
 
-from sqlalchemy import Column, DateTime, ForeignKey, Index, String, Text, func, text
+from sqlalchemy import (
+    Column,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
@@ -22,17 +32,24 @@ class Passage(Base):
         UUID(as_uuid=True), ForeignKey("sources.id"), nullable=False, index=True
     )
     quotation = Column(Text, nullable=False)
+    # Half-open DOM range in the source's standalone HTML; nullable during backfill.
+    start_node = Column(Integer)
+    start_offset = Column(Integer)
+    end_node = Column(Integer)
+    end_offset = Column(Integer)
     created_at = Column(
         DateTime(timezone=True), server_default=func.clock_timestamp(), nullable=False
     )
 
-    # Quotations can exceed PostgreSQL's btree entry size limit.
     __table_args__ = (
         Index(
-            "uq_passages_quotation",
+            "uq_passages_location",
             subject_id,
             source_id,
-            func.md5(quotation),
+            start_node,
+            start_offset,
+            end_node,
+            end_offset,
             unique=True,
         ),
     )
