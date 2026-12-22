@@ -1,11 +1,4 @@
-import type {
-  CountryResponse,
-  LanguageResponse,
-  Passage,
-  SearchEntity,
-  TermLabels,
-  TermMaps,
-} from '@/types'
+import type { CountryResponse, LanguageResponse, Passage, TermLabels, TermMaps } from '@/types'
 
 // Typed factories for backend-mirrored response types. Each returns a
 // complete, schema-exact object; tests override only the fields they
@@ -38,18 +31,6 @@ export function country(overrides: Partial<CountryResponse> = {}): CountryRespon
     wikidata_id: 'Q30',
     terms: labelTerms({ en: 'United States' }),
     citizenships_count: 0,
-    ...overrides,
-  }
-}
-
-export function searchEntity(overrides: Partial<SearchEntity> = {}): SearchEntity {
-  return {
-    wikidata_id: 'Q64',
-    terms: {
-      labels: { en: 'Berlin' },
-      descriptions: { en: 'capital of Germany' },
-      aliases: {},
-    },
     ...overrides,
   }
 }

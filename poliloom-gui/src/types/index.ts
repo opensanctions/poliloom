@@ -50,8 +50,6 @@ export interface SearchEntity {
   terms: TermMaps
 }
 
-export type SearchFn = (query: string) => Promise<SearchEntity[]>
-
 /** A decided action as submitted for review. */
 export interface SubmittedAction {
   id: string
