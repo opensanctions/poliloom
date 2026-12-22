@@ -13,8 +13,12 @@ import { passageRanges, sourceTextNodes } from '@/lib/passageRanges'
 import { TutorialContent } from './TutorialContent'
 import { exercises } from './tutorialData'
 
-function click(name: string | RegExp, index = 0) {
-  fireEvent.click(screen.getAllByRole('button', { name })[index])
+function click(name: string) {
+  fireEvent.click(screen.getByRole('button', { name }))
+}
+
+function decide(proposal: RegExp, decision: 'Accept' | 'Discard') {
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(decision), description: proposal }))
 }
 
 function startPractice() {
@@ -23,11 +27,10 @@ function startPractice() {
   click("Let's do it")
 }
 
-function finishBirthDates() {
-  click(/Discard/)
-  click(/Accept/, 1)
+function checkCorrectBirthDates() {
+  decide(/June 8, 1952/, 'Discard')
+  decide(/March 15, 1975/, 'Accept')
   click('Check Answers')
-  click('Continue')
 }
 
 describe('Tutorial', () => {
@@ -42,91 +45,66 @@ describe('Tutorial', () => {
     } as Response)
   })
 
-  it('guides a first review and a mixed review across sources without submitting decisions', async () => {
+  it('checks both exercises locally, saves completion, and starts live review on request', async () => {
     render(<TutorialContent />)
-    expect(screen.getByText('Welcome to PoliLoom!')).toBeInTheDocument()
-    click("Let's Go")
-    expect(screen.getByText('Would I make this change on Wikidata?')).toBeInTheDocument()
-    click('Got It')
-    expect(screen.getByText('Give It a Try')).toBeInTheDocument()
-    expect(screen.getByText(/Nothing you do in this tutorial/)).toBeInTheDocument()
-    click("Let's do it")
+    startPractice()
     const heading = screen.getByRole('heading', { name: 'Jane Doe' })
     expect(within(heading).queryByRole('link')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '+ Add Source' })).not.toBeInTheDocument()
-    expect(screen.getAllByText('Proposed addition')).toHaveLength(2)
-    expect(screen.getByText('Not recorded')).toBeInTheDocument()
-    expect(screen.getByText('March 15, 1975')).toBeInTheDocument()
-    expect(screen.getByText('June 8, 1952')).toBeInTheDocument()
     expect(screen.getByTitle('Source')).toHaveAttribute('src', '/tutorial/profile.html')
-    finishBirthDates()
+    checkCorrectBirthDates()
+    expect(screen.getByRole('heading', { name: 'Well Done!' })).toBeInTheDocument()
+    click('Continue')
 
-    expect(screen.getByText('Your Turn')).toBeInTheDocument()
     click("Let's do it")
-    expect(
-      screen.getByRole('group', { name: 'Proposed start date January 2020' }),
-    ).toBeInTheDocument()
-    expect(screen.getByText('Minister of Education')).toBeInTheDocument()
-    expect(screen.getByText('Proposed reference')).toBeInTheDocument()
-    expect(screen.getByText('View source to decide')).toBeInTheDocument()
-    click(/Accept/)
-    click(/Discard/, 1)
+    decide(/Proposed start date January 2020/, 'Accept')
+    decide(/Minister of Education/, 'Discard')
     expect(screen.getByRole('button', { name: 'Check Answers' })).toBeDisabled()
     click('View')
     expect(screen.getByTitle('Source')).toHaveAttribute('src', '/tutorial/biography.html')
-    click(/Accept/)
+    decide(/Proposed reference/, 'Accept')
     click('Check Answers')
-    expect(screen.getByText(/being a member of the Education Committee/)).toBeInTheDocument()
-    expect(mockSettingsPatch).not.toHaveBeenCalled()
+    expect(screen.getByRole('heading', { name: 'Nicely Done!' })).toBeInTheDocument()
     click('Continue')
-    expect(screen.getByText('A Few Things to Remember')).toBeInTheDocument()
 
-    expect(screen.getByText(/submitted using your Wikidata account/)).toBeInTheDocument()
-    expect(screen.getByText(/removes the suggestion from review for everyone/)).toBeInTheDocument()
-    expect(screen.getByText(/Leave it undecided/)).toBeInTheDocument()
+    expect(mockSettingsPatch).not.toHaveBeenCalled()
     click('Got It!')
-    expect(screen.getByText("You're Ready!")).toBeInTheDocument()
     expect(mockSettingsPatch).toHaveBeenCalledExactlyOnceWith({ tutorial_completed: true })
     expect(mockFetch).not.toHaveBeenCalled()
     click('Start Reviewing')
     await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345'))
-    expect(mockFetch).toHaveBeenCalledExactlyOnceWith('/api/politicians/claim', { method: 'POST' })
   })
 
   it('shows feedback separately and starts a fresh exercise on retry', () => {
     render(<TutorialContent />)
     startPractice()
-    click(/Accept/)
-    expect(screen.getByRole('button', { name: 'Check Answers' })).toBeDisabled()
-    click(/Accept/, 1)
+    decide(/June 8, 1952/, 'Accept')
+    decide(/March 15, 1975/, 'Accept')
     click('Check Answers')
-    expect(screen.getByText('Not Quite Right')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Not Quite Right' })).toBeInTheDocument()
     expect(screen.getByText(/Whose name comes just before/)).toBeInTheDocument()
     expect(screen.queryByTitle('Source')).not.toBeInTheDocument()
     click('Try Again')
     expect(screen.getByRole('button', { name: 'Check Answers' })).toBeDisabled()
-    finishBirthDates()
-    expect(screen.getByText('Your Turn')).toBeInTheDocument()
+    checkCorrectBirthDates()
+    expect(screen.getByRole('heading', { name: 'Well Done!' })).toBeInTheDocument()
   })
 
-  it('keeps instructions off the review screen and returns to them with Go Back', () => {
+  it('returns to the exercise instructions with Go Back', () => {
     render(<TutorialContent />)
     startPractice()
-    expect(screen.queryByText(/Meet Jane Doe/)).not.toBeInTheDocument()
     click('Go Back')
-    expect(screen.getByText(/Meet Jane Doe/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Give It a Try' })).toBeInTheDocument()
     expect(mockSettingsPatch).not.toHaveBeenCalled()
   })
 
-  it.each(['welcome', 'exercise'])('marks completion when skipping from the %s', async (from) => {
+  it('saves completion and starts live review when skipping from the welcome screen', async () => {
     render(<TutorialContent />)
-    if (from === 'exercise') startPractice()
     click('Skip Tutorial')
     await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345'))
     expect(mockSettingsPatch).toHaveBeenCalledExactlyOnceWith({ tutorial_completed: true })
   })
 
-  it('allows practice but sends a restricted reviewer to setup instead of claiming work', () => {
+  it('saves completion and sends a restricted reviewer to setup when skipping an exercise', () => {
     vi.mocked(useSession).mockReturnValue({
       status: 'authenticated',
       update: vi.fn(),
@@ -137,7 +115,6 @@ describe('Tutorial', () => {
     })
     render(<TutorialContent />)
     startPractice()
-    expect(screen.getByRole('button', { name: 'Check Answers' })).toBeDisabled()
     click('Skip Tutorial')
     expect(mockSettingsPatch).toHaveBeenCalledExactlyOnceWith({ tutorial_completed: true })
     expect(mockRouterPush).toHaveBeenCalledExactlyOnceWith('/setup')

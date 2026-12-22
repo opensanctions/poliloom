@@ -8,9 +8,6 @@ import { PoliticianHeader } from '@/components/evaluation/PoliticianHeader'
 import { useSettings } from '@/contexts/SettingsContext'
 import { useClaimPolitician } from '@/hooks/useClaimPolitician'
 import { TutorialActions } from './_components/TutorialActions'
-import { TutorialFooter } from './_components/TutorialFooter'
-import { SuccessFeedback } from './_components/SuccessFeedback'
-import { ErrorFeedback } from './_components/ErrorFeedback'
 import { exercises, type Exercise } from './tutorialData'
 
 function ReviewExercise({
@@ -36,12 +33,23 @@ function ReviewExercise({
         onCheck(actions.every(({ id, is_accepted }) => answers[id] === is_accepted))
       }}
       footer={({ decidedCount, submit }) => (
-        <TutorialFooter
-          onSkip={onSkip}
-          isComplete={decidedCount === politician.actions.length}
-          onSubmit={submit}
-          onBack={onBack}
-        />
+        <div className="flex justify-between items-center">
+          <Button variant="secondary" onClick={onSkip}>
+            Skip Tutorial
+          </Button>
+          <div className="flex gap-3">
+            <Button onClick={onBack} variant="secondary" size="large">
+              Go Back
+            </Button>
+            <Button
+              onClick={submit}
+              disabled={decidedCount !== politician.actions.length}
+              size="large"
+            >
+              Check Answers
+            </Button>
+          </div>
+        </div>
       )}
     />
   )
@@ -54,6 +62,14 @@ export function TutorialContent() {
   const { claimAndNavigate: startReview, isClaiming, restriction } = useClaimPolitician()
   const [step, setStep] = useState<Step>('welcome')
   const [phase, setPhase] = useState<'intro' | 'review' | 'success' | 'error'>('intro')
+
+  const markCompleted = () => {
+    if (settings?.tutorial_completed === false) void patch({ tutorial_completed: true })
+  }
+  const skipTutorial = () => {
+    markCompleted()
+    void startReview()
+  }
 
   if (step === 'welcome') {
     return (
@@ -68,7 +84,11 @@ export function TutorialContent() {
             <strong>Your job is to decide which changes are worth making.</strong>
           </p>
         </div>
-        <TutorialActions onSkip={startReview} buttonText="Let's Go" onNext={() => setStep('how')} />
+        <TutorialActions
+          onSkip={skipTutorial}
+          buttonText="Let's Go"
+          onNext={() => setStep('how')}
+        />
       </CenteredCard>
     )
   }
@@ -87,7 +107,7 @@ export function TutorialContent() {
             <strong>Would I make this change on Wikidata?</strong>
           </p>
         </div>
-        <TutorialActions onSkip={startReview} buttonText="Got It" onNext={() => setStep(0)} />
+        <TutorialActions onSkip={skipTutorial} buttonText="Got It" onNext={() => setStep(0)} />
       </CenteredCard>
     )
   }
@@ -103,32 +123,32 @@ export function TutorialContent() {
             <p>{exercise.instruction}</p>
             {step === 0 && <p>Nothing you do in this tutorial will be submitted to Wikidata.</p>}
           </div>
-          <TutorialActions onSkip={startReview} buttonText="Let's do it" onNext={review} />
+          <TutorialActions onSkip={skipTutorial} buttonText="Let's do it" onNext={review} />
         </CenteredCard>
       )
     }
     if (phase === 'success') {
       return (
-        <SuccessFeedback
-          title={exercise.successTitle}
-          message={exercise.explanation}
-          onNext={() => {
-            setPhase('intro')
-            setStep(step + 1 < exercises.length ? step + 1 : 'takeaways')
-          }}
-          onSkip={startReview}
-        />
+        <CenteredCard emoji="🎉" title={exercise.successTitle}>
+          <p className="mb-8">{exercise.explanation}</p>
+          <TutorialActions
+            buttonText="Continue"
+            onNext={() => {
+              setPhase('intro')
+              setStep(step + 1 < exercises.length ? step + 1 : 'takeaways')
+            }}
+            onSkip={skipTutorial}
+          />
+        </CenteredCard>
       )
     }
     if (phase === 'error') {
       return (
-        <ErrorFeedback
-          title="Not Quite Right"
-          message={exercise.instruction}
-          hint={exercise.hint}
-          onRetry={review}
-          onSkip={startReview}
-        />
+        <CenteredCard emoji="🤔" title="Not Quite Right">
+          <p className="mb-4">{exercise.instruction}</p>
+          <p className="mb-8 text-accent-foreground font-medium">{exercise.hint}</p>
+          <TutorialActions buttonText="Try Again" onNext={review} onSkip={skipTutorial} />
+        </CenteredCard>
       )
     }
     return (
@@ -136,14 +156,14 @@ export function TutorialContent() {
         exercise={exercise}
         onCheck={(correct) => setPhase(correct ? 'success' : 'error')}
         onBack={() => setPhase('intro')}
-        onSkip={startReview}
+        onSkip={skipTutorial}
       />
     )
   }
 
   if (step === 'takeaways') {
     const finish = () => {
-      if (settings?.tutorial_completed === false) void patch({ tutorial_completed: true })
+      markCompleted()
       setStep('complete')
     }
     return (
@@ -162,7 +182,7 @@ export function TutorialContent() {
           </p>
           <p>You don&apos;t have to make a decision about every suggestion.</p>
         </div>
-        <TutorialActions onSkip={startReview} buttonText="Got It!" onNext={finish} />
+        <TutorialActions onSkip={skipTutorial} buttonText="Got It!" onNext={finish} />
       </CenteredCard>
     )
   }
