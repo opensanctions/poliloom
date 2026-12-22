@@ -1,14 +1,29 @@
 'use client'
 
 import { Button } from '@/components/ui/Button'
-import { useTheme } from '@/contexts/ThemeContext'
+import { useEffect } from 'react'
+import { readThemeCookie, writeThemeCookie, type Theme } from '@/lib/cookies'
+
+function applyTheme(theme: Theme) {
+  document.documentElement.classList.remove('light', 'dark')
+  document.documentElement.classList.add(theme)
+}
 
 export function ThemeToggle() {
-  const { setTheme } = useTheme()
+  useEffect(() => {
+    const preference = window.matchMedia('(prefers-color-scheme: dark)')
+    const followSystem = (event: MediaQueryListEvent) => {
+      if (!readThemeCookie()) applyTheme(event.matches ? 'dark' : 'light')
+    }
+    preference.addEventListener('change', followSystem)
+    return () => preference.removeEventListener('change', followSystem)
+  }, [])
 
   const toggleTheme = () => {
     const isDark = document.documentElement.classList.contains('dark')
-    setTheme(isDark ? 'light' : 'dark')
+    const theme = isDark ? 'light' : 'dark'
+    writeThemeCookie(theme)
+    applyTheme(theme)
   }
 
   return (

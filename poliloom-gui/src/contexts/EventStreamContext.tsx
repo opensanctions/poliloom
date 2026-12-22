@@ -1,47 +1,32 @@
 'use client'
 
-import {
-  createContext,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useCallback,
-  useState,
-  useContext,
-} from 'react'
+import { createContext, useEffect, useEffectEvent, useRef, useCallback, useContext } from 'react'
 import { useSession } from 'next-auth/react'
 import type { SSEEvent, SSEEventType, SSEEventByType } from '@/types'
 
 type EventHandler = (event: SSEEvent) => void
 
-interface EventStreamContextType {
-  subscribe: (eventType: SSEEventType, handler: EventHandler) => () => void
-}
+type Subscribe = (eventType: SSEEventType, handler: EventHandler) => () => void
 
-const EventStreamContext = createContext<EventStreamContextType | null>(null)
+const EventStreamContext = createContext<Subscribe | null>(null)
 
 export function EventStreamProvider({ children }: { children: React.ReactNode }) {
   const { status } = useSession()
-  const listenersRef = useRef<Map<string, Set<EventHandler>>>(new Map())
-  const eventSourceRef = useRef<EventSource | null>(null)
-  const [, setConnected] = useState(false)
+  const listenersRef = useRef<Map<SSEEventType, Set<EventHandler>>>(new Map())
 
   useEffect(() => {
     if (status !== 'authenticated') return
 
     const es = new EventSource('/api/events')
-    eventSourceRef.current = es
 
     es.onmessage = (e) => {
+      let event: SSEEvent
       try {
-        const event: SSEEvent = JSON.parse(e.data)
-        const handlers = listenersRef.current.get(event.type)
-        if (handlers) {
-          handlers.forEach((handler) => handler(event))
-        }
+        event = JSON.parse(e.data)
       } catch {
-        // ignore malformed events
+        return
       }
+      listenersRef.current.get(event?.type)?.forEach((handler) => handler(event))
     }
 
     es.addEventListener('keepalive', () => {
@@ -50,7 +35,6 @@ export function EventStreamProvider({ children }: { children: React.ReactNode })
 
     es.onopen = () => {
       console.log('[SSE] connection opened at', new Date().toISOString())
-      setConnected(true)
     }
     es.onerror = (e) => {
       console.log(
@@ -60,48 +44,33 @@ export function EventStreamProvider({ children }: { children: React.ReactNode })
         es.readyState,
         e,
       )
-      setConnected(false)
     }
 
-    return () => {
-      es.close()
-      eventSourceRef.current = null
-      setConnected(false)
-    }
+    return () => es.close()
   }, [status])
 
   const subscribe = useCallback((eventType: SSEEventType, handler: EventHandler) => {
-    if (!listenersRef.current.has(eventType)) {
-      listenersRef.current.set(eventType, new Set())
-    }
-    listenersRef.current.get(eventType)!.add(handler)
-
+    const listeners = listenersRef.current
+    const handlers = listeners.get(eventType) ?? new Set<EventHandler>()
+    listeners.set(eventType, handlers)
+    handlers.add(handler)
     return () => {
-      const handlers = listenersRef.current.get(eventType)
-      if (handlers) {
-        handlers.delete(handler)
-        if (handlers.size === 0) {
-          listenersRef.current.delete(eventType)
-        }
-      }
+      handlers.delete(handler)
+      if (!handlers.size) listeners.delete(eventType)
     }
   }, [])
 
-  return <EventStreamContext.Provider value={{ subscribe }}>{children}</EventStreamContext.Provider>
+  return <EventStreamContext.Provider value={subscribe}>{children}</EventStreamContext.Provider>
 }
 
 export function useEventStream<T extends SSEEventType>(
   eventType: T,
   handler: (event: SSEEventByType<T>) => void,
-  deps: React.DependencyList,
 ) {
-  const context = useContext(EventStreamContext)
+  const subscribe = useContext(EventStreamContext)
   const onEvent = useEffectEvent(handler)
 
   useEffect(() => {
-    if (!context) return
-    const stableHandler: EventHandler = (event) => onEvent(event as SSEEventByType<T>)
-    return context.subscribe(eventType, stableHandler)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [context, eventType, ...deps])
+    return subscribe?.(eventType, (event) => onEvent(event as SSEEventByType<T>))
+  }, [subscribe, eventType])
 }

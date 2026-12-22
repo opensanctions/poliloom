@@ -1,8 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import {
   FILTER_LANGUAGES_COOKIE,
-  FILTER_COUNTRIES_COOKIE,
-  THEME_COOKIE,
   deserializeFilterCookieValue,
   getCookie,
   writeFilterCookie,

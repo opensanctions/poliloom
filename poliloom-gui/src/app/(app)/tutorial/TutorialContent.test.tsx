@@ -50,6 +50,7 @@ describe('Tutorial', () => {
     startPractice()
     const heading = screen.getByRole('heading', { name: 'Jane Doe' })
     expect(within(heading).queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '+ Add Source' })).not.toBeInTheDocument()
     expect(screen.getByTitle('Source')).toHaveAttribute('src', '/tutorial/profile.html')
     checkCorrectBirthDates()
     expect(screen.getByRole('heading', { name: 'Well Done!' })).toBeInTheDocument()

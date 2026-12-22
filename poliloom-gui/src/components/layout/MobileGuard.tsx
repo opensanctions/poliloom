@@ -1,5 +1,3 @@
-'use client'
-
 import { ReactNode } from 'react'
 import { CenteredCard } from '@/components/ui/CenteredCard'
 

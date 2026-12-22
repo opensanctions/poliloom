@@ -114,15 +114,11 @@ export function PoliticianEvaluation({ politician: initial }: PoliticianEvaluati
     }
   }, [politician, proposals, setSelection])
 
-  useEventStream(
-    'source_status',
-    (event) => {
-      if (pause || !event.wikidata_ids.includes(politician.wikidata_id)) return
-      noteSourceOutcome(event.source_id, event)
-      return refreshSources()
-    },
-    [politician.wikidata_id],
-  )
+  useEventStream('source_status', (event) => {
+    if (pause || !event.wikidata_ids.includes(politician.wikidata_id)) return
+    noteSourceOutcome(event.source_id, event)
+    return refreshSources()
+  })
 
   const submit = useCallback(
     async (payload: ReviewSubmitPayload) => {

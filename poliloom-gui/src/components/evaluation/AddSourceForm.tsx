@@ -13,14 +13,7 @@ export function AddSourceForm({ onSubmit }: AddSourceFormProps) {
   const [url, setUrl] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const isValidUrl = (() => {
-    try {
-      new URL(url)
-      return true
-    } catch {
-      return false
-    }
-  })()
+  const isValidUrl = URL.canParse(url)
 
   const handleSubmit = async () => {
     if (!isValidUrl) return
@@ -49,13 +42,21 @@ export function AddSourceForm({ onSubmit }: AddSourceFormProps) {
 
   return (
     <div className="border border-border rounded-lg px-6 py-5 space-y-3">
-      <Input
-        placeholder="https://..."
-        value={url}
-        onChange={(e) => setUrl(e.target.value)}
-        disabled={isSubmitting}
-        error={error ?? undefined}
-      />
+      <div>
+        <Input
+          aria-label="Source URL"
+          placeholder="https://..."
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          disabled={isSubmitting}
+          aria-invalid={Boolean(error)}
+        />
+        {error && (
+          <p role="alert" className="mt-1 text-sm text-danger-foreground">
+            {error}
+          </p>
+        )}
+      </div>
       <div className="flex gap-2">
         <Button size="small" onClick={handleSubmit} disabled={!isValidUrl || isSubmitting}>
           {isSubmitting ? 'Adding...' : '+ Add'}

@@ -1,26 +1,22 @@
-import { passage } from '@/test/factories'
+import {
+  passage,
+  terms,
+  timeContent,
+  entityContent,
+  fact,
+  statement,
+  addAction,
+  refineAction,
+  startTimeQualifier,
+} from '@/test/factories'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, fireEvent, waitFor, render, within, act } from '@testing-library/react'
 import { useSession } from 'next-auth/react'
-import '@/test/mocks'
 import { mockRouterPush, mockRouterRefresh, mockFetch, mockUseFilters } from '@/test/mocks'
 import { fetchWithAuth } from '@/lib/api-auth'
 import { PoliticianEvaluation } from './PoliticianEvaluation'
 import PoliticianPage from './page'
-import type {
-  Action,
-  ActionEvidence,
-  Politician,
-  RestSnak,
-  RestStatement,
-  RestValue,
-  SourceResponse,
-  SourceStatus,
-  SourceStatusEvent,
-  Statement,
-  StatementFact,
-  TermMaps,
-} from '@/types'
+import type { Politician, SourceResponse, SourceStatus, SourceStatusEvent } from '@/types'
 
 vi.mock('@/lib/api-auth', () => ({ fetchWithAuth: vi.fn() }))
 vi.mock('@/lib/filters', () => ({ resolveLanguageQids: async () => [] }))
@@ -32,24 +28,6 @@ vi.mock('@/contexts/EventStreamContext', () => ({
 
 // --- Fixtures ---
 
-const terms = (labels: Record<string, string>): TermMaps => ({
-  labels,
-  descriptions: {},
-  aliases: {},
-})
-
-const timeContent = (time: string, precision = 11): RestValue => ({
-  type: 'value',
-  content: { time, precision, calendarmodel: 'http://www.wikidata.org/entity/Q1985727' },
-})
-
-const entityContent = (qid: string): RestValue => ({ type: 'value', content: qid })
-
-const startTimeQualifier = (time: string): RestSnak => ({
-  property: { id: 'P580' },
-  value: timeContent(time),
-})
-
 const testSource: SourceResponse = {
   id: 'archived-1',
   url: 'https://en.wikipedia.org/wiki/Test',
@@ -58,93 +36,23 @@ const testSource: SourceResponse = {
   language_qids: [],
 }
 
-const testEvidence: ActionEvidence = {
-  source: testSource,
-  passages: [passage('p0', 'born on January 1, 1970')],
-}
-
-function fact(propertyId: string, value: RestValue, qualifiers: RestSnak[] = []): StatementFact {
-  return { property: { id: propertyId }, value, qualifiers }
-}
-
-function createAction(
-  id: string,
-  propertyId: string,
-  value: RestValue,
-  options: {
-    qualifiers?: RestSnak[]
-    entityTerms?: TermMaps | null
-    evidence?: ActionEvidence[]
-    groupKey?: string
-  } = {},
-): Action {
-  return {
-    id,
-    target_wikidata_statement_id: null,
-    before: null,
-    after: fact(propertyId, value, options.qualifiers ?? []),
-    references_to_add: [],
-    group_key: options.groupKey ?? id,
-    change: 'add',
-    entity_terms: options.entityTerms ?? null,
-    evidence: options.evidence ?? [],
-  }
-}
-
-function refineAction(
-  id: string,
-  statementId: string,
-  before: StatementFact,
-  after: StatementFact,
-  options: { entityTerms?: TermMaps | null; evidence?: ActionEvidence[]; groupKey?: string } = {},
-): Action {
-  return {
-    id,
-    target_wikidata_statement_id: statementId,
-    before,
-    after,
-    references_to_add: [],
-    group_key: options.groupKey ?? id,
-    change: 'refine',
-    entity_terms: options.entityTerms ?? null,
-    evidence: options.evidence ?? [],
-  }
-}
-
-function makeStatement(
-  id: string,
-  propertyId: string,
-  value: RestValue,
-  options: { qualifiers?: RestSnak[]; entityTerms?: TermMaps | null } = {},
-): Statement {
-  const document: RestStatement = {
-    id,
-    rank: 'normal',
-    property: { id: propertyId },
-    value,
-    qualifiers: options.qualifiers ?? [],
-    references: [],
-  }
-  return { id, document, entity_terms: options.entityTerms ?? null }
-}
-
 const politician: Politician = {
   wikidata_id: 'Q987654',
   terms: terms({ en: 'Test Politician' }),
   sources: [testSource],
   statements: [
-    makeStatement('stmt-1', 'P569', timeContent('+1970-01-01T00:00:00Z')),
-    makeStatement('stmt-2', 'P39', entityContent('Q555'), {
+    statement('stmt-1', 'P569', timeContent('+1970-01-01T00:00:00Z')),
+    statement('stmt-2', 'P39', entityContent('Q555'), {
       qualifiers: [startTimeQualifier('+2020-01-01T00:00:00Z')],
       entityTerms: terms({ en: 'Mayor of Test City' }),
     }),
   ],
   actions: [
-    createAction('action-1', 'P19', entityContent('Q123'), {
+    addAction('action-1', 'P19', entityContent('Q123'), {
       entityTerms: terms({ en: 'Test City' }),
       evidence: [{ source: testSource, passages: [passage('p1', 'was born in Test City')] }],
     }),
-    createAction('action-2', 'P27', entityContent('Q142'), {
+    addAction('action-2', 'P27', entityContent('Q142'), {
       entityTerms: terms({ en: 'France' }),
       evidence: [{ source: testSource, passages: [passage('p2', 'French politician')] }],
     }),
@@ -184,7 +92,7 @@ function notifySource(
 
 describe('PoliticianEvaluation', () => {
   beforeEach(() => {
-    mockFetch.mockImplementation((url, options) => {
+    mockFetch.mockImplementation((_url, options) => {
       if (options?.method === 'PATCH') {
         return mockApiResponse({ success: true, message: 'OK', errors: [] })
       }
@@ -435,7 +343,7 @@ describe('PoliticianEvaluation', () => {
       message: 'Recorded 0 decisions or skips',
       errors: ['Action action-1 is not pending'],
     }
-    mockFetch.mockImplementation((url, options) => {
+    mockFetch.mockImplementation((_url, options) => {
       if (options?.method === 'PATCH') {
         return mockApiResponse(result)
       }
@@ -669,7 +577,7 @@ describe('PoliticianEvaluation', () => {
 
 describe('PoliticianEvaluation - no next politician', () => {
   beforeEach(() => {
-    mockFetch.mockImplementation((url, options) => {
+    mockFetch.mockImplementation((_url, options) => {
       if (options?.method === 'PATCH') {
         return mockApiResponse({ success: true, message: 'OK', errors: [] })
       }

@@ -1,17 +1,16 @@
 'use client'
 
 import { useEffect, useId, useRef, useState } from 'react'
-import type { ChangeEvent, InputHTMLAttributes, KeyboardEvent } from 'react'
-import Link from 'next/link'
+import type { KeyboardEvent } from 'react'
+import { useRouter } from 'next/navigation'
 import { Input } from '@/components/ui/Input'
 import { Spinner } from '@/components/ui/Spinner'
 import { useLabelLanguages } from '@/contexts/LabelLanguageContext'
 import { best_description, best_label } from '@/lib/labels'
 import type { SearchEntity } from '@/types'
 
-type SearchBoxProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'defaultValue'>
-
-export function SearchBox({ onChange, onKeyDown, ...props }: SearchBoxProps) {
+export function SearchBox() {
+  const router = useRouter()
   const labelLanguages = useLabelLanguages()
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<SearchEntity[]>([])
@@ -68,29 +67,22 @@ export function SearchBox({ onChange, onKeyDown, ...props }: SearchBoxProps) {
     }
   }, [activeOptionId])
 
-  function clearSearch() {
-    setQuery('')
-    setResults([])
-    setIsLoading(false)
-    setActiveIndex(-1)
-  }
-
-  function handleChange(event: ChangeEvent<HTMLInputElement>) {
-    onChange?.(event)
-    if (event.defaultPrevented) return
-
-    const value = event.currentTarget.value
-    if (value) {
-      setQuery(value)
-      setIsLoading(true)
-    } else {
-      clearSearch()
+  function changeQuery(value: string) {
+    setQuery(value)
+    setIsLoading(Boolean(value))
+    if (!value) {
+      setResults([])
+      setActiveIndex(-1)
     }
   }
 
+  function select(qid: string) {
+    changeQuery('')
+    router.push(`/politician/${qid}`)
+  }
+
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    onKeyDown?.(event)
-    if (!isOpen || event.defaultPrevented) return
+    if (!isOpen) return
 
     switch (event.key) {
       case 'ArrowDown':
@@ -103,8 +95,7 @@ export function SearchBox({ onChange, onKeyDown, ...props }: SearchBoxProps) {
         break
       case 'Enter':
         event.preventDefault()
-        // Activate the existing result link without moving focus out of the input.
-        if (activeOptionId) document.getElementById(activeOptionId)?.click()
+        if (activeIndex >= 0) select(results[activeIndex].wikidata_id)
         break
       case 'Escape':
         event.preventDefault()
@@ -119,9 +110,9 @@ export function SearchBox({ onChange, onKeyDown, ...props }: SearchBoxProps) {
       <Input
         type="text"
         placeholder="Search politicians..."
-        {...props}
+        aria-label="Search politicians"
         value={query}
-        onChange={handleChange}
+        onChange={(event) => changeQuery(event.target.value)}
         onKeyDown={handleKeyDown}
         role="combobox"
         aria-autocomplete="list"
@@ -147,26 +138,22 @@ export function SearchBox({ onChange, onKeyDown, ...props }: SearchBoxProps) {
             const description = best_description(terms, labelLanguages)
             const isActive = activeIndex === index
             return (
-              <li key={wikidata_id} role="presentation">
-                <Link
-                  id={`${listId}-${index}`}
-                  href={`/politician/${wikidata_id}`}
-                  prefetch={false}
-                  tabIndex={-1}
-                  role="option"
-                  aria-selected={isActive}
-                  onNavigate={clearSearch}
-                  onMouseMove={() => setActiveIndex(index)}
-                  className={`block px-3 py-2 ${isActive ? 'bg-accent-muted' : ''}`}
-                >
-                  <div className="text-foreground">
-                    {best_label(terms, labelLanguages, wikidata_id)}
-                  </div>
-                  <div className="text-foreground-muted text-sm">
-                    {description && `${description} · `}
-                    {wikidata_id}
-                  </div>
-                </Link>
+              <li
+                key={wikidata_id}
+                id={`${listId}-${index}`}
+                role="option"
+                aria-selected={isActive}
+                onClick={() => select(wikidata_id)}
+                onMouseMove={() => setActiveIndex(index)}
+                className={`cursor-pointer px-3 py-2 ${isActive ? 'bg-accent-muted' : ''}`}
+              >
+                <div className="text-foreground">
+                  {best_label(terms, labelLanguages, wikidata_id)}
+                </div>
+                <div className="text-foreground-muted text-sm">
+                  {description && `${description} · `}
+                  {wikidata_id}
+                </div>
               </li>
             )
           })}

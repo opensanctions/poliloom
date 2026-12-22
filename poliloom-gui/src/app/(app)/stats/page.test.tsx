@@ -1,6 +1,5 @@
-import { describe, it, expect, vi } from 'vitest'
 import { screen, render, fireEvent } from '@testing-library/react'
-import '@/test/mocks'
+import { terms } from '@/test/factories'
 import { mockUseLabelLanguages } from '@/test/mocks'
 import { StatsContent } from './StatsContent'
 import type { StatsResponse } from '@/types'
@@ -13,24 +12,16 @@ const STATS: StatsResponse = {
   country_coverage: [
     {
       wikidata_id: 'Q34',
-      terms: {
-        labels: { sv: 'Sverige', en: 'Sweden' },
-        descriptions: {},
-        aliases: {},
-      },
+      terms: terms({ sv: 'Sverige', en: 'Sweden' }),
       decided_count: 4,
       enriched_count: 6,
       total_count: 10,
     },
     {
       wikidata_id: 'Q17',
-      terms: {
-        labels: { ja: '日本' },
-        descriptions: {},
-        aliases: {},
-      },
-      decided_count: 1,
-      enriched_count: 2,
+      terms: terms({ ja: '日本' }),
+      decided_count: 5,
+      enriched_count: 5,
       total_count: 5,
     },
     {
@@ -45,53 +36,34 @@ const STATS: StatsResponse = {
 }
 
 describe('StatsContent', () => {
-  it('renders title and section headings when stats load', () => {
-    render(<StatsContent stats={STATS} />)
-
-    expect(screen.getByText('Community Stats')).toBeInTheDocument()
-    expect(screen.getByText('Decisions Over Time')).toBeInTheDocument()
-    expect(screen.getByText('Coverage by Country')).toBeInTheDocument()
-  })
-
-  it('shows failure message when stats are null', () => {
-    render(<StatsContent stats={null} />)
-
-    expect(screen.getByText('Failed to load stats.')).toBeInTheDocument()
-    expect(screen.queryByText('Decisions Over Time')).not.toBeInTheDocument()
-  })
-
   it('shows a message when there is no decision data', () => {
     render(<StatsContent stats={{ ...STATS, decisions_timeseries: [] }} />)
 
     expect(screen.getByText('No decision data yet')).toBeInTheDocument()
   })
 
-  it('renders country labels from terms in the browser language', () => {
+  it('displays and filters localized country labels with fallbacks', () => {
     mockUseLabelLanguages.mockReturnValue(['sv'])
 
     render(<StatsContent stats={STATS} />)
 
-    // Rendered twice per row: behind the bar and inside it.
-    expect(screen.getAllByText('Sverige')).not.toHaveLength(0)
-    // Falls back to any available label when the browser language is missing.
-    expect(screen.getAllByText('日本')).not.toHaveLength(0)
-  })
-
-  it('renders the bucket without citizenship as No citizenship', () => {
-    render(<StatsContent stats={STATS} />)
-
-    // Rendered twice per row: behind the bar and inside it.
-    expect(screen.getAllByText('No citizenship')).not.toHaveLength(0)
-  })
-
-  it('filters country rows by label', () => {
-    render(<StatsContent stats={STATS} />)
+    const rows = screen.getAllByRole('listitem')
+    expect(rows[0]).toHaveTextContent('Sverige')
+    expect(rows[1]).toHaveTextContent('日本')
+    expect(rows[2]).toHaveTextContent('No citizenship')
 
     fireEvent.change(screen.getByPlaceholderText('Search countries...'), {
-      target: { value: 'No citizenship' },
+      target: { value: 'sver' },
     })
+    expect(screen.getByRole('listitem')).toHaveTextContent('Sverige')
+  })
 
-    expect(screen.queryByText('Sverige')).not.toBeInTheDocument()
-    expect(screen.getAllByText('No citizenship')).not.toHaveLength(0)
+  it('sorts by total politicians by default and by decisions when selected', () => {
+    render(<StatsContent stats={STATS} />)
+    expect(screen.getAllByRole('listitem')[0]).toHaveTextContent('Sweden')
+    fireEvent.change(screen.getByRole('combobox', { name: 'Sort countries' }), {
+      target: { value: 'decided' },
+    })
+    expect(screen.getAllByRole('listitem')[0]).toHaveTextContent('日本')
   })
 })

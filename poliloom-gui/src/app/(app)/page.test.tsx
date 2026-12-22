@@ -1,5 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, waitFor, act, render, fireEvent } from '@testing-library/react'
+import { screen, waitFor, render, fireEvent } from '@testing-library/react'
 import {
   mockUseSettings,
   mockRouterPush,
@@ -8,39 +7,30 @@ import {
   defaultSettingsContext,
   defaultFiltersContext,
   mockSetLanguages,
+  mockSetCountries,
   mockUseFilters,
   mockUseLabelLanguages,
 } from '@/test/mocks'
 import { HomeContent } from './HomeContent'
 import { country, language, labelTerms } from '@/test/factories'
 
-const mockUseSession = vi.fn()
-const mockSignIn = vi.fn()
-vi.mock('next-auth/react', () => ({
-  useSession: () => mockUseSession(),
-  signIn: (...args: unknown[]) => mockSignIn(...args),
-}))
-
-beforeEach(() => {
-  mockUseSession.mockReturnValue({ data: null, status: 'loading' })
-  mockFetch.mockResolvedValue({
-    ok: true,
-    json: async () => ({ wikidata_id: 'Q12345' }),
-  } as Response)
-  mockUseSettings.mockReturnValue({
-    ...defaultSettingsContext,
-    settings: {
-      tutorial_completed: false,
-    },
-  })
-})
-
-describe('Home Page - review navigation', () => {
-  beforeEach(() => {
-    mockUseSettings.mockReturnValue(defaultSettingsContext)
+describe('Home page', () => {
+  it('offers the tutorial instead of claiming work before the first session', () => {
+    mockUseSettings.mockReturnValue({
+      ...defaultSettingsContext,
+      settings: { tutorial_completed: false },
+    })
+    render(<HomeContent languages={[]} countries={[]} />)
+    expect(screen.getByRole('link', { name: 'Start Tutorial' })).toHaveAttribute(
+      'href',
+      '/tutorial',
+    )
+    expect(screen.queryByRole('button', { name: 'Start Your Session' })).not.toBeInTheDocument()
+    expect(mockFetch).not.toHaveBeenCalled()
   })
 
   it('claims a politician only when starting a session and navigates to its QID', async () => {
+    mockFetch.mockResolvedValueOnce(Response.json({ wikidata_id: 'Q12345' }))
     mockUseFilters.mockReturnValue({
       ...defaultFiltersContext,
       languageQids: ['Q1860'],
@@ -49,23 +39,18 @@ describe('Home Page - review navigation', () => {
     render(<HomeContent languages={[]} countries={[]} />)
 
     expect(mockFetch).not.toHaveBeenCalled()
+    expect(screen.queryByRole('link', { name: 'Start Tutorial' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Start Your Session' }))
 
-    await waitFor(() => {
-      expect(mockFetch).toHaveBeenCalledTimes(1)
-      expect(mockFetch).toHaveBeenCalledWith(
-        '/api/politicians/claim?languages=Q1860&countries=Q30',
-        { method: 'POST' },
-      )
-      expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345')
-    })
+    await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345'))
+    expect(mockFetch).toHaveBeenCalledExactlyOnceWith(
+      '/api/politicians/claim?languages=Q1860&countries=Q30',
+      { method: 'POST' },
+    )
   })
 
   it('shows the disabled empty state after a null claim', async () => {
-    mockFetch.mockResolvedValue({
-      ok: true,
-      json: async () => ({ wikidata_id: null }),
-    } as Response)
+    mockFetch.mockResolvedValueOnce(Response.json({ wikidata_id: null }))
     render(<HomeContent languages={[]} countries={[]} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Start Your Session' }))
@@ -77,14 +62,6 @@ describe('Home Page - review navigation', () => {
     })
   })
 
-  it('renders the empty state when returning home after a null claim', () => {
-    render(<HomeContent languages={[]} countries={[]} initialEmptyResult />)
-
-    expect(screen.getByText(/No politicians found for your current filters/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Start Your Session' })).toBeDisabled()
-    expect(mockFetch).not.toHaveBeenCalled()
-  })
-
   it('re-enables Start Session when filters change after an empty result', () => {
     render(
       <HomeContent
@@ -94,6 +71,7 @@ describe('Home Page - review navigation', () => {
       />,
     )
 
+    expect(screen.getByRole('button', { name: 'Start Your Session' })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: /English/ }))
 
     expect(mockSetLanguages).toHaveBeenCalledWith(['Q1860'])
@@ -104,7 +82,7 @@ describe('Home Page - review navigation', () => {
 })
 
 describe('Home Page (Filter Selection)', () => {
-  it('prevents removing the last selected language', async () => {
+  it('prevents removing the last selected language', () => {
     mockUseFilters.mockReturnValue({
       ...defaultFiltersContext,
       languageQids: ['Q1860'],
@@ -112,10 +90,7 @@ describe('Home Page (Filter Selection)', () => {
 
     render(<HomeContent languages={[language({ sources_count: 10 })]} countries={[]} />)
 
-    const english = screen.getByRole('button', { name: /English/ })
-    expect(english).toBeDisabled()
-    fireEvent.click(english)
-    expect(mockSetLanguages).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: /English/ })).toBeDisabled()
   })
 
   it('renders filter options in the browser language', () => {
@@ -139,36 +114,18 @@ describe('Home Page (Filter Selection)', () => {
     expect(screen.getByRole('button', { name: /USA/ })).toBeInTheDocument()
   })
 
-  it('renders home page with filter options', async () => {
-    await act(async () => {
-      render(<HomeContent languages={[]} countries={[]} />)
-    })
-
-    await waitFor(() => {
-      expect(screen.getByText('Configure Your Session')).toBeInTheDocument()
-    })
-
-    expect(
-      screen.getByText('Pick your focus, then work through politicians at your own pace.'),
-    ).toBeInTheDocument()
-    expect(screen.getByText('What languages can you read?')).toBeInTheDocument()
-    expect(screen.getByText('Which countries are you interested in?')).toBeInTheDocument()
-  })
-
-  it('offers the tutorial before the first session', () => {
-    render(<HomeContent languages={[]} countries={[]} />)
-    expect(screen.getByRole('link', { name: 'Start Tutorial' })).toHaveAttribute(
-      'href',
-      '/tutorial',
+  it('finds countries without suggestions by unaccented name and clears the search on selection', () => {
+    render(
+      <HomeContent
+        languages={[]}
+        countries={[country({ wikidata_id: 'Q1008', terms: labelTerms({ en: 'Côte d’Ivoire' }) })]}
+      />,
     )
-    expect(screen.queryByRole('button', { name: 'Start Your Session' })).not.toBeInTheDocument()
-  })
-
-  it('offers returning reviewers just the session button', () => {
-    mockUseSettings.mockReturnValue(defaultSettingsContext)
-    render(<HomeContent languages={[]} countries={[]} />)
-    expect(screen.queryByRole('link', { name: /tutorial/i })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Start Your Session' })).toBeEnabled()
-    expect(mockFetch).not.toHaveBeenCalled()
+    const search = screen.getByRole('textbox', { name: /countries/ })
+    expect(screen.queryByRole('button', { name: /Ivoire/ })).not.toBeInTheDocument()
+    fireEvent.change(search, { target: { value: 'cote' } })
+    fireEvent.click(screen.getByRole('button', { name: /Côte d’Ivoire/ }))
+    expect(mockSetCountries).toHaveBeenCalledWith(['Q1008'])
+    expect(search).toHaveValue('')
   })
 })

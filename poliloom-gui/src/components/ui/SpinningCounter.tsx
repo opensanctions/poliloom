@@ -1,12 +1,3 @@
-'use client'
-
-interface SpinningCounterProps {
-  value: number
-  className?: string
-  minDigits?: number
-  title?: string
-}
-
 // Height in em units - scales with font size
 const DIGIT_HEIGHT_EM = 1.8
 
@@ -36,21 +27,13 @@ function DigitWheel({ digit }: { digit: number }) {
   )
 }
 
-export function SpinningCounter({
-  value,
-  className = '',
-  minDigits = 4,
-  title,
-}: SpinningCounterProps) {
-  // Convert to string and pad with zeros, always one extra leading zero
-  const valueStr = String(value)
-  const padLength = Math.max(minDigits, valueStr.length + 1)
-  const digits = valueStr.padStart(padLength, '0').split('').map(Number)
+export function SpinningCounter({ value }: { value: number }) {
+  const digits = `0${value}`.padStart(4, '0').split('').map(Number)
 
   return (
     <div
-      className={`inline-flex items-center bg-surface border border-border rounded-md overflow-hidden ${className}`}
-      title={title}
+      aria-hidden="true"
+      className="inline-flex items-center bg-surface border border-border rounded-md overflow-hidden"
     >
       {digits.map((digit, index) => (
         <DigitWheel key={index} digit={digit} />

@@ -1,7 +1,6 @@
 import { headers } from 'next/headers'
 import { SettingsProvider } from '@/contexts/SettingsContext'
 import { EventStreamProvider } from '@/contexts/EventStreamContext'
-import { DecisionCountProvider } from '@/contexts/DecisionCountContext'
 import { FilterProvider } from '@/contexts/FilterContext'
 import { LabelLanguageProvider } from '@/contexts/LabelLanguageContext'
 import { Header } from '@/components/layout/Header'
@@ -31,19 +30,17 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           initialCountryQids={initialCountryQids}
         >
           <EventStreamProvider>
-            <DecisionCountProvider initialCount={decisionCount}>
-              <Header
-                left={<SearchBox />}
-                right={
-                  <>
-                    <DecisionCountButton />
-                    <ThemeToggle />
-                    <AuthButton />
-                  </>
-                }
-              />
-              {children}
-            </DecisionCountProvider>
+            <Header
+              left={<SearchBox />}
+              right={
+                <>
+                  <DecisionCountButton initialCount={decisionCount} />
+                  <ThemeToggle />
+                  <AuthButton />
+                </>
+              }
+            />
+            {children}
           </EventStreamProvider>
         </FilterProvider>
       </SettingsProvider>

@@ -24,7 +24,6 @@
   --surface: var(--color-white);
   --surface-muted: var(--color-gray-50);
   --surface-hover: var(--color-gray-100);
-  --surface-active: var(--color-gray-200);
 
   /* Text */
   --foreground: var(--color-neutral-900);
@@ -52,21 +51,18 @@
   --accent-on-solid-muted: var(--color-blue-200);
 
   /* Success (Green) */
-  --success: var(--color-green-600);
   --success-bright: var(--color-green-500);
   --success-muted: var(--color-green-100);
   --success-muted-hover: var(--color-green-200);
   --success-foreground: var(--color-green-800);
 
   /* Danger (Red) */
-  --danger: var(--color-red-600);
   --danger-bright: var(--color-red-400);
   --danger-muted: var(--color-red-100);
   --danger-muted-hover: var(--color-red-200);
   --danger-foreground: var(--color-red-700);
   --danger-foreground-hover: var(--color-red-800);
   --danger-subtle: var(--color-red-500);
-  --danger-deep: var(--color-red-900);
 
   /* Fonts */
   --font-mona-sans: 'Mona Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -80,7 +76,6 @@
   --color-surface: var(--surface);
   --color-surface-muted: var(--surface-muted);
   --color-surface-hover: var(--surface-hover);
-  --color-surface-active: var(--surface-active);
   --color-foreground-secondary: var(--foreground-secondary);
   --color-foreground-tertiary: var(--foreground-tertiary);
   --color-foreground-muted: var(--foreground-muted);
@@ -102,20 +97,17 @@
   --color-accent-on-solid: var(--accent-on-solid);
   --color-accent-on-solid-muted: var(--accent-on-solid-muted);
 
-  --color-success: var(--success);
   --color-success-bright: var(--success-bright);
   --color-success-muted: var(--success-muted);
   --color-success-muted-hover: var(--success-muted-hover);
   --color-success-foreground: var(--success-foreground);
 
-  --color-danger: var(--danger);
   --color-danger-bright: var(--danger-bright);
   --color-danger-muted: var(--danger-muted);
   --color-danger-muted-hover: var(--danger-muted-hover);
   --color-danger-foreground: var(--danger-foreground);
   --color-danger-foreground-hover: var(--danger-foreground-hover);
   --color-danger-subtle: var(--danger-subtle);
-  --color-danger-deep: var(--danger-deep);
 
   --font-sans: var(--font-mona-sans);
   --font-mono: var(--font-monaspace);
@@ -128,7 +120,6 @@
   --surface: var(--color-zinc-900);
   --surface-muted: var(--color-zinc-800);
   --surface-hover: var(--color-zinc-800);
-  --surface-active: var(--color-zinc-700);
 
   /* Text - softer contrast for reduced eye strain */
   --foreground: var(--color-zinc-200);
@@ -156,21 +147,18 @@
   --accent-on-solid-muted: var(--color-blue-200);
 
   /* Success (Green) - slightly brighter */
-  --success: var(--color-green-500);
   --success-bright: var(--color-green-400);
   --success-muted: color-mix(in srgb, var(--color-green-500) 15%, transparent);
   --success-muted-hover: color-mix(in srgb, var(--color-green-500) 25%, transparent);
   --success-foreground: var(--color-green-400);
 
   /* Danger (Red) - slightly softer to not scream */
-  --danger: var(--color-red-500);
   --danger-bright: var(--color-red-400);
   --danger-muted: color-mix(in srgb, var(--color-red-500) 15%, transparent);
   --danger-muted-hover: color-mix(in srgb, var(--color-red-500) 25%, transparent);
   --danger-foreground: var(--color-red-400);
   --danger-foreground-hover: var(--color-red-300);
   --danger-subtle: var(--color-red-400);
-  --danger-deep: color-mix(in srgb, var(--color-red-950) 80%, transparent);
 }
 
 body {

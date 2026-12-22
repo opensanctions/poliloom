@@ -1,34 +1,21 @@
-import { passage } from '@/test/factories'
+import {
+  passage,
+  terms,
+  timeContent,
+  entityContent,
+  fact,
+  statement,
+  addAction,
+  refineAction,
+  referenceAction,
+} from '@/test/factories'
 import { render, screen, fireEvent, within } from '@testing-library/react'
 import { beforeEach, vi } from 'vitest'
 import { mockUseLabelLanguages } from '@/test/mocks'
 import { StatementSectionView } from './StatementSectionView'
 import { reviewProposals, reviewSections } from '@/lib/actions'
 import type { ComponentProps } from 'react'
-import type {
-  Action,
-  ActionEvidence,
-  RestReference,
-  RestSnak,
-  RestValue,
-  SourceResponse,
-  Statement,
-  StatementFact,
-  TermMaps,
-} from '@/types'
-
-const terms = (labels: Record<string, string>): TermMaps => ({
-  labels,
-  descriptions: {},
-  aliases: {},
-})
-
-const timeContent = (time: string, precision = 11): RestValue => ({
-  type: 'value',
-  content: { time, precision, calendarmodel: 'http://www.wikidata.org/entity/Q1985727' },
-})
-
-const entityContent = (qid: string): RestValue => ({ type: 'value', content: qid })
+import type { Action, ActionEvidence, RestReference, SourceResponse, Statement } from '@/types'
 
 const cite = (url: string): RestReference => ({
   parts: [{ property: { id: 'P854' }, value: { type: 'value', content: url } }],
@@ -45,99 +32,6 @@ const mockSource: SourceResponse = {
 const mockEvidence: ActionEvidence = {
   source: mockSource,
   passages: [passage('p0', 'Test proof line')],
-}
-
-function fact(propertyId: string, value: RestValue, qualifiers: RestSnak[] = []): StatementFact {
-  return { property: { id: propertyId }, value, qualifiers }
-}
-
-function statement(
-  id: string,
-  propertyId: string,
-  value: RestValue,
-  options: {
-    qualifiers?: RestSnak[]
-    references?: RestReference[]
-    entityTerms?: TermMaps | null
-  } = {},
-): Statement {
-  return {
-    id,
-    entity_terms: options.entityTerms ?? null,
-    document: {
-      id,
-      rank: 'normal',
-      property: { id: propertyId },
-      value,
-      qualifiers: options.qualifiers ?? [],
-      references: options.references ?? [],
-    },
-  }
-}
-
-function addAction(
-  id: string,
-  propertyId: string,
-  value: RestValue,
-  options: {
-    qualifiers?: RestSnak[]
-    entityTerms?: TermMaps | null
-    evidence?: ActionEvidence[]
-    references?: RestReference[]
-    groupKey?: string
-  } = {},
-): Action {
-  return {
-    id,
-    target_wikidata_statement_id: null,
-    before: null,
-    after: fact(propertyId, value, options.qualifiers ?? []),
-    references_to_add: options.references ?? [],
-    group_key: options.groupKey ?? id,
-    change: 'add',
-    entity_terms: options.entityTerms ?? null,
-    evidence: options.evidence ?? [],
-  }
-}
-
-function refineAction(
-  id: string,
-  statementId: string,
-  before: StatementFact,
-  after: StatementFact,
-  options: { entityTerms?: TermMaps | null; evidence?: ActionEvidence[]; groupKey?: string } = {},
-): Action {
-  return {
-    id,
-    target_wikidata_statement_id: statementId,
-    before,
-    after,
-    references_to_add: [],
-    group_key: options.groupKey ?? id,
-    change: 'refine',
-    entity_terms: options.entityTerms ?? null,
-    evidence: options.evidence ?? [],
-  }
-}
-
-function referenceAction(
-  id: string,
-  statementId: string,
-  before: StatementFact,
-  references: RestReference[],
-  options: { entityTerms?: TermMaps | null; evidence?: ActionEvidence[]; groupKey?: string } = {},
-): Action {
-  return {
-    id,
-    target_wikidata_statement_id: statementId,
-    before,
-    after: before,
-    references_to_add: references,
-    group_key: options.groupKey ?? id,
-    change: 'reference',
-    entity_terms: options.entityTerms ?? null,
-    evidence: options.evidence ?? [],
-  }
 }
 
 function renderSection(

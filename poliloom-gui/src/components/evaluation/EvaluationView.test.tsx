@@ -1,4 +1,15 @@
-import { passage } from '@/test/factories'
+import {
+  passage,
+  terms,
+  timeContent,
+  entityContent,
+  fact,
+  statement,
+  addAction,
+  refineAction,
+  referenceAction,
+  startTimeQualifier,
+} from '@/test/factories'
 import { describe, it, expect, vi } from 'vitest'
 import type { ComponentProps } from 'react'
 import { reviewProposals } from '@/lib/actions'
@@ -11,142 +22,33 @@ import {
   findInitialSelection,
   findSelectionForSource,
 } from './EvaluationView'
-import type {
-  Action,
-  ActionEvidence,
-  RestReference,
-  RestSnak,
-  RestStatement,
-  RestValue,
-  SourceResponse,
-  Statement,
-  StatementFact,
-  TermMaps,
-} from '@/types'
+import type { Action, ActionEvidence, RestSnak, SourceResponse } from '@/types'
 
-type EvaluationViewProps = ComponentProps<typeof EvaluationView>
-type WrapperProps = Omit<EvaluationViewProps, 'header' | 'review'> & { politician: ReviewData }
+type WrapperProps = Pick<ComponentProps<typeof EvaluationView>, 'onSubmit' | 'onAddSource'> & {
+  politician: ReviewData
+}
 
 function ControlledEvaluationView({ politician, ...props }: WrapperProps) {
   const review = useReview(politician, [])
-  return <EvaluationView {...props} header={null} review={review} />
+  return (
+    <EvaluationView
+      {...props}
+      header={null}
+      review={review}
+      footer={({ submit }) =>
+        props.onSubmit && <button onClick={submit}>Submit Decisions &amp; Next</button>
+      }
+    />
+  )
 }
-
-// --- Fixtures ---
-
-const terms = (labels: Record<string, string>): TermMaps => ({
-  labels,
-  descriptions: {},
-  aliases: {},
-})
-
-const timeContent = (time: string, precision = 11): RestValue => ({
-  type: 'value',
-  content: { time, precision, calendarmodel: 'http://www.wikidata.org/entity/Q1985727' },
-})
-
-const entityContent = (qid: string): RestValue => ({ type: 'value', content: qid })
-
-const startTimeQualifier = (time: string, precision = 11): RestSnak => ({
-  property: { id: 'P580' },
-  value: timeContent(time, precision),
-})
 
 const endTimeQualifier = (time: string, precision = 11): RestSnak => ({
   property: { id: 'P582' },
   value: timeContent(time, precision),
 })
 
-function makeStatement(
-  id: string,
-  propertyId: string,
-  value: RestValue,
-  options: { qualifiers?: RestSnak[]; entityTerms?: TermMaps | null } = {},
-): Statement {
-  const document: RestStatement = {
-    id,
-    rank: 'normal',
-    property: { id: propertyId },
-    value,
-    qualifiers: options.qualifiers ?? [],
-    references: [],
-  }
-  return { id, document, entity_terms: options.entityTerms ?? null }
-}
-
 function evidence(id: string, source: SourceResponse, quotation: string): ActionEvidence {
   return { source, passages: [passage(id, quotation)] }
-}
-
-function fact(propertyId: string, value: RestValue, qualifiers: RestSnak[] = []): StatementFact {
-  return { property: { id: propertyId }, value, qualifiers }
-}
-
-function createAction(
-  id: string,
-  propertyId: string,
-  value: RestValue,
-  actionEvidence: ActionEvidence[],
-  options: {
-    qualifiers?: RestSnak[]
-    entityTerms?: TermMaps | null
-    references?: RestReference[]
-    groupKey?: string
-  } = {},
-): Action {
-  return {
-    id,
-    target_wikidata_statement_id: null,
-    before: null,
-    after: fact(propertyId, value, options.qualifiers ?? []),
-    references_to_add: options.references ?? [],
-    group_key: options.groupKey ?? id,
-    change: 'add',
-    entity_terms: options.entityTerms ?? null,
-    evidence: actionEvidence,
-  }
-}
-
-function refineAction(
-  id: string,
-  statementId: string,
-  before: StatementFact,
-  after: StatementFact,
-  actionEvidence: ActionEvidence[] = [],
-  options: { entityTerms?: TermMaps | null; groupKey?: string } = {},
-): Action {
-  return {
-    id,
-    target_wikidata_statement_id: statementId,
-    before,
-    after,
-    references_to_add: [],
-    group_key: options.groupKey ?? id,
-    change: 'refine',
-    entity_terms: options.entityTerms ?? null,
-    evidence: actionEvidence,
-  }
-}
-
-function referenceAction(
-  id: string,
-  statementId: string,
-  before: StatementFact,
-  references: RestReference[],
-  actionEvidence: ActionEvidence[] = [],
-  options: { entityTerms?: TermMaps | null; groupKey?: string } = {},
-): Action {
-  return {
-    id,
-    target_wikidata_statement_id: statementId,
-    before,
-    after: before,
-    references_to_add: references,
-    group_key: options.groupKey ?? id,
-    change: 'reference',
-    entity_terms: options.entityTerms ?? null,
-    evidence: actionEvidence,
-  }
 }
 
 const source1: SourceResponse = {
@@ -177,37 +79,29 @@ const politicianWithDifferentSources: ReviewData = {
   sources: [source1, source2, source3],
   statements: [],
   actions: [
-    createAction('action-1', 'P569', timeContent('+1975-06-15T00:00:00Z'), [
-      evidence('ev-1', source1, 'born June 15'),
-    ]),
-    createAction(
-      'action-2',
-      'P39',
-      entityContent('Q200'),
-      [evidence('ev-2', source2, 'elected governor')],
-      {
-        qualifiers: [startTimeQualifier('+2018-01-01T00:00:00Z')],
-        entityTerms: terms({ en: 'Governor' }),
-      },
-    ),
-    createAction(
-      'action-3',
-      'P19',
-      entityContent('Q300'),
-      [evidence('ev-3', source3, 'born in Capital City')],
-      { entityTerms: terms({ en: 'Capital City' }) },
-    ),
+    addAction('action-1', 'P569', timeContent('+1975-06-15T00:00:00Z'), {
+      evidence: [evidence('ev-1', source1, 'born June 15')],
+    }),
+    addAction('action-2', 'P39', entityContent('Q200'), {
+      evidence: [evidence('ev-2', source2, 'elected governor')],
+      qualifiers: [startTimeQualifier('+2018-01-01T00:00:00Z')],
+      entityTerms: terms({ en: 'Governor' }),
+    }),
+    addAction('action-3', 'P19', entityContent('Q300'), {
+      evidence: [evidence('ev-3', source3, 'born in Capital City')],
+      entityTerms: terms({ en: 'Capital City' }),
+    }),
   ],
 }
 
-const birthStatement = makeStatement('stmt-1', 'P569', timeContent('+1980-01-01T00:00:00Z'))
+const birthStatement = statement('stmt-1', 'P569', timeContent('+1980-01-01T00:00:00Z'))
 
-const positionStatement = makeStatement('stmt-2', 'P39', entityContent('Q400'), {
+const positionStatement = statement('stmt-2', 'P39', entityContent('Q400'), {
   qualifiers: [startTimeQualifier('+2020-01-01T00:00:00Z')],
   entityTerms: terms({ en: 'Mayor', sv: 'Borgmästare' }),
 })
 
-const birthplaceStatement = makeStatement('stmt-3', 'P19', entityContent('Q500'), {
+const birthplaceStatement = statement('stmt-3', 'P19', entityContent('Q500'), {
   entityTerms: terms({ en: 'Test City' }),
 })
 
@@ -220,7 +114,7 @@ const politicianWithStatements: ReviewData = {
       'stmt-1',
       fact('P569', timeContent('+1980-01-01T00:00:00Z')),
       fact('P569', timeContent('+1980-01-02T00:00:00Z')),
-      [evidence('ev-e1', source1, 'born January 2')],
+      { evidence: [evidence('ev-e1', source1, 'born January 2')] },
     ),
   ],
 }
@@ -228,81 +122,45 @@ const politicianWithStatements: ReviewData = {
 describe('EvaluationView', () => {
   describe('source handling', () => {
     it('auto-loads the first action evidence source on mount', () => {
-      render(
-        <ControlledEvaluationView
-          politician={politicianWithDifferentSources}
-          footer={() => <div>Footer</div>}
-        />,
-      )
+      render(<ControlledEvaluationView politician={politicianWithDifferentSources} />)
 
-      const iframe = screen.getByTitle('Source') as HTMLIFrameElement
+      const iframe = screen.getByTitle('Source')
       expect(iframe).toHaveAttribute('sandbox', 'allow-same-origin')
-      expect(iframe.src).toContain(`/api/sources/${source1.id}/html`)
+      expect(iframe).toHaveAttribute('src', `/api/sources/${source1.id}/html`)
 
-      const viewButtons = screen.getAllByRole('button', { name: /View(ing)? source/ })
-      expect(viewButtons[0]).toHaveTextContent('Viewing source')
+      expect(screen.getByRole('button', { name: 'Viewing source' })).toHaveAccessibleDescription(
+        source1.url,
+      )
     })
 
     it('switches the source and highlights only its selected passage', () => {
-      render(
-        <ControlledEvaluationView
-          politician={politicianWithDifferentSources}
-          footer={() => <div>Footer</div>}
-        />,
-      )
-      const buttons = screen.getAllByRole('button', { name: /View(ing)? source/ })
-      const sources = [source1, source2, source3]
-      const quotes = ['born June 15', 'elected governor', 'born in Capital City']
-      for (const index of [1, 2, 0]) {
-        fireEvent.click(buttons[index])
-        expect(screen.getByTitle('Source')).toHaveAttribute(
-          'src',
-          `/api/sources/${sources[index].id}/html`,
+      render(<ControlledEvaluationView politician={politicianWithDifferentSources} />)
+      for (const [source, quote] of [
+        [source2, 'elected governor'],
+        [source3, 'born in Capital City'],
+        [source1, 'born June 15'],
+      ] as const) {
+        fireEvent.click(
+          screen.getByRole('button', { name: 'View source', description: source.url }),
         )
-        expect(buttons[index]).toHaveTextContent('Viewing source')
-        expect(screen.getByRole('mark')).toHaveTextContent(quotes[index])
+        expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${source.id}/html`)
+        expect(screen.getByRole('button', { name: 'Viewing source' })).toHaveAccessibleDescription(
+          source.url,
+        )
+        expect(screen.getByRole('mark')).toHaveTextContent(quote)
       }
     })
 
     it('opens a source directly without keeping proposal highlights', () => {
-      render(
-        <ControlledEvaluationView
-          politician={politicianWithDifferentSources}
-          footer={() => null}
-        />,
-      )
+      render(<ControlledEvaluationView politician={politicianWithDifferentSources} />)
       expect(screen.getByRole('mark')).toHaveTextContent('born June 15')
       fireEvent.click(screen.getByRole('button', { name: 'Viewing' }))
       expect(screen.queryByRole('mark')).not.toBeInTheDocument()
       expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${source1.id}/html`)
     })
 
-    it('only the active action View button shows "Viewing"', () => {
-      render(
-        <ControlledEvaluationView
-          politician={politicianWithDifferentSources}
-          footer={() => <div>Footer</div>}
-        />,
-      )
-
-      const viewButtons = screen.getAllByRole('button', { name: /View(ing)? source/ })
-
-      expect(viewButtons[0]).toHaveTextContent('Viewing source')
-      expect(viewButtons[1]).toHaveTextContent('View source')
-
-      fireEvent.click(viewButtons[1])
-
-      expect(viewButtons[0]).toHaveTextContent('View source')
-      expect(viewButtons[1]).toHaveTextContent('Viewing source')
-    })
-
     it('shows no source section for statements without actions', () => {
-      render(
-        <ControlledEvaluationView
-          politician={politicianWithStatements}
-          footer={() => <div>Footer</div>}
-        />,
-      )
+      render(<ControlledEvaluationView politician={politicianWithStatements} />)
 
       // Only the edit action has evidence; statements render no View buttons of their own.
       const viewButtons = screen.getAllByRole('button', { name: /View(ing)? source/ })
@@ -312,12 +170,7 @@ describe('EvaluationView', () => {
 
   describe('rendering statements and actions', () => {
     it('renders statements as current Wikidata context', () => {
-      render(
-        <ControlledEvaluationView
-          politician={politicianWithStatements}
-          footer={() => <div>Footer</div>}
-        />,
-      )
+      render(<ControlledEvaluationView politician={politicianWithStatements} />)
 
       expect(screen.getByRole('heading', { name: 'Positions' })).toBeInTheDocument()
       expect(screen.getByText(/Mayor/)).toBeInTheDocument()
@@ -327,12 +180,7 @@ describe('EvaluationView', () => {
     })
 
     it('renders create actions as proposals with accept and discard buttons', () => {
-      render(
-        <ControlledEvaluationView
-          politician={politicianWithDifferentSources}
-          footer={() => <div>Footer</div>}
-        />,
-      )
+      render(<ControlledEvaluationView politician={politicianWithDifferentSources} />)
 
       expect(screen.getByText('June 15, 1975')).toBeInTheDocument()
       // The active source is source1, so only action-1's controls are live.
@@ -342,12 +190,7 @@ describe('EvaluationView', () => {
     })
 
     it('puts the entire new position inside the proposal', () => {
-      render(
-        <ControlledEvaluationView
-          politician={politicianWithDifferentSources}
-          footer={() => <div>Footer</div>}
-        />,
-      )
+      render(<ControlledEvaluationView politician={politicianWithDifferentSources} />)
 
       const position = screen.getByRole('group', { name: /Proposed new position/ })
       expect(within(position).getByRole('link', { name: 'Governor (Q200)' })).toBeInTheDocument()
@@ -358,14 +201,14 @@ describe('EvaluationView', () => {
 
     it('keeps new terms in chronological order and edits and references inside their target terms', () => {
       const position = entityContent('Q400')
-      const first = makeStatement('first', 'P39', position, {
+      const first = statement('first', 'P39', position, {
         qualifiers: [
           startTimeQualifier('+2006-00-00T00:00:00Z', 9),
           endTimeQualifier('+2010-00-00T00:00:00Z', 9),
         ],
         entityTerms: terms({ en: 'Mayor' }),
       })
-      const middle = makeStatement('middle', 'P39', position, {
+      const middle = statement('middle', 'P39', position, {
         qualifiers: [startTimeQualifier('+2014-00-00T00:00:00Z', 9)],
         entityTerms: terms({ en: 'Mayor' }),
       })
@@ -373,7 +216,7 @@ describe('EvaluationView', () => {
         ...politicianWithStatements,
         statements: [positionStatement, middle, first],
         actions: [
-          createAction('term', 'P39', position, [], {
+          addAction('term', 'P39', position, {
             qualifiers: [
               startTimeQualifier('+2010-01-01T00:00:00Z'),
               endTimeQualifier('+2013-12-31T00:00:00Z'),
@@ -393,7 +236,7 @@ describe('EvaluationView', () => {
           ]),
         ],
       }
-      render(<ControlledEvaluationView politician={politician} footer={() => <div>Footer</div>} />)
+      render(<ControlledEvaluationView politician={politician} />)
       const rows = screen.getAllByRole('listitem')
       expect(rows).toHaveLength(4)
       expect(rows[0]).toHaveAccessibleName('On Wikidata Mayor (Q400) 2006 – 2010')
@@ -417,12 +260,7 @@ describe('EvaluationView', () => {
 
     it('renders position labels in the browser language', () => {
       mockUseLabelLanguages.mockReturnValue(['sv'])
-      render(
-        <ControlledEvaluationView
-          politician={politicianWithStatements}
-          footer={() => <div>Footer</div>}
-        />,
-      )
+      render(<ControlledEvaluationView politician={politicianWithStatements} />)
 
       expect(screen.getByText(/Borgmästare/)).toBeInTheDocument()
     })
@@ -430,22 +268,17 @@ describe('EvaluationView', () => {
     it('falls back to the QID when an entity has no labels', () => {
       const politician: ReviewData = {
         ...politicianWithStatements,
-        statements: [makeStatement('stmt-3', 'P19', entityContent('Q500'), { entityTerms: null })],
+        statements: [statement('stmt-3', 'P19', entityContent('Q500'), { entityTerms: null })],
         actions: [],
       }
 
-      render(<ControlledEvaluationView politician={politician} footer={() => <div>Footer</div>} />)
+      render(<ControlledEvaluationView politician={politician} />)
 
       expect(screen.getByRole('link', { name: /Q500/ })).toBeInTheDocument()
     })
 
     it('renders edit actions next to their target statement using the patch', () => {
-      render(
-        <ControlledEvaluationView
-          politician={politicianWithStatements}
-          footer={() => <div>Footer</div>}
-        />,
-      )
+      render(<ControlledEvaluationView politician={politicianWithStatements} />)
 
       expect(
         screen.getByRole('group', { name: 'Proposed change January 2, 1980' }),
@@ -458,7 +291,7 @@ describe('EvaluationView', () => {
     function matchingProposals(kind: Action['change']) {
       const date = timeContent('+1975-06-15T00:00:00Z')
       const current = kind === 'refine' ? timeContent('+1975-00-00T00:00:00Z', 9) : date
-      const target = makeStatement('birth', 'P569', current)
+      const target = statement('birth', 'P569', current)
       const proposal = (id: string, source: SourceResponse) => {
         const references = [
           { parts: [{ property: { id: 'P854' }, value: entityContent(source.url) }] },
@@ -467,83 +300,46 @@ describe('EvaluationView', () => {
         const groupKey = 'same-change'
         switch (kind) {
           case 'add':
-            return createAction(id, 'P569', date, sources, { references, groupKey })
+            return addAction(id, 'P569', date, { evidence: sources, references, groupKey })
           case 'refine':
-            return refineAction(
-              id,
-              target.document.id,
-              fact('P569', current),
-              fact('P569', date),
-              sources,
-              { groupKey },
-            )
+            return refineAction(id, target.document.id, fact('P569', current), fact('P569', date), {
+              evidence: sources,
+              groupKey,
+            })
           case 'reference':
-            return referenceAction(
-              id,
-              target.document.id,
-              fact('P569', date),
-              references,
-              sources,
-              { groupKey },
-            )
+            return referenceAction(id, target.document.id, fact('P569', date), references, {
+              evidence: sources,
+              groupKey,
+            })
         }
       }
       return {
         statements: kind === 'add' ? [] : [target],
         first: proposal('action-1', source1),
         second: proposal('action-2', source2),
-        unrelated: createAction('action-3', 'P569', timeContent('+1980-06-15T00:00:00Z'), [
-          evidence('ev-3', source3, 'born in 1980'),
-        ]),
+        unrelated: addAction('action-3', 'P569', timeContent('+1980-06-15T00:00:00Z'), {
+          evidence: [evidence('ev-3', source3, 'born in 1980')],
+        }),
       }
     }
-
-    it('marks an action accepted when Accept is clicked and clears it when clicked again', () => {
-      render(
-        <ControlledEvaluationView
-          politician={politicianWithDifferentSources}
-          footer={() => <div>Footer</div>}
-        />,
-      )
-
-      const acceptButton = screen.getAllByRole('button', { name: /✓ Accept/ })[0]
-      fireEvent.click(acceptButton)
-      expect(acceptButton).toHaveAttribute('aria-pressed', 'true')
-
-      fireEvent.click(acceptButton)
-      expect(acceptButton).toHaveAttribute('aria-pressed', 'false')
-    })
-
-    it('marks an action discarded when Discard is clicked', () => {
-      render(
-        <ControlledEvaluationView
-          politician={politicianWithDifferentSources}
-          footer={() => <div>Footer</div>}
-        />,
-      )
-
-      const discardButton = screen.getAllByRole('button', { name: /× Discard/ })[0]
-      fireEvent.click(discardButton)
-      expect(discardButton).toHaveAttribute('aria-pressed', 'true')
-    })
 
     it('hides decision buttons until the action source is viewed', () => {
       const politician: ReviewData = {
         ...politicianWithDifferentSources,
         actions: [
-          createAction('action-1', 'P569', timeContent('+1975-06-15T00:00:00Z'), [
-            evidence('ev-1', source1, 'born June 15'),
-          ]),
-          createAction('action-1b', 'P570', timeContent('+2005-05-05T00:00:00Z'), [
-            evidence('ev-1b', source1, 'died May 5'),
-          ]),
-          createAction('action-3', 'P19', entityContent('Q300'), [
-            evidence('ev-3', source3, 'born in Capital City'),
-          ]),
+          addAction('action-1', 'P569', timeContent('+1975-06-15T00:00:00Z'), {
+            evidence: [evidence('ev-1', source1, 'born June 15')],
+          }),
+          addAction('action-1b', 'P570', timeContent('+2005-05-05T00:00:00Z'), {
+            evidence: [evidence('ev-1b', source1, 'died May 5')],
+          }),
+          addAction('action-3', 'P19', entityContent('Q300'), {
+            evidence: [evidence('ev-3', source3, 'born in Capital City')],
+          }),
         ],
       }
 
-      render(<ControlledEvaluationView politician={politician} footer={() => <div>Footer</div>} />)
+      render(<ControlledEvaluationView politician={politician} />)
 
       // Source 1 is active; the two source-1 actions are live, the source-3 one is not.
       expect(screen.getAllByText('View source to decide').length).toBe(1)
@@ -573,7 +369,6 @@ describe('EvaluationView', () => {
               actions: [first, second, unrelated],
             }}
             onSubmit={onSubmit}
-            footer={({ submit }) => <button onClick={submit}>Submit Decisions &amp; Next</button>}
           />,
         )
 
@@ -611,7 +406,6 @@ describe('EvaluationView', () => {
           <ControlledEvaluationView
             politician={{ ...politicianWithDifferentSources, statements, actions }}
             onSubmit={onSubmit}
-            footer={({ submit }) => <button onClick={submit}>Submit Decisions &amp; Next</button>}
           />
         )
         const { rerender } = render(view([first, unrelated]))
@@ -646,7 +440,6 @@ describe('EvaluationView', () => {
         <ControlledEvaluationView
           politician={politicianWithDifferentSources}
           onSubmit={onSubmit}
-          footer={({ submit }) => <button onClick={submit}>Submit Decisions &amp; Next</button>}
         />,
       )
 
@@ -668,29 +461,21 @@ describe('EvaluationView', () => {
     })
   })
 
-  describe('add source', () => {
-    it('shows "+ Add Source" button when onAddSource is provided', () => {
-      render(
-        <ControlledEvaluationView
-          politician={politicianWithDifferentSources}
-          footer={() => <div>Footer</div>}
-          onAddSource={async () => {}}
-        />,
-      )
-
-      expect(screen.getByRole('button', { name: '+ Add Source' })).toBeInTheDocument()
-    })
-
-    it('does not show "+ Add Source" button when onAddSource is not provided', () => {
-      render(
-        <ControlledEvaluationView
-          politician={politicianWithDifferentSources}
-          footer={() => <div>Footer</div>}
-        />,
-      )
-
-      expect(screen.queryByRole('button', { name: '+ Add Source' })).not.toBeInTheDocument()
-    })
+  it('keeps the URL and reports the error when adding a source fails', async () => {
+    const onAddSource = vi.fn().mockRejectedValue(new Error('Source unavailable'))
+    render(
+      <ControlledEvaluationView
+        politician={politicianWithDifferentSources}
+        onAddSource={onAddSource}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Source' }))
+    const input = screen.getByRole('textbox', { name: 'Source URL' })
+    fireEvent.change(input, { target: { value: 'https://example.com' } })
+    fireEvent.click(screen.getByRole('button', { name: '+ Add' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Source unavailable')
+    expect(input).toHaveValue('https://example.com')
+    expect(input).toBeInvalid()
   })
 })
 
@@ -701,14 +486,16 @@ describe('source selection', () => {
 
   it('prefers ready evidence in a selected language, otherwise the first ready source', () => {
     const ready = reviewProposals([
-      createAction('birth', 'P569', timeContent('+1990-01-01T00:00:00Z'), [
-        evidence('e1', { ...french, id: 'failed', status: 'enrichment_error' }, 'failed'),
-        evidence('e2', { ...french, id: 'pending', status: 'processing' }, 'pending'),
-        evidence('e3', english, 'en quote'),
-      ]),
-      createAction('death', 'P570', timeContent('+2020-02-02T00:00:00Z'), [
-        evidence('e4', french, 'fr quote'),
-      ]),
+      addAction('birth', 'P569', timeContent('+1990-01-01T00:00:00Z'), {
+        evidence: [
+          evidence('e1', { ...french, id: 'failed', status: 'enrichment_error' }, 'failed'),
+          evidence('e2', { ...french, id: 'pending', status: 'processing' }, 'pending'),
+          evidence('e3', english, 'en quote'),
+        ],
+      }),
+      addAction('death', 'P570', timeContent('+2020-02-02T00:00:00Z'), {
+        evidence: [evidence('e4', french, 'fr quote')],
+      }),
     ])
     expect(findInitialSelection(ready, ['Q150'])).toEqual({
       sourceId: french.id,

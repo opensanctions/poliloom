@@ -1,30 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { ComponentProps } from 'react'
-import type Link from 'next/link'
 import { mockFetch, mockRouterPush, mockUseLabelLanguages } from '@/test/mocks'
 import type { SearchEntity } from '@/types'
 import { SearchBox } from './SearchBox'
-
-vi.mock('next/link', () => ({
-  default: function MockLink({
-    href,
-    onNavigate,
-    prefetch: _prefetch,
-    ...props
-  }: ComponentProps<typeof Link>) {
-    return (
-      <a
-        {...props}
-        href={String(href)}
-        onClick={(event) => {
-          event.preventDefault()
-          onNavigate?.({ preventDefault: () => {} })
-          mockRouterPush(href)
-        }}
-      />
-    )
-  },
-}))
 
 const politicians = [
   {
@@ -57,32 +34,23 @@ async function openResults() {
   return input
 }
 
-it('accepts input attributes and does not search before typing', () => {
-  render(<SearchBox aria-label="Find a politician" placeholder="Name" autoComplete="off" />)
-
-  const input = screen.getByRole('combobox', { name: 'Find a politician' })
-  expect(input).toHaveAttribute('placeholder', 'Name')
-  expect(input).toHaveAttribute('autocomplete', 'off')
-  expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
-  expect(mockFetch).not.toHaveBeenCalled()
-})
-
 it('searches politicians, shows localized results and clears the search after opening a result', async () => {
   mockUseLabelLanguages.mockReturnValue(['ja'])
   mockFetch.mockResolvedValueOnce(Response.json(politicians))
   render(<SearchBox />)
+  expect(mockFetch).not.toHaveBeenCalled()
   const input = screen.getByRole('combobox')
   fireEvent.change(input, { target: { value: 'Angela & Merkel' } })
 
   const result = await screen.findByRole('option', { name: /アンゲラ・メルケル/ })
   expect(result).toHaveTextContent('ドイツの政治家 · Q567')
-  expect(result).toHaveAttribute('href', '/politician/Q567')
   expect(mockFetch).toHaveBeenCalledWith(
     '/api/entities/search?type=politician&q=Angela%20%26%20Merkel',
     expect.anything(),
   )
 
   fireEvent.click(result)
+  expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q567')
 
   expect(input).toHaveValue('')
   expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
@@ -113,17 +81,12 @@ it('wraps keyboard navigation in both directions and opens the highlighted resul
 it.each(['Escape', 'an outside click'])(
   'dismisses the results with %s without clearing the input',
   async (action) => {
-    render(
-      <>
-        <SearchBox />
-        <button>Outside</button>
-      </>,
-    )
+    render(<SearchBox />)
     const input = await openResults()
     fireEvent.keyDown(input, { key: 'ArrowDown' })
 
     if (action === 'Escape') fireEvent.keyDown(input, { key: 'Escape' })
-    else fireEvent.mouseDown(screen.getByRole('button', { name: 'Outside' }))
+    else fireEvent.mouseDown(document.body)
 
     expect(input).toHaveValue('German politician')
     expect(input).toHaveAttribute('aria-expanded', 'false')

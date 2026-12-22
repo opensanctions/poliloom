@@ -3,7 +3,6 @@
 import { useState, useMemo } from 'react'
 import { HeaderedBox } from '@/components/ui/HeaderedBox'
 import { Input } from '@/components/ui/Input'
-import { Select } from '@/components/ui/Select'
 import { Footer } from '@/components/ui/Footer'
 import { StatsResponse, DecisionTimeseriesPoint, CountryCoverage } from '@/types'
 import { best_label } from '@/lib/labels'
@@ -185,7 +184,7 @@ function CoverageBar({ item, label }: { item: CountryCoverage; label: string }) 
   )
 
   return (
-    <div className="py-[5px] group/bar group-hover/list:opacity-50 hover:!opacity-100 transition-opacity">
+    <li className="py-[5px] group/bar group-hover/list:opacity-50 hover:!opacity-100 transition-opacity">
       <div className="h-7 bg-surface-hover rounded-md relative">
         {/* Gray labels (behind bar) */}
         <div className="absolute inset-0 flex items-center justify-between px-2.5 text-sm text-foreground-secondary">
@@ -208,6 +207,7 @@ function CoverageBar({ item, label }: { item: CountryCoverage; label: string }) 
 
             {/* White labels (sized to parent width, clipped by bar) */}
             <div
+              aria-hidden="true"
               className="absolute inset-y-0 left-0 flex items-center justify-between px-2.5 text-sm text-white"
               style={{ width: `${(100 / barWidth) * 100}%` }}
             >
@@ -216,7 +216,7 @@ function CoverageBar({ item, label }: { item: CountryCoverage; label: string }) 
           </div>
         )}
       </div>
-    </div>
+    </li>
   )
 }
 
@@ -268,22 +268,23 @@ function CountryCoverageList({ data }: { data: CountryCoverage[] }) {
           className="flex-1"
           autoComplete="off"
         />
-        <Select
+        <select
+          aria-label="Sort countries"
+          className="px-3 py-2 border border-border-strong rounded-md focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent text-foreground bg-surface dark:scheme-dark"
           value={sortOrder}
-          onChange={(value) => setSortOrder(value as SortOrder)}
-          options={[
-            { value: 'total', label: 'Sort by total politicians' },
-            { value: 'enriched', label: 'Sort by enriched' },
-            { value: 'decided', label: 'Sort by decided' },
-            { value: 'label', label: 'Sort alphabetically' },
-          ]}
-        />
+          onChange={(event) => setSortOrder(event.target.value as SortOrder)}
+        >
+          <option value="total">Sort by total politicians</option>
+          <option value="enriched">Sort by enriched</option>
+          <option value="decided">Sort by decided</option>
+          <option value="label">Sort alphabetically</option>
+        </select>
       </div>
 
       {filteredAndSortedData.length === 0 ? (
         <p className="text-foreground-muted text-center py-8">No countries match your search</p>
       ) : (
-        <div className="group/list">
+        <ul className="group/list">
           {filteredAndSortedData.map((item) => (
             <CoverageBar
               key={item.wikidata_id ?? 'without-citizenship'}
@@ -291,13 +292,13 @@ function CountryCoverageList({ data }: { data: CountryCoverage[] }) {
               label={coverageLabel(item, labelLanguages)}
             />
           ))}
-        </div>
+        </ul>
       )}
     </div>
   )
 }
 
-export function StatsContent({ stats }: { stats: StatsResponse | null }) {
+export function StatsContent({ stats }: { stats: StatsResponse }) {
   return (
     <main className="min-h-0 overflow-y-auto flex flex-col">
       <div className="flex-1 max-w-6xl mx-auto px-6 pt-12 w-full">
@@ -308,35 +309,31 @@ export function StatsContent({ stats }: { stats: StatsResponse | null }) {
           </p>
         </div>
 
-        {stats === null ? (
-          <p className="text-danger-foreground">Failed to load stats.</p>
-        ) : (
-          <div className="space-y-6">
-            <HeaderedBox
-              title="Decisions Over Time"
-              description="Community decisions by week"
-              icon="⏱️"
-              legend={[
-                { color: 'bg-success-bright', label: 'Accepted' },
-                { color: 'bg-danger-bright', label: 'Discarded' },
-              ]}
-            >
-              <DecisionsChart data={stats.decisions_timeseries} />
-            </HeaderedBox>
+        <div className="space-y-6">
+          <HeaderedBox
+            title="Decisions Over Time"
+            description="Community decisions by week"
+            icon="⏱️"
+            legend={[
+              { color: 'bg-success-bright', label: 'Accepted' },
+              { color: 'bg-danger-bright', label: 'Discarded' },
+            ]}
+          >
+            <DecisionsChart data={stats.decisions_timeseries} />
+          </HeaderedBox>
 
-            <HeaderedBox
-              title="Coverage by Country"
-              description={`Politicians with decisions in the last ${stats.cooldown_days} days`}
-              icon="🌍"
-              legend={[
-                { color: 'bg-accent', label: 'Decided' },
-                { color: 'bg-accent-light', label: 'Enriched' },
-              ]}
-            >
-              <CountryCoverageList data={stats.country_coverage} />
-            </HeaderedBox>
-          </div>
-        )}
+          <HeaderedBox
+            title="Coverage by Country"
+            description={`Politicians with decisions in the last ${stats.cooldown_days} days`}
+            icon="🌍"
+            legend={[
+              { color: 'bg-accent', label: 'Decided' },
+              { color: 'bg-accent-light', label: 'Enriched' },
+            ]}
+          >
+            <CountryCoverageList data={stats.country_coverage} />
+          </HeaderedBox>
+        </div>
       </div>
 
       <Footer />

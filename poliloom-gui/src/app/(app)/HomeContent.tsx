@@ -13,13 +13,6 @@ import { CountryResponse, LanguageResponse } from '@/types'
 import { best_label } from '@/lib/labels'
 import { useLabelLanguages } from '@/contexts/LabelLanguageContext'
 
-interface CtaState {
-  href?: string
-  text: string
-  disabled?: boolean
-  onClick?: () => void
-}
-
 interface HomeContentProps {
   languages: LanguageResponse[]
   countries: CountryResponse[]
@@ -45,25 +38,10 @@ export function HomeContent({
     if (qid === null) setEmptyResult(true)
   }
 
-  let cta: CtaState = {
-    text: 'Start Your Session',
-    disabled: emptyResult || isClaiming,
-    onClick: startSession,
-  }
-  if (needsTutorial) {
-    cta = { href: '/tutorial', text: 'Start Tutorial' }
-  }
-
-  const changeLanguages = (qids: string[]) => {
+  const changeFilters = (setFilters: (qids: string[]) => void) => (qids: string[]) => {
     setEmptyResult(false)
     if (emptyResult) router.replace('/')
-    setLanguages(qids)
-  }
-
-  const changeCountries = (qids: string[]) => {
-    setEmptyResult(false)
-    if (emptyResult) router.replace('/')
-    setCountries(qids)
+    setFilters(qids)
   }
 
   const languageOptions: MultiSelectOption[] = languages.map((lang) => ({
@@ -96,7 +74,7 @@ export function HomeContent({
             icon="🌍"
             options={countryOptions}
             selected={countryQids}
-            onChange={changeCountries}
+            onChange={changeFilters(setCountries)}
           />
 
           <MultiSelect
@@ -105,14 +83,14 @@ export function HomeContent({
             icon="🌐"
             options={languageOptions}
             selected={languageQids}
-            onChange={changeLanguages}
+            onChange={changeFilters(setLanguages)}
             minimumSelections={1}
           />
         </div>
 
         {/* CTA Section */}
         <Box className="mt-12 p-8">
-          <div className="flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex gap-6 items-center justify-between">
             <div>
               <h3 className="text-lg font-semibold text-foreground mb-2">
                 {emptyResult ? 'No politicians found' : 'Ready to start?'}
@@ -123,15 +101,20 @@ export function HomeContent({
                   : 'Your filters are set. Begin reviewing politicians that match your criteria.'}
               </p>
             </div>
-            <Button
-              href={cta.href}
-              onClick={cta.onClick}
-              disabled={cta.disabled}
-              size="xlarge"
-              className="shrink-0"
-            >
-              {cta.text}
-            </Button>
+            {needsTutorial ? (
+              <Button href="/tutorial" size="xlarge" className="shrink-0">
+                Start Tutorial
+              </Button>
+            ) : (
+              <Button
+                onClick={startSession}
+                disabled={emptyResult || isClaiming}
+                size="xlarge"
+                className="shrink-0"
+              >
+                Start Your Session
+              </Button>
+            )}
           </div>
         </Box>
       </div>
