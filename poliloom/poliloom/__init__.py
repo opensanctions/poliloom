@@ -1,6 +1,6 @@
 """PoliLoom: API/CLI for extracting politician metadata from Wikipedia and web sources."""
 
-__version__ = "0.4.1"
+__version__ = "0.4.2"
 __repo_url__ = "https://github.com/opensanctions/poliloom"
 
 # Wikimedia requires an identifiable client with contact information.
