@@ -17,19 +17,19 @@ predates v0.2.7, run `alembic upgrade head` using the
 before upgrading further. That version contains the historical
 data migrations. Do not use `alembic stamp` to skip them.
 
-**Existing MHTML archives:** Keep `POLILOOM_ARCHIVE_ROOT` unchanged. The upgrade
-links existing `YYYY/MM/DD/<url_hash>.html` files by UTC fetch date so they remain
-available during conversion. It does not check storage. Verify those files exist
-before upgrading. Stop old writers and any backfill during deployment.
+**Existing MHTML archives:** Finish conversion **before** `alembic upgrade head`.
+Revision `baf82c87a5d3` removes `sources.url_hash`, which the converter needs.
+Stop old writers, keep `POLILOOM_ARCHIVE_ROOT` unchanged and upgrade to
+`f5d21fb45f54` first. Run `python -m poliloom.migrate_archives` from
+[v0.3.2](https://github.com/opensanctions/poliloom/tree/v0.3.2/poliloom) against
+the same database and archive root. It skips completed snapshots. Verify the
+converted files and confirm this query returns zero before upgrading further:
 
-To finish conversion after upgrading, run `python -m poliloom.migrate_archives`
-from [v0.3.2](https://github.com/opensanctions/poliloom/tree/v0.3.2/poliloom)
-against the same database and archive root, **not** its Alembic migrations.
-`--before YYYY-MM-DD` selects captures strictly before midnight UTC on that
-date. If old writers captured pages on the cutover day, include those too:
-start the converter without a cutoff while writers are still stopped. It selects
-pending sources once at startup, skips completed snapshots and replaces each
-HTML path when its snapshot is ready. Keep the originals until verified.
+```sql
+SELECT count(*) FROM sources
+WHERE url_hash IS NOT NULL AND snapshot_id IS NULL
+  AND status NOT IN ('FETCH_ERROR', 'BROWSER_ERROR');
+```
 
 Revision `872f0b5acdb1` replaces politician UUIDs with Wikidata QIDs. Plan a
 maintenance window: it rewrites the subject tables and indexes and recalculates
