@@ -176,8 +176,9 @@ model, `openai-responses:gpt-6-luna`.
   review actions. If editing fails, the passages remain available.
 
 Identical changes backed by the same set of passages are stored once, even
-across reviews. Different evidence creates a separate action. The review UI
-continues to group equivalent changes and display quotations by source.
+across reviews. After a rejection, a new action for the same change must cite
+at least one passage that no prior rejection of that change cited. The review
+UI groups equivalent changes and displays quotations by source.
 
 ### Run the API server
 

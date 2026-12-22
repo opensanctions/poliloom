@@ -1,16 +1,19 @@
 """Run the editor on accumulated evidence and store distinct review actions."""
 
-from sqlalchemy import select
+from collections import defaultdict
+from uuid import UUID
+
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, joinedload
 
 from .editor import edit
 from .models import Action, ActionEvidence, Passage, Politician, Statement
-from .proposals import action_key, is_applicable, validate_proposal
+from .proposals import action_group_key, action_key, is_applicable, validate_proposal
 
 
 def store_actions(db: Session, politician: Politician, actions: list[Action]) -> None:
-    """Keep a change with different evidence separate, even after a decision."""
+    """Store distinct proposals, requiring new evidence after rejection."""
     if not actions:
         return
     # The editor validated against the snapshot from before the model call.
@@ -22,6 +25,17 @@ def store_actions(db: Session, politician: Politician, actions: list[Action]) ->
             .execution_options(populate_existing=True)
         )
     }
+    rejected_passages: dict[str, set[UUID]] = defaultdict(set)
+    for rejected, cited_ids in db.execute(
+        select(Action, func.array_agg(ActionEvidence.passage_id))
+        .join(ActionEvidence)
+        .where(
+            Action.subject_id == politician.wikidata_id, Action.is_accepted.is_(False)
+        )
+        .group_by(Action.id)
+    ):
+        rejected_passages[action_group_key(rejected)].update(cited_ids)
+
     for action in actions:
         if action.subject_id != politician.wikidata_id or any(
             p.subject_id != politician.wikidata_id for p in action.passages
@@ -32,6 +46,8 @@ def store_actions(db: Session, politician: Politician, actions: list[Action]) ->
         if not passage_ids or None in passage_ids:
             raise ValueError("An editor action must cite at least one stored passage")
         if not is_applicable(action, statements):
+            continue
+        if passage_ids <= rejected_passages[action_group_key(action)]:
             continue
         key = action_key(action, passage_ids)
         action_id = db.scalar(

@@ -64,6 +64,44 @@ def test_exact_duplicate_ignored_but_new_evidence_is_reviewable(
     assert action_group_key(original) == action_group_key(new)
 
 
+@pytest.mark.parametrize(
+    ("year", "decision"), [("1963", False), ("1962", True), ("1962", None)]
+)
+def test_only_rejections_of_the_same_change_count_toward_seen_passages(
+    db_session, sample_politician, sample_source, year, decision
+):
+    qid = sample_politician.wikidata_id
+    a, b, c, d, e = [
+        Passage(source=sample_source, subject_id=qid, quotation=q) for q in "ABCDE"
+    ]
+    db_session.add_all([a, b, c, d, e])
+    db_session.flush()
+
+    def candidate(*passages, year="1962"):
+        return Action(
+            subject_id=qid,
+            after=date_fact(year),
+            references_to_add=[],
+            passages=list(passages),
+        )
+
+    history = [candidate(a, b), candidate(c, d), candidate(e, year=year)]
+    for action in history:
+        action.action_key = action_key(action, [p.id for p in action.passages])
+        action.is_accepted = False
+    history[-1].is_accepted = decision
+    db_session.add_all(history)
+    db_session.flush()
+
+    store_actions(
+        db_session,
+        sample_politician,
+        [candidate(a), candidate(a, c), candidate(a, e)],
+    )
+    (new,) = set(db_session.scalars(select(Action))) - set(history)
+    assert set(new.passages) == {a, e}
+
+
 def test_new_action_requires_evidence(db_session, sample_politician):
     action = Action(subject_id=sample_politician.wikidata_id, after=date_fact("1962"))
     with pytest.raises(ValueError, match="at least one stored passage"):
