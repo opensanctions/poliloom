@@ -2,7 +2,7 @@
   "name": "poliloom-gui",
   "version": "0.6.0",
   "private": true,
-  "packageManager": "pnpm@11.29.1",
+  "packageManager": "pnpm@12.30.1",
   "engines": {
     "node": ">=24",
     "pnpm": ">=11"
@@ -19,7 +19,7 @@
     "test:ui": "vitest --ui"
   },
   "dependencies": {
-    "next": "^16.5.2",
+    "next": "^16.5.3",
     "next-auth": "^5.0.0-beta.32",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
@@ -35,7 +35,7 @@
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.7",
-    "@next/env": "16.5.2",
+    "@next/env": "16.5.3",
     "@tailwindcss/postcss": "^4.3.5",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
@@ -46,14 +46,14 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "eslint": "^9.39.5",
-    "eslint-config-next": "^16.5.2",
+    "eslint-config-next": "^16.5.3",
     "jsdom": "^31.3.0",
-    "lint-staged": "^17.7.0",
+    "lint-staged": "^17.7.1",
     "prettier": "^3.10.3",
     "tailwindcss": "^4.3.5",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "typescript-native": "npm:typescript@^7.0.2",
-    "vite": "^8.4.4",
+    "typescript-native": "npm:typescript@^7.1.2",
+    "vite": "^8.4.5",
     "vitest": "^5.1.2"
   }
 }
