@@ -9,8 +9,6 @@ import type {
   TermMaps,
 } from '@/types'
 
-export const TUTORIAL_PAGE_IDS = ['tutorial-page-1', 'tutorial-page-2'] as const
-
 export interface Exercise {
   emoji: string
   title: string
@@ -23,7 +21,7 @@ export interface Exercise {
   explanation: string
 }
 
-function source(id: (typeof TUTORIAL_PAGE_IDS)[number], url: string): SourceResponse {
+function source(id: string, url: string): SourceResponse {
   return {
     id,
     url,
@@ -33,11 +31,8 @@ function source(id: (typeof TUTORIAL_PAGE_IDS)[number], url: string): SourceResp
   }
 }
 
-const profile = source('tutorial-page-1', 'https://example.parliament.gov/members/jane-doe')
-const biography = source(
-  'tutorial-page-2',
-  'https://history.springfield.example/biographies/jane-doe',
-)
+const profile = source('profile', 'https://example.parliament.gov/members/jane-doe')
+const biography = source('biography', 'https://history.springfield.example/biographies/jane-doe')
 
 const terms = (label: string): TermMaps => ({
   labels: { en: label },

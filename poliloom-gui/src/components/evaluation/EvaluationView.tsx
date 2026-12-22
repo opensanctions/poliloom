@@ -2,15 +2,16 @@
 
 import { useState, useMemo, useCallback, ReactNode } from 'react'
 import {
-  type Action,
-  type ActionEvidence,
+  type SourceResponse,
   type PatchActionsResponse,
   type Politician,
   type ReviewSubmitPayload,
 } from '@/types'
 import {
   buildSubmission,
-  proposalEvidence,
+  reviewProposals,
+  type Proposal,
+  type SourceSelection,
   reviewSections,
   type ProposalDecisions,
 } from '@/lib/actions'
@@ -22,35 +23,36 @@ import { SourcesSection } from './SourcesSection'
 
 export type ReviewData = Pick<Politician, 'sources' | 'statements' | 'actions'>
 
-function reviewEvidence(actions: Action[]) {
-  const proposals = Map.groupBy(actions, (action) => action.group_key)
-  return Array.from(proposals.values()).flatMap(proposalEvidence)
-}
-
 export function findInitialSelection(
-  politician: ReviewData,
+  proposals: Proposal[],
   languageQids: string[],
-): ActionEvidence | null {
-  const ready = reviewEvidence(politician.actions).filter(({ source }) => source.status === 'done')
-  return (
-    ready.find(({ source }) => source.language_qids.some((qid) => languageQids.includes(qid))) ??
-    ready[0] ??
-    null
-  )
+): SourceSelection | null {
+  let first = null
+  for (const proposal of proposals) {
+    for (const { source } of proposal.evidence) {
+      if (source.status !== 'done') continue
+      const selection = { sourceId: source.id, proposalKey: proposal.group_key }
+      if (source.language_qids.some((qid) => languageQids.includes(qid))) return selection
+      first ??= selection
+    }
+  }
+  return first
 }
 
 export function findSelectionForSource(
-  politician: ReviewData,
+  sources: SourceResponse[],
+  proposals: Proposal[],
   sourceId: string,
-): ActionEvidence | null {
-  const source = politician.sources.find((s) => s.id === sourceId)
-  if (source?.status !== 'done') return null
-  return (
-    reviewEvidence(politician.actions).find((entry) => entry.source.id === sourceId) ?? {
-      source,
-      passages: [],
-    }
-  )
+): SourceSelection | null {
+  if (sources.find((s) => s.id === sourceId)?.status !== 'done') return null
+  const proposal = proposals.find((p) => p.evidence.some(({ source }) => source.id === sourceId))
+  return { sourceId, proposalKey: proposal?.group_key ?? null }
+}
+
+export function useReview(politician: ReviewData, languageQids: string[]) {
+  const proposals = useMemo(() => reviewProposals(politician.actions), [politician.actions])
+  const [selection, setSelection] = useState(() => findInitialSelection(proposals, languageQids))
+  return { politician, proposals, selection, setSelection }
 }
 
 export interface FooterContext {
@@ -61,25 +63,21 @@ export interface FooterContext {
 }
 
 interface EvaluationViewProps {
-  politician: ReviewData
+  review: ReturnType<typeof useReview>
   header: ReactNode
-  selection: ActionEvidence | null
-  onSelectionChange: (selection: ActionEvidence | null) => void
   onSubmit?: (payload: ReviewSubmitPayload) => Promise<PatchActionsResponse | void>
   footer: (context: FooterContext) => ReactNode
-  sourcesApiPath?: string
+  sourceUrl?: (id: string) => string
   sourceProcessingFailed?: boolean
   onAddSource?: (url: string) => Promise<void>
 }
 
 export function EvaluationView({
-  politician,
+  review: { politician, proposals, selection, setSelection },
   header,
-  selection,
-  onSelectionChange,
   onSubmit,
   footer,
-  sourcesApiPath = '/api/sources',
+  sourceUrl = (id) => `/api/sources/${id}/html`,
   sourceProcessingFailed,
   onAddSource,
 }: EvaluationViewProps) {
@@ -89,16 +87,21 @@ export function EvaluationView({
   const [submissionError, setSubmissionError] = useState<string | null>(null)
 
   const sections = useMemo(
-    () => reviewSections(politician.statements, politician.actions),
-    [politician.statements, politician.actions],
+    () => reviewSections(politician.statements, proposals),
+    [politician.statements, proposals],
   )
+
+  const activeSourceId = selection?.sourceId ?? null
+  const highlighted =
+    proposals
+      .find((p) => p.group_key === selection?.proposalKey)
+      ?.evidence.find(({ source }) => source.id === activeSourceId)?.passages ?? []
 
   const decidedCount = politician.actions.filter(
     (action) => decisions[action.group_key] !== undefined,
   ).length
 
-  const handleDecision = useCallback((proposal: Action[], isAccepted: boolean) => {
-    const key = proposal[0].group_key
+  const handleDecision = useCallback((key: string, isAccepted: boolean) => {
     setDecisions((prev) => {
       const next = { ...prev }
       if (next[key] === isAccepted) {
@@ -139,9 +142,9 @@ export function EvaluationView({
 
           <SourcesSection
             sources={politician.sources}
-            activeSourceId={selection?.source.id ?? null}
+            activeSourceId={activeSourceId}
             processingFailed={sourceProcessingFailed}
-            onViewSource={(source) => onSelectionChange({ source, passages: [] })}
+            onViewSource={(source) => setSelection({ sourceId: source.id, proposalKey: null })}
             onAddSource={onAddSource}
           />
 
@@ -151,8 +154,9 @@ export function EvaluationView({
               section={section}
               decisions={decisions}
               onDecision={handleDecision}
-              onViewSource={onSelectionChange}
-              selection={selection}
+              onViewSource={setSelection}
+              activeSourceId={activeSourceId}
+              highlighted={highlighted}
             />
           ))}
         </div>
@@ -183,10 +187,9 @@ export function EvaluationView({
 
   const rightPanel = selection ? (
     <SourceViewer
-      key={selection.source.id}
-      pageId={selection.source.id}
-      apiBasePath={sourcesApiPath}
-      passages={selection.passages}
+      key={selection.sourceId}
+      src={sourceUrl(selection.sourceId)}
+      passages={highlighted}
     />
   ) : (
     <CenteredCard emoji="📄" title="Select a Source">

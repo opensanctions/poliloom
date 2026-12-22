@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildSubmission, reviewSections } from './actions'
+import { buildSubmission, reviewProposals, reviewSections } from './actions'
 import type {
   Action,
   RestReference,
@@ -233,7 +233,7 @@ describe('reviewSections', () => {
       governor2022,
       timeless,
     ])
-    expect(section.items[2].proposals).toEqual([[overlapping]])
+    expect(section.items[2].proposals).toMatchObject([{ group_key: overlapping.group_key }])
   })
 
   it('attaches edit actions to the cached statement matched by document id', () => {
@@ -247,7 +247,7 @@ describe('reviewSections', () => {
 
     const dates = sections[0].items[0]
     expect(dates.statement).toBe(birthDate)
-    expect(dates.proposals).toEqual([[valueRefinement]])
+    expect(dates.proposals).toMatchObject([{ group_key: valueRefinement.group_key }])
   })
 
   it('combines additions by server group key, not by matching values', () => {
@@ -255,11 +255,11 @@ describe('reviewSections', () => {
     const second = addAction('a2', 'P39', entityContent('Q500'), [], 'g1')
     const differentGroup = addAction('a3', 'P39', entityContent('Q500'), [], 'g2')
 
-    const sections = reviewSections([], [first, second, differentGroup])
+    const sections = reviewSections([], reviewProposals([first, second, differentGroup]))
 
-    expect(sections[0].items).toEqual([
-      { statement: null, proposals: [[first, second]] },
-      { statement: null, proposals: [[differentGroup]] },
+    expect(sections[0].items).toMatchObject([
+      { statement: null, proposals: [{ group_key: 'g1' }] },
+      { statement: null, proposals: [{ group_key: 'g2' }] },
     ])
   })
 
@@ -269,7 +269,7 @@ describe('reviewSections', () => {
     ])
     const sections = reviewSections([governor2018], [created])
 
-    expect(sections[0].items.map((i) => i.statement?.id ?? i.proposals[0][0].id)).toEqual([
+    expect(sections[0].items.map((i) => i.statement?.id ?? i.proposals[0].group_key)).toEqual([
       'a1',
       'row-3',
     ])
@@ -285,7 +285,9 @@ describe('reviewSections', () => {
     const sections = reviewSections([], [orphan])
 
     expect(orphan.target_wikidata_statement_id).toBe('Q1$gone')
-    expect(sections[0].items).toEqual([{ statement: null, proposals: [[orphan]] }])
+    expect(sections[0].items).toMatchObject([
+      { statement: null, proposals: [{ target_wikidata_statement_id: 'Q1$gone' }] },
+    ])
   })
 
   it('does not silently hide unsupported proposals', () => {
@@ -307,6 +309,6 @@ describe('reviewSections', () => {
     const sections = reviewSections([birthDate], [reference])
 
     expect(sections[0].items[0].statement).toBe(birthDate)
-    expect(sections[0].items[0].proposals).toEqual([[reference]])
+    expect(sections[0].items[0].proposals).toMatchObject([{ group_key: reference.group_key }])
   })
 })

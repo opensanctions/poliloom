@@ -1,13 +1,19 @@
-import { ActionEvidence } from '@/types'
+import type { ActionEvidence, Passage } from '@/types'
 import { SourceItem } from './SourceItem'
 
 interface StatementSourceProps {
   evidence: ActionEvidence[]
-  selection?: ActionEvidence | null
-  onViewSource?: (evidence: ActionEvidence) => void
+  activeSourceId?: string | null
+  highlighted?: Passage[]
+  onViewSource: (sourceId: string) => void
 }
 
-export function StatementSource({ evidence, selection, onViewSource }: StatementSourceProps) {
+export function StatementSource({
+  evidence,
+  activeSourceId,
+  highlighted,
+  onViewSource,
+}: StatementSourceProps) {
   if (evidence.length === 0) {
     return null
   }
@@ -20,14 +26,14 @@ export function StatementSource({ evidence, selection, onViewSource }: Statement
           <SourceItem
             key={ref.source.id}
             page={ref.source}
-            isActive={selection?.source.id === ref.source.id}
-            onView={() => onViewSource?.(ref)}
+            isActive={activeSourceId === ref.source.id}
+            onView={() => onViewSource(ref.source.id)}
             label="View source"
             activeLabel="Viewing source"
           >
             {ref.passages.map(({ id, quotation }) => (
               <blockquote key={id} className="mt-1 text-sm text-foreground-tertiary">
-                {selection?.passages.some((p) => p.id === id) ? (
+                {highlighted?.some((p) => p.id === id) ? (
                   <mark className="bg-yellow-300/70 text-black">&quot;{quotation}&quot;</mark>
                 ) : (
                   `"${quotation}"`

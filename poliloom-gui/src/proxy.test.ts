@@ -284,7 +284,7 @@ describe('live review permissions', () => {
         '/setup',
         '/tutorial',
         '/stats',
-        '/api/tutorial-pages/tutorial-page-1/html',
+        '/tutorial/profile.html',
         '/api/stats',
         '/api/settings',
         '/api/events',

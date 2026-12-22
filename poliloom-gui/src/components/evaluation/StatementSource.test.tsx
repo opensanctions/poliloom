@@ -33,7 +33,7 @@ describe('StatementSource', () => {
       render(
         <StatementSource
           evidence={[mockEvidence]}
-          selection={mockEvidence}
+          activeSourceId={mockSource.id}
           onViewSource={mockOnShowSource}
         />,
       )
@@ -47,7 +47,7 @@ describe('StatementSource', () => {
       render(
         <StatementSource
           evidence={[mockEvidence]}
-          selection={{ ...mockEvidence, source: { ...mockSource, id: 'other-page' } }}
+          activeSourceId="other-page"
           onViewSource={mockOnShowSource}
         />,
       )
@@ -57,14 +57,14 @@ describe('StatementSource', () => {
       expect(viewButton).not.toHaveTextContent('Viewing')
     })
 
-    it('calls onViewSource with the evidence source and quotes when View is clicked', () => {
+    it('calls onViewSource with the source ID when View is clicked', () => {
       render(<StatementSource evidence={[mockEvidence]} onViewSource={mockOnShowSource} />)
 
       const viewButton = screen.getByRole('button', { name: /View/ })
       fireEvent.click(viewButton)
 
       expect(mockOnShowSource).toHaveBeenCalledTimes(1)
-      expect(mockOnShowSource).toHaveBeenCalledWith(mockEvidence)
+      expect(mockOnShowSource).toHaveBeenCalledWith(mockSource.id)
     })
 
     it('does not render when evidence is empty', () => {
@@ -77,7 +77,7 @@ describe('StatementSource', () => {
       render(
         <StatementSource
           evidence={[mockEvidence]}
-          selection={mockEvidence}
+          activeSourceId={mockSource.id}
           onViewSource={mockOnShowSource}
         />,
       )

@@ -1,11 +1,13 @@
 import { passage } from '@/test/factories'
 import { describe, it, expect, vi } from 'vitest'
-import { useState, ComponentProps } from 'react'
+import type { ComponentProps } from 'react'
+import { reviewProposals } from '@/lib/actions'
 import { screen, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { mockUseLabelLanguages } from '@/test/mocks'
 import {
   EvaluationView,
   type ReviewData,
+  useReview,
   findInitialSelection,
   findSelectionForSource,
 } from './EvaluationView'
@@ -23,18 +25,11 @@ import type {
 } from '@/types'
 
 type EvaluationViewProps = ComponentProps<typeof EvaluationView>
-type WrapperProps = Omit<EvaluationViewProps, 'header' | 'selection' | 'onSelectionChange'>
+type WrapperProps = Omit<EvaluationViewProps, 'header' | 'review'> & { politician: ReviewData }
 
-function ControlledEvaluationView(props: WrapperProps) {
-  const [selection, setSelection] = useState(() => findInitialSelection(props.politician, []))
-  return (
-    <EvaluationView
-      {...props}
-      header={null}
-      selection={selection}
-      onSelectionChange={setSelection}
-    />
-  )
+function ControlledEvaluationView({ politician, ...props }: WrapperProps) {
+  const review = useReview(politician, [])
+  return <EvaluationView {...props} header={null} review={review} />
 }
 
 // --- Fixtures ---
@@ -267,6 +262,19 @@ describe('EvaluationView', () => {
         expect(buttons[index]).toHaveTextContent('Viewing source')
         expect(screen.getByRole('mark')).toHaveTextContent(quotes[index])
       }
+    })
+
+    it('opens a source directly without keeping proposal highlights', () => {
+      render(
+        <ControlledEvaluationView
+          politician={politicianWithDifferentSources}
+          footer={() => null}
+        />,
+      )
+      expect(screen.getByRole('mark')).toHaveTextContent('born June 15')
+      fireEvent.click(screen.getByRole('button', { name: 'Viewing' }))
+      expect(screen.queryByRole('mark')).not.toBeInTheDocument()
+      expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${source1.id}/html`)
     })
 
     it('only the active action View button shows "Viewing"', () => {
@@ -686,141 +694,49 @@ describe('EvaluationView', () => {
   })
 })
 
-describe('findInitialSelection', () => {
-  const enSource: SourceResponse = {
-    id: 'src-en',
-    url: 'https://en.example.com',
-    fetch_timestamp: '2024-01-01T00:00:00Z',
-    status: 'done',
-    language_qids: ['Q1860'],
-  }
-  const frSource: SourceResponse = {
-    id: 'src-fr',
-    url: 'https://fr.example.com',
-    fetch_timestamp: '2024-01-01T00:00:00Z',
-    status: 'done',
-    language_qids: ['Q150'],
-  }
+describe('source selection', () => {
+  const english = { ...source1, language_qids: ['Q1860'] }
+  const french = { ...source2, language_qids: ['Q150'] }
+  const proposals = reviewProposals(politicianWithDifferentSources.actions)
 
-  function makePolitician(actions: Action[]): ReviewData {
-    return {
-      sources: [enSource, frSource],
-      statements: [],
-      actions,
+  it('prefers ready evidence in a selected language, otherwise the first ready source', () => {
+    const ready = reviewProposals([
+      createAction('birth', 'P569', timeContent('+1990-01-01T00:00:00Z'), [
+        evidence('e1', { ...french, id: 'failed', status: 'enrichment_error' }, 'failed'),
+        evidence('e2', { ...french, id: 'pending', status: 'processing' }, 'pending'),
+        evidence('e3', english, 'en quote'),
+      ]),
+      createAction('death', 'P570', timeContent('+2020-02-02T00:00:00Z'), [
+        evidence('e4', french, 'fr quote'),
+      ]),
+    ])
+    expect(findInitialSelection(ready, ['Q150'])).toEqual({
+      sourceId: french.id,
+      proposalKey: 'death',
+    })
+    expect(findInitialSelection(ready, ['Q188'])).toEqual({
+      sourceId: english.id,
+      proposalKey: 'birth',
+    })
+    expect(findInitialSelection(ready, [])?.sourceId).toBe(english.id)
+    expect(findInitialSelection([], [])).toBeNull()
+  })
+
+  it('selects a completed source with its first proposal, or alone when uncited', () => {
+    expect(findSelectionForSource([source2], proposals, source2.id)).toEqual({
+      sourceId: source2.id,
+      proposalKey: 'action-2',
+    })
+    expect(findSelectionForSource([source2], [], source2.id)).toEqual({
+      sourceId: source2.id,
+      proposalKey: null,
+    })
+  })
+
+  it('ignores unknown, processing and failed sources', () => {
+    expect(findSelectionForSource([], proposals, source1.id)).toBeNull()
+    for (const status of ['processing', 'enrichment_error'] as const) {
+      expect(findSelectionForSource([{ ...source1, status }], proposals, source1.id)).toBeNull()
     }
-  }
-
-  it('prefers action evidence whose source matches the user language', () => {
-    const politician = makePolitician([
-      createAction('a1', 'P569', timeContent('+1990-01-01T00:00:00Z'), [
-        evidence('e1', enSource, 'en quote'),
-      ]),
-      createAction('a2', 'P570', timeContent('+1990-02-02T00:00:00Z'), [
-        evidence('e2', frSource, 'fr quote'),
-      ]),
-    ])
-    const selection = findInitialSelection(politician, ['Q150'])
-    expect(selection?.source.id).toBe('src-fr')
-    expect(selection?.passages).toEqual([passage('e2', 'fr quote')])
-  })
-
-  it('skips failed and processing evidence even when the language matches', () => {
-    const politician = makePolitician([
-      createAction('a1', 'P569', timeContent('+1990-01-01T00:00:00Z'), [
-        evidence('e1', { ...frSource, status: 'enrichment_error' }, 'failed'),
-        evidence('e2', { ...frSource, id: 'pending', status: 'processing' }, 'pending'),
-        evidence('e3', enSource, 'en quote'),
-      ]),
-    ])
-    expect(findInitialSelection(politician, ['Q150'])).toEqual(evidence('e3', enSource, 'en quote'))
-  })
-
-  it('falls back to the first action with evidence when no language matches', () => {
-    const politician = makePolitician([
-      createAction('a1', 'P569', timeContent('+1990-01-01T00:00:00Z'), [
-        evidence('e1', enSource, 'en quote'),
-      ]),
-    ])
-    const selection = findInitialSelection(politician, ['Q150'])
-    expect(selection?.source.id).toBe('src-en')
-  })
-
-  it('uses fallback when languageQids is empty', () => {
-    const politician = makePolitician([
-      createAction('a1', 'P569', timeContent('+1990-01-01T00:00:00Z'), [
-        evidence('e1', enSource, 'en quote'),
-      ]),
-    ])
-    const selection = findInitialSelection(politician, [])
-    expect(selection?.source.id).toBe('src-en')
-  })
-
-  it('returns null when no action has evidence', () => {
-    const politician = makePolitician([
-      createAction('a1', 'P569', timeContent('+1990-01-01T00:00:00Z'), []),
-    ])
-    expect(findInitialSelection(politician, [])).toBeNull()
-  })
-})
-
-describe('findSelectionForSource', () => {
-  const src: SourceResponse = {
-    id: 'src-1',
-    url: 'https://example.com',
-    fetch_timestamp: '2024-01-01T00:00:00Z',
-    status: 'done',
-    language_qids: [],
-  }
-  const otherSrc: SourceResponse = {
-    id: 'src-2',
-    url: 'https://other.com',
-    fetch_timestamp: '2024-01-01T00:00:00Z',
-    status: 'done',
-    language_qids: [],
-  }
-
-  function makePolitician(actions: Action[]): ReviewData {
-    return {
-      sources: [src],
-      statements: [],
-      actions,
-    }
-  }
-
-  it('returns the passages from the first matching proposal', () => {
-    const politician = makePolitician([
-      createAction('a1', 'P569', timeContent('+1990-01-01T00:00:00Z'), [
-        evidence('e1', otherSrc, 'skip'),
-        evidence('e2', src, 'first match'),
-      ]),
-      createAction('a2', 'P570', timeContent('+2000-01-01T00:00:00Z'), [
-        evidence('e3', src, 'second match'),
-      ]),
-    ])
-    const selection = findSelectionForSource(politician, 'src-1')
-    expect(selection?.source.id).toBe('src-1')
-    expect(selection?.passages).toEqual([passage('e2', 'first match')])
-  })
-
-  it('returns the source with no passages when no action evidence links to it', () => {
-    const politician = makePolitician([])
-    const selection = findSelectionForSource(politician, 'src-1')
-    expect(selection?.source.id).toBe('src-1')
-    expect(selection?.passages).toEqual([])
-  })
-
-  it('returns null for failed or still-processing sources', () => {
-    const politician = makePolitician([])
-    politician.sources = [
-      { ...src, status: 'enrichment_error' },
-      { ...otherSrc, status: 'processing' },
-    ]
-    expect(findSelectionForSource(politician, src.id)).toBeNull()
-    expect(findSelectionForSource(politician, otherSrc.id)).toBeNull()
-  })
-
-  it('returns null when the source is not in politician.sources', () => {
-    const politician = makePolitician([])
-    expect(findSelectionForSource(politician, 'unknown')).toBeNull()
   })
 })

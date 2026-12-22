@@ -3,7 +3,7 @@ import { render, screen, fireEvent, within } from '@testing-library/react'
 import { beforeEach, vi } from 'vitest'
 import { mockUseLabelLanguages } from '@/test/mocks'
 import { StatementSectionView } from './StatementSectionView'
-import { reviewSections } from '@/lib/actions'
+import { reviewProposals, reviewSections } from '@/lib/actions'
 import type { ComponentProps } from 'react'
 import type {
   Action,
@@ -148,7 +148,7 @@ function renderSection(
   const onDecision = vi.fn()
   render(
     <StatementSectionView
-      section={reviewSections(statements, actions)[0]}
+      section={reviewSections(statements, reviewProposals(actions))[0]}
       onDecision={onDecision}
       decisions={{}}
       {...props}
@@ -219,7 +219,7 @@ describe('Proposed additions', () => {
       }),
     )
     const decide = renderSection([], actions, {
-      selection: mockEvidence,
+      activeSourceId: mockSource.id,
     })
     expect(screen.queryByText('On Wikidata')).not.toBeInTheDocument()
     const proposal = within(screen.getByRole('group', { name: /Proposed new position/ }))
@@ -228,7 +228,7 @@ describe('Proposed additions', () => {
     expect(proposal.getByRole('link', { name: mockSource.url })).toBeInTheDocument()
     expect(proposal.getByRole('link', { name: secondSource.url })).toBeInTheDocument()
     fireEvent.click(proposal.getByRole('button', { name: /Accept/ }))
-    expect(decide).toHaveBeenCalledWith(actions, true)
+    expect(decide).toHaveBeenCalledWith('term', true)
   })
 
   it('highlights the evidence for the proposal reached by keyboard or pointer', () => {
@@ -236,13 +236,13 @@ describe('Proposed additions', () => {
     const action = addAction('a1', 'P569', birth, { evidence: [mockEvidence] })
     renderSection([], [action], {
       onViewSource,
-      selection: mockEvidence,
+      activeSourceId: mockSource.id,
     })
     fireEvent.focus(screen.getByRole('button', { name: /Accept/ }))
-    expect(onViewSource).toHaveBeenCalledWith(mockEvidence)
+    expect(onViewSource).toHaveBeenCalledWith({ sourceId: mockSource.id, proposalKey: 'a1' })
     onViewSource.mockClear()
     fireEvent.mouseEnter(screen.getByRole('group', { name: /Proposed addition/ }))
-    expect(onViewSource).toHaveBeenCalledWith(mockEvidence)
+    expect(onViewSource).toHaveBeenCalledWith({ sourceId: mockSource.id, proposalKey: 'a1' })
   })
 
   it('combines shared passages once, preserves repeated text at distinct positions and requires viewing it before deciding', () => {
@@ -273,7 +273,7 @@ describe('Proposed additions', () => {
     expect(screen.getByText('View source to decide')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Accept/ })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /View source/ }))
-    expect(onViewSource).toHaveBeenCalledWith(actions[1].evidence[0])
+    expect(onViewSource).toHaveBeenCalledWith({ sourceId: mockSource.id, proposalKey: 'place' })
   })
 
   it.each([true, false])(
@@ -328,17 +328,17 @@ describe('Proposed changes', () => {
   })
 
   it('keeps proposed start and end dates independently reviewable', () => {
-    const proposals = [start, end].map((snak) => [
+    const proposals = [start, end].map((snak) =>
       refineAction(snak.property.id, 's1', term.document, fact('P39', position, [snak])),
-    ])
-    const decide = renderSection([term], proposals.flat())
+    )
+    const decide = renderSection([term], proposals)
     expect(screen.getAllByText('Not recorded')).toHaveLength(2)
     const first = screen.getByRole('group', { name: 'Proposed start date January 1, 2020' })
     const second = screen.getByRole('group', { name: 'Proposed end date December 31, 2024' })
     fireEvent.click(within(first).getByRole('button', { name: /Accept/ }))
     fireEvent.click(within(second).getByRole('button', { name: /Discard/ }))
-    expect(decide).toHaveBeenCalledWith(proposals[0], true)
-    expect(decide).toHaveBeenCalledWith(proposals[1], false)
+    expect(decide).toHaveBeenCalledWith('P580', true)
+    expect(decide).toHaveBeenCalledWith('P582', false)
   })
 
   it('does not present a missing target’s snapshot as current Wikidata', () => {
@@ -368,7 +368,7 @@ describe('Proposed changes', () => {
         }),
       )
       renderSection([statement('s1', 'P569', birth)], actions, {
-        selection: mockEvidence,
+        activeSourceId: mockSource.id,
       })
       expect(screen.getByText('May 15, 1990')).toBeInTheDocument()
       const proposal = within(

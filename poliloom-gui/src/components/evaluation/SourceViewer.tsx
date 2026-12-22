@@ -3,12 +3,11 @@ import { passageRanges, sourceTextNodes } from '@/lib/passageRanges'
 import type { Passage } from '@/types'
 
 interface SourceViewerProps {
-  pageId: string
-  apiBasePath: string
+  src: string
   passages: Passage[]
 }
 
-export function SourceViewer({ pageId, apiBasePath, passages }: SourceViewerProps) {
+export function SourceViewer({ src, passages }: SourceViewerProps) {
   const [nodes, setNodes] = useState<Text[]>([])
 
   useEffect(() => {
@@ -31,7 +30,7 @@ export function SourceViewer({ pageId, apiBasePath, passages }: SourceViewerProp
 
   return (
     <iframe
-      src={`${apiBasePath}/${pageId}/html`}
+      src={src}
       className="w-full h-full border-0"
       title="Source"
       sandbox="allow-same-origin"

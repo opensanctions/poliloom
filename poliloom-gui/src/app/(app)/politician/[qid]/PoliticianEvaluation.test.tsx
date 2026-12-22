@@ -632,20 +632,38 @@ describe('PoliticianEvaluation', () => {
     expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${failed.id}/html`)
   })
 
-  it('keeps the current selection when another source finishes ingesting', async () => {
+  it('updates highlights for the selected proposal when another source finishes ingesting', async () => {
     const otherSource: SourceResponse = {
       ...testSource,
       id: 'archived-2',
       url: 'https://example.org/',
     }
     render(<PoliticianEvaluation politician={politician} />)
+    fireEvent.mouseEnter(screen.getByRole('group', { name: /Proposed citizenship/ }))
+    expect(screen.getByRole('mark')).toHaveTextContent('French politician')
+    const added = {
+      ...politician.actions[1],
+      id: 'new-citation',
+      evidence: [
+        { source: testSource, passages: [passage('p4', 'Citizen of France', 4)] },
+        { source: otherSource, passages: [passage('p5', 'French national')] },
+      ],
+    }
     mockFetch.mockResolvedValueOnce(
-      Response.json({ ...politician, sources: [testSource, otherSource] }),
+      Response.json({
+        ...politician,
+        sources: [testSource, otherSource],
+        actions: [...politician.actions, added],
+      }),
     )
 
     await notifySource(otherSource)
 
     expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${testSource.id}/html`)
+    expect(screen.getAllByRole('mark').map((mark) => mark.textContent)).toEqual([
+      '"French politician"',
+      '"Citizen of France"',
+    ])
   })
 })
 

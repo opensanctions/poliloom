@@ -31,19 +31,12 @@ def upgrade() -> None:
     # Only the links in action_evidence cascade, not the actions or decisions.
     op.execute("DELETE FROM passages WHERE start_node IS NULL")
     if affected:
-        # Recompute identity without changing review timestamps.
-        op.execute(
-            "ALTER TABLE actions DISABLE TRIGGER trigger_update_actions_updated_at"
-        )
         conn.execute(
             sa.text("UPDATE actions SET action_key = :key WHERE id = :id"),
             [
                 {"id": row.id, "key": action_key(row, row.kept or [])}
                 for row in affected
             ],
-        )
-        op.execute(
-            "ALTER TABLE actions ENABLE TRIGGER trigger_update_actions_updated_at"
         )
 
     for name in ("start_node", "start_offset", "end_node", "end_offset"):

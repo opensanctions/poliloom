@@ -53,17 +53,17 @@ export interface StatementSection {
 /** A cached statement with its proposals, or a standalone proposal. */
 interface StatementItem {
   statement: Statement | null
-  proposals: Action[][]
+  proposals: Proposal[]
   /** Another term of a proposed position, not the target of an edit. */
   existingPosition?: Statement
 }
 
 function itemFact(item: StatementItem): StatementFact {
-  return item.statement?.document ?? item.proposals[0][0].after
+  return item.statement?.document ?? item.proposals[0].after
 }
 
 /** Shared passages count once; identical quotations at different locations do not. */
-export function proposalEvidence(actions: Action[]): ActionEvidence[] {
+function proposalEvidence(actions: Action[]): ActionEvidence[] {
   const evidence = actions.flatMap((action) => action.evidence)
   const bySource = Map.groupBy(evidence, (entry) => entry.source.id)
   return Array.from(bySource.values(), (group) => {
@@ -73,18 +73,35 @@ export function proposalEvidence(actions: Action[]): ActionEvidence[] {
   })
 }
 
-function buildItems(statements: Statement[], actions: Action[]): StatementItem[] {
+/** One review decision for equivalent actions, including all their citations. */
+export type Proposal = Omit<Action, 'id'>
+
+export function reviewProposals(actions: Action[]): Proposal[] {
+  const groups = Map.groupBy(actions, (action) => action.group_key)
+  return Array.from(groups.values(), (group) => ({
+    ...group[0],
+    references_to_add: group.flatMap((action) => action.references_to_add),
+    evidence: proposalEvidence(group),
+  }))
+}
+
+export interface SourceSelection {
+  sourceId: string
+  proposalKey: string | null
+}
+
+function buildItems(statements: Statement[], proposals: Proposal[]): StatementItem[] {
   const targets = new Map<string, StatementItem>(
     statements.map((statement) => [statement.document.id, { statement, proposals: [] }]),
   )
   const items = Array.from(targets.values())
 
-  const proposals = Map.groupBy(actions, (action) => action.group_key)
-  for (const proposal of proposals.values()) {
-    const [action] = proposal
-    const id = action.target_wikidata_statement_id
-    if (action.change !== 'add' && id === null) {
-      throw new Error(`Action ${action.id} changes an existing statement but has no target`)
+  for (const proposal of proposals) {
+    const id = proposal.target_wikidata_statement_id
+    if (proposal.change !== 'add' && id === null) {
+      throw new Error(
+        `Proposal ${proposal.group_key} changes an existing statement but has no target`,
+      )
     }
     const target = id && targets.get(id)
     if (target) {
@@ -93,8 +110,8 @@ function buildItems(statements: Statement[], actions: Action[]): StatementItem[]
     }
 
     const item: StatementItem = { statement: null, proposals: [proposal] }
-    const { property, value } = action.after
-    if (action.change === 'add' && property.id === 'P39' && value.type === 'value') {
+    const { property, value } = proposal.after
+    if (proposal.change === 'add' && property.id === 'P39' && value.type === 'value') {
       item.existingPosition = statements.find(
         ({ document }) => document.value.content === value.content,
       )
@@ -135,8 +152,8 @@ function compareByDate(a: StatementItem, b: StatementItem): number {
 }
 
 /** Show recorded statements and proposals together, omitting only empty sections. */
-export function reviewSections(statements: Statement[], actions: Action[]): StatementSection[] {
-  const changes = Map.groupBy(actions, (action) => action.after.property.id)
+export function reviewSections(statements: Statement[], proposals: Proposal[]): StatementSection[] {
+  const changes = Map.groupBy(proposals, (proposal) => proposal.after.property.id)
   const context = Map.groupBy(statements, (statement) => statement.document.property.id)
   const sections: StatementSection[] = []
 

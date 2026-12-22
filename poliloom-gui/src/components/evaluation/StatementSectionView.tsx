@@ -1,6 +1,6 @@
 import { useId, type ReactNode } from 'react'
-import type { Action, ActionEvidence, RestValue, Statement, StatementFact, TermMaps } from '@/types'
-import { proposalEvidence, type ProposalDecisions, type StatementSection } from '@/lib/actions'
+import type { Passage, RestValue, Statement, StatementFact, TermMaps } from '@/types'
+import type { Proposal, ProposalDecisions, SourceSelection, StatementSection } from '@/lib/actions'
 import { best_label } from '@/lib/labels'
 import { useLabelLanguages } from '@/contexts/LabelLanguageContext'
 import { parseTimeValue, timeValue } from '@/lib/wikidata/dateParser'
@@ -44,13 +44,13 @@ function snapshot(fact: StatementFact) {
 }
 
 function proposalDetails(
-  proposal: Action[],
+  proposal: Proposal,
   existingPosition: Statement | undefined,
   languages: string[],
 ) {
-  const { change, before, after, entity_terms } = proposal[0]
+  const { change, before, after, entity_terms } = proposal
   if (change === 'reference') {
-    const count = proposal.reduce((sum, action) => sum + action.references_to_add.length, 0)
+    const count = proposal.references_to_add.length
     return { label: count === 1 ? 'Proposed reference' : 'Proposed references', value: null }
   }
 
@@ -101,13 +101,14 @@ function proposalDetails(
 
 interface ReviewControls {
   decisions: ProposalDecisions
-  onDecision: (proposal: Action[], isAccepted: boolean) => void
-  onViewSource?: (evidence: ActionEvidence) => void
-  selection?: ActionEvidence | null
+  onDecision: (key: string, isAccepted: boolean) => void
+  onViewSource?: (selection: SourceSelection) => void
+  activeSourceId?: string | null
+  highlighted?: Passage[]
 }
 
 interface ProposalViewProps extends ReviewControls {
-  proposal: Action[]
+  proposal: Proposal
   titleId: string
   existingPosition?: Statement
   targetId?: string
@@ -123,20 +124,21 @@ function ProposalView({
   decisions,
   onDecision,
   onViewSource,
-  selection,
+  activeSourceId,
+  highlighted,
 }: ProposalViewProps) {
   const headingId = useId()
   const languages = useLabelLanguages()
   const { label, value } = proposalDetails(proposal, existingPosition, languages)
-  const { before } = proposal[0]
+  const { before, evidence, group_key } = proposal
   const basedOn = before && snapshot(before)
   const showSnapshot = basedOn && (!target || basedOn !== snapshot(target))
-  const evidence = proposalEvidence(proposal)
-  const decision = decisions[proposal[0].group_key] ?? null
-  const active = evidence.find(({ source }) => source.id === selection?.source.id)
+  const decision = decisions[group_key] ?? null
+  const active = evidence.find(({ source }) => source.id === activeSourceId)
   const canDecide = evidence.length === 0 || active !== undefined
+  const viewSource = (sourceId: string) => onViewSource?.({ sourceId, proposalKey: group_key })
   const highlight = () => {
-    if (active) onViewSource?.(active)
+    if (active) viewSource(active.source.id)
   }
   const description = [titleId, targetId, headingId].filter(Boolean).join(' ')
 
@@ -167,7 +169,12 @@ function ProposalView({
         {showSnapshot && <p className="text-sm text-foreground-secondary">Based on: {basedOn}</p>}
         {value && <div className="mt-1 text-lg font-semibold text-foreground">{value}</div>}
       </div>
-      <StatementSource evidence={evidence} selection={selection} onViewSource={onViewSource} />
+      <StatementSource
+        evidence={evidence}
+        activeSourceId={activeSourceId}
+        highlighted={highlighted}
+        onViewSource={viewSource}
+      />
       <div className="flex flex-wrap items-center justify-end gap-2 text-sm">
         {canDecide ? (
           <>
@@ -177,7 +184,7 @@ function ProposalView({
               active={decision === true}
               aria-pressed={decision === true}
               aria-describedby={description}
-              onClick={() => onDecision(proposal, true)}
+              onClick={() => onDecision(group_key, true)}
               title="Approve this change for submission to Wikidata"
             >
               {decision === true ? '✓ Accepted' : '✓ Accept'}
@@ -188,7 +195,7 @@ function ProposalView({
               active={decision === false}
               aria-pressed={decision === false}
               aria-describedby={description}
-              onClick={() => onDecision(proposal, false)}
+              onClick={() => onDecision(group_key, false)}
               title="On submission, remove this proposal from review for everyone"
             >
               {decision === false ? '× Discarded' : '× Discard'}
@@ -226,7 +233,7 @@ export function StatementSectionView({
   const { property, title, items } = section
   const missingDate =
     (property === 'P569' || property === 'P570') &&
-    items.every(({ statement, proposals }) => !statement && proposals[0][0].change === 'add')
+    items.every(({ statement, proposals }) => !statement && proposals[0].change === 'add')
 
   return (
     <section aria-labelledby={titleId} className="space-y-4 wrap-anywhere">
@@ -239,7 +246,7 @@ export function StatementSectionView({
           const targetId = statement ? `${titleId}-${statement.document.id}` : undefined
           return (
             <li
-              key={statement?.document.id ?? proposals[0][0].group_key}
+              key={statement?.document.id ?? proposals[0].group_key}
               aria-labelledby={targetId}
               className="space-y-4 py-3 first:pt-0 last:pb-0"
             >
@@ -250,7 +257,7 @@ export function StatementSectionView({
                     <div className="text-sm text-foreground-tertiary">
                       {positionDates(
                         statement.document,
-                        proposals.some(([action]) => action.change === 'refine'),
+                        proposals.some((proposal) => proposal.change === 'refine'),
                       )}
                     </div>
                   )}
@@ -258,7 +265,7 @@ export function StatementSectionView({
               )}
               {proposals.map((proposal) => (
                 <ProposalView
-                  key={proposal[0].group_key}
+                  key={proposal.group_key}
                   proposal={proposal}
                   titleId={titleId}
                   existingPosition={existingPosition}

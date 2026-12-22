@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/Button'
 import { CenteredCard } from '@/components/ui/CenteredCard'
-import { EvaluationView, findInitialSelection } from '@/components/evaluation/EvaluationView'
+import { EvaluationView, useReview } from '@/components/evaluation/EvaluationView'
 import { PoliticianHeader } from '@/components/evaluation/PoliticianHeader'
 import { useSettings } from '@/contexts/SettingsContext'
 import { useClaimPolitician } from '@/hooks/useClaimPolitician'
@@ -25,15 +25,13 @@ function ReviewExercise({
   onSkip: () => void
 }) {
   const { politician, answers } = exercise
-  const [selection, setSelection] = useState(() => findInitialSelection(politician, []))
+  const review = useReview(politician, [])
 
   return (
     <EvaluationView
-      politician={politician}
+      review={review}
       header={<PoliticianHeader name="Jane Doe" />}
-      selection={selection}
-      onSelectionChange={setSelection}
-      sourcesApiPath="/api/tutorial-pages"
+      sourceUrl={(id) => `/tutorial/${id}.html`}
       onSubmit={async ({ actions }) => {
         onCheck(actions.every(({ id, is_accepted }) => answers[id] === is_accepted))
       }}

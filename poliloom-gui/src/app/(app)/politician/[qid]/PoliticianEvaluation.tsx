@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/Button'
 import {
   EvaluationView,
   FooterContext,
-  findInitialSelection,
+  useReview,
   findSelectionForSource,
 } from '@/components/evaluation/EvaluationView'
 
@@ -96,11 +96,12 @@ export function PoliticianEvaluation({ politician: initial }: PoliticianEvaluati
     }
   }
 
-  const [selection, setSelection] = useState(() => findInitialSelection(politician, languageQids))
+  const review = useReview(politician, languageQids)
+  const { proposals, setSelection } = review
 
   useEffect(() => {
     for (const sourceId of completedSourceIdsRef.current) {
-      const next = findSelectionForSource(politician, sourceId)
+      const next = findSelectionForSource(politician.sources, proposals, sourceId)
       completedSourceIdsRef.current.delete(sourceId)
       if (!next) continue
       // A source the user just added takes over the view; otherwise only fill
@@ -111,7 +112,7 @@ export function PoliticianEvaluation({ politician: initial }: PoliticianEvaluati
         setSelection((current) => current ?? next)
       }
     }
-  }, [politician])
+  }, [politician, proposals, setSelection])
 
   useEventStream(
     'source_status',
@@ -194,15 +195,13 @@ export function PoliticianEvaluation({ politician: initial }: PoliticianEvaluati
       {pause && <WikidataSetup reason={pause} inReview />}
       <Activity mode={pause ? 'hidden' : 'visible'}>
         <EvaluationView
-          politician={politician}
+          review={review}
           header={
             <PoliticianHeader
               name={best_label(politician.terms, labelLanguages, politician.wikidata_id)}
               wikidataId={politician.wikidata_id}
             />
           }
-          selection={selection}
-          onSelectionChange={setSelection}
           onSubmit={submit}
           footer={footer}
           sourceProcessingFailed={sourceProcessingFailed}

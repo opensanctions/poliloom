@@ -58,10 +58,7 @@ describe('Tutorial', () => {
     expect(screen.getByText('Not recorded')).toBeInTheDocument()
     expect(screen.getByText('March 15, 1975')).toBeInTheDocument()
     expect(screen.getByText('June 8, 1952')).toBeInTheDocument()
-    expect(screen.getByTitle('Source')).toHaveAttribute(
-      'src',
-      '/api/tutorial-pages/tutorial-page-1/html',
-    )
+    expect(screen.getByTitle('Source')).toHaveAttribute('src', '/tutorial/profile.html')
     finishBirthDates()
 
     expect(screen.getByText('Your Turn')).toBeInTheDocument()
@@ -76,10 +73,7 @@ describe('Tutorial', () => {
     click(/Discard/, 1)
     expect(screen.getByRole('button', { name: 'Check Answers' })).toBeDisabled()
     click('View')
-    expect(screen.getByTitle('Source')).toHaveAttribute(
-      'src',
-      '/api/tutorial-pages/tutorial-page-2/html',
-    )
+    expect(screen.getByTitle('Source')).toHaveAttribute('src', '/tutorial/biography.html')
     click(/Accept/)
     click('Check Answers')
     expect(screen.getByText(/being a member of the Education Committee/)).toBeInTheDocument()
@@ -162,7 +156,7 @@ describe('Tutorial', () => {
     for (const { politician } of exercises) {
       for (const action of politician.actions) {
         for (const { source, passages } of action.evidence) {
-          const html = readFileSync(`src/app/(app)/tutorial/pages/${source.id}.html`, 'utf8')
+          const html = readFileSync(`public/tutorial/${source.id}.html`, 'utf8')
           const page = new DOMParser().parseFromString(html, 'text/html')
           const ranges = passageRanges(sourceTextNodes(page), passages)
           expect(ranges.map((range) => range.toString().replace(/\s+/g, ' '))).toEqual(
