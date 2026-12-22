@@ -1,3 +1,4 @@
+import { passage } from '@/test/factories'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, fireEvent, waitFor, render, within, act } from '@testing-library/react'
 import { useSession } from 'next-auth/react'
@@ -58,9 +59,8 @@ const testSource: SourceResponse = {
 }
 
 const testEvidence: ActionEvidence = {
-  id: 'ev-1',
   source: testSource,
-  supporting_quotes: ['born on January 1, 1970'],
+  passages: [passage('p0', 'born on January 1, 1970')],
 }
 
 function fact(propertyId: string, value: RestValue, qualifiers: RestSnak[] = []): StatementFact {
@@ -142,18 +142,20 @@ const politician: Politician = {
   actions: [
     createAction('action-1', 'P19', entityContent('Q123'), {
       entityTerms: terms({ en: 'Test City' }),
-      evidence: [{ id: 'ev-2', source: testSource, supporting_quotes: ['was born in Test City'] }],
+      evidence: [{ source: testSource, passages: [passage('p1', 'was born in Test City')] }],
     }),
     createAction('action-2', 'P27', entityContent('Q142'), {
       entityTerms: terms({ en: 'France' }),
-      evidence: [{ id: 'ev-3', source: testSource, supporting_quotes: ['French politician'] }],
+      evidence: [{ source: testSource, passages: [passage('p2', 'French politician')] }],
     }),
     refineAction(
       'action-3',
       'stmt-2',
       fact('P39', entityContent('Q555'), [startTimeQualifier('+2020-01-01T00:00:00Z')]),
       fact('P39', entityContent('Q555'), [startTimeQualifier('+2021-01-01T00:00:00Z')]),
-      { evidence: [{ id: 'ev-4', source: testSource, supporting_quotes: ['mayor since 2021'] }] },
+      {
+        evidence: [{ source: testSource, passages: [passage('p3', 'mayor since 2021')] }],
+      },
     ),
   ],
 }
@@ -182,7 +184,6 @@ function notifySource(
 
 describe('PoliticianEvaluation', () => {
   beforeEach(() => {
-    CSS.highlights.clear()
     mockFetch.mockImplementation((url, options) => {
       if (options?.method === 'PATCH') {
         return mockApiResponse({ success: true, message: 'OK', errors: [] })

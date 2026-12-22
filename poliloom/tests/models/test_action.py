@@ -15,6 +15,8 @@ from poliloom.models import (
 )
 from poliloom.proposals import statement_fact
 
+from ..conftest import make_passage
+
 
 def fact(property_id, content=None, data_type=None, qualifiers=None):
     """Build the property/value/qualifiers fact carried by an Action."""
@@ -184,12 +186,13 @@ class TestActionEvidence:
         action = create_action(fact("P569"))
         other_action = create_action(fact("P570"))
         first, second = [
-            Passage(
+            make_passage(
                 subject_id=action.subject_id,
                 source_id=sample_source.id,
                 quotation=quote,
+                node=i,
             )
-            for quote in ("quote a", "quote b")
+            for i, quote in enumerate(("quote a", "quote b"))
         ]
         action.passages.extend([first, second])
         other_action.passages.append(first)
@@ -204,7 +207,7 @@ class TestActionEvidence:
 
     def test_duplicate_pair_rejected(self, db_session, create_action, sample_source):
         action = create_action(fact("P569"))
-        passage = Passage(
+        passage = make_passage(
             subject_id=action.subject_id,
             source_id=sample_source.id,
             quotation="quote",
@@ -250,7 +253,7 @@ def test_either_parent_cascades_only_to_evidence(
 ):
     action = create_action(fact("P569"))
     action.passages.append(
-        Passage(
+        make_passage(
             subject_id=action.subject_id, source=sample_source, quotation="Born 1962"
         )
     )

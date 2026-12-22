@@ -31,23 +31,6 @@ WHERE url_hash IS NOT NULL AND snapshot_id IS NULL
   AND status NOT IN ('FETCH_ERROR', 'BROWSER_ERROR');
 ```
 
-**Historical passage coordinates:** After upgrading to `065150cea0eb`, run the
-one-off backfill against the same database and `POLILOOM_ARCHIVE_ROOT`:
-
-```bash
-uv run python -m poliloom.migrate_passages > passage-report.txt
-```
-
-This updates only missing DOM coordinates, in batches of eight sources by
-default (`--workers`). It reads stored standalone HTML without refetching or
-rerunning extraction. It selects the first occurrence of repeated text and
-reports ambiguous and unmatched passage IDs, pending actions affected by
-unmatched passages, and any location collisions. Conflicting and unmatched
-passages are left untouched. Nothing is deleted or merged. Archive failures
-are reported separately and cause a nonzero exit; fix them and rerun. Keep
-each run's report: completed matches are skipped on restart. New extractions
-already include coordinates, so the backfill can run alongside enrichment.
-
 Revision `872f0b5acdb1` replaces politician UUIDs with Wikidata QIDs. Plan a
 maintenance window: it rewrites the subject tables and indexes and recalculates
 action keys. Rollback requires a backup. Upgrade the API and GUI together:
@@ -196,7 +179,8 @@ model, `openai-responses:gpt-6-luna`.
 Identical changes backed by the same set of passages are stored once, even
 across reviews. After a rejection, a new action for the same change must cite
 at least one passage that no prior rejection of that change cited. The review
-UI groups equivalent changes and displays quotations by source.
+UI groups equivalent changes by source and highlights the cited occurrences
+in the archived HTML using their DOM ranges, without searching for text.
 
 ### Run the API server
 

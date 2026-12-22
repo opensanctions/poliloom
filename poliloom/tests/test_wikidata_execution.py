@@ -28,7 +28,7 @@ from poliloom.wikidata.execution import (
     group_actions,
 )
 
-from .conftest import create_with_entity, make_terms
+from .conftest import create_with_entity, make_passage, make_terms
 
 CALENDAR_MODEL = "http://www.wikidata.org/entity/Q1985727"
 
@@ -307,7 +307,7 @@ class TestUntargetedProposal:
         other_politician_action = create_action(
             after, is_accepted=None, politician=other
         )
-        passage = Passage(
+        passage = make_passage(
             subject_id=sibling.subject_id,
             source_id=sample_source.id,
             quotation="Held office from 1990 to 2000",

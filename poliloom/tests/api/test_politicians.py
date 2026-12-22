@@ -1,6 +1,7 @@
 """Tests for the /politicians endpoints (claim/get)."""
 
 from datetime import UTC, datetime, timedelta
+from itertools import count
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -14,7 +15,6 @@ from poliloom.models import (
     Action,
     ActionClaim,
     ActionSkip,
-    Passage,
     Politician,
     Source,
     SourceStatus,
@@ -24,7 +24,7 @@ from poliloom.models import (
 from poliloom.proposals import statement_fact
 from poliloom.wikidata.date import WikidataDate
 
-from ..conftest import create_with_entity, make_terms
+from ..conftest import create_with_entity, make_passage, make_terms
 
 
 def statement_document(
@@ -90,6 +90,8 @@ def create_statement(db_session):
 def create_action(db_session):
     """Factory to create pending create-actions with optional evidence."""
 
+    nodes = count()
+
     def _create(
         politician,
         after,
@@ -97,7 +99,7 @@ def create_action(db_session):
         target_wikidata_statement_id=None,
         before=None,
         sources=(),
-        supporting_quotes=None,
+        quotations=None,
         is_accepted=None,
     ):
         action = Action(
@@ -108,10 +110,13 @@ def create_action(db_session):
             after=after,
             is_accepted=is_accepted,
         )
-        quotes = supporting_quotes or [f"Evidence for action {action.action_key}"]
+        quotes = quotations or [f"Evidence for action {action.action_key}"]
         action.passages = [
-            Passage(
-                subject_id=politician.wikidata_id, source_id=source.id, quotation=quote
+            make_passage(
+                node=next(nodes),
+                subject_id=politician.wikidata_id,
+                source_id=source.id,
+                quotation=quote,
             )
             for source in sources
             for quote in quotes
@@ -154,7 +159,7 @@ def politician_with_pending_actions(
         sample_politician,
         birth_date_fact(),
         sources=[sample_source],
-        supporting_quotes=["Born on January 15, 1970"],
+        quotations=["Born on January 15, 1970"],
     )
     create_action(
         sample_politician,
@@ -172,7 +177,7 @@ def politician_with_pending_actions(
             ],
         ),
         sources=[sample_source],
-        supporting_quotes=["Served as Mayor from 2020 to 2024"],
+        quotations=["Served as Mayor from 2020 to 2024"],
     )
     db_session.flush()
     return sample_politician
@@ -368,10 +373,11 @@ class TestGetPoliticianActions:
         # Date-valued create actions have no value entity
         assert birth["entity_terms"] is None
         assert len(birth["evidence"]) == 1
-        assert set(birth["evidence"][0]) == {"id", "source", "supporting_quotes"}
-        assert birth["evidence"][0]["id"] == str(sample_source.id)
         assert birth["evidence"][0]["source"]["id"] == str(sample_source.id)
-        assert birth["evidence"][0]["supporting_quotes"] == ["Born on January 15, 1970"]
+        assert (
+            birth["evidence"][0]["passages"][0]["quotation"]
+            == "Born on January 15, 1970"
+        )
 
     def test_action_entity_terms_joined_via_generated_entity_id(
         self, client, mock_auth, politician_with_pending_actions
@@ -385,9 +391,10 @@ class TestGetPoliticianActions:
         assert position["after"]["value"]["content"] == "Q30185"
         assert position["after"]["qualifiers"][0]["property"]["id"] == "P580"
         assert position["entity_terms"]["labels"] == {"en": "Test Position"}
-        assert position["evidence"][0]["supporting_quotes"] == [
-            "Served as Mayor from 2020 to 2024"
-        ]
+        assert (
+            position["evidence"][0]["passages"][0]["quotation"]
+            == "Served as Mayor from 2020 to 2024"
+        )
 
     def test_targeted_action_response_projects_before_and_keeps_qualifiers(
         self,
@@ -761,17 +768,17 @@ def test_action_evidence_groups_passages_by_source(
     )
     english_quotes = [
         "Born on January 15, 1970",
-        "His date of birth is 15 January 1970",
+        "Born on January 15, 1970",
     ]
     german_quote = "Geboren am 15. Januar 1970"
     action = create_action(
         sample_politician,
         birth_date_fact(),
         sources=[english],
-        supporting_quotes=english_quotes,
+        quotations=english_quotes,
     )
     action.passages.append(
-        Passage(
+        make_passage(
             subject_id=sample_politician.wikidata_id,
             source_id=german.id,
             quotation=german_quote,
@@ -785,12 +792,24 @@ def test_action_evidence_groups_passages_by_source(
     [returned_action] = response.json()["actions"]
     evidence = returned_action["evidence"]
     assert len(evidence) == 2
-    by_id = {entry["id"]: entry for entry in evidence}
+    by_id = {entry["source"]["id"]: entry for entry in evidence}
     for source, language, quotes in [
         (english, sample_language, english_quotes),
         (german, sample_german_language, [german_quote]),
     ]:
         entry = by_id[str(source.id)]
-        assert entry["source"]["id"] == str(source.id)
         assert entry["source"]["language_qids"] == [language.wikidata_id]
-        assert sorted(entry["supporting_quotes"]) == sorted(quotes)
+        passages = entry["passages"]
+        assert [p["quotation"] for p in passages] == quotes
+        assert passages == [
+            {
+                "id": str(p.id),
+                "quotation": p.quotation,
+                "start_node": p.start_node,
+                "start_offset": p.start_offset,
+                "end_node": p.end_node,
+                "end_offset": p.end_offset,
+            }
+            for p in action.passages
+            if p.source_id == source.id
+        ]

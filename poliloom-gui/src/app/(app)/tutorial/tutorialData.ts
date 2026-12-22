@@ -1,5 +1,13 @@
 import type { ReviewData } from '@/components/evaluation/EvaluationView'
-import type { Action, RestValue, SourceResponse, Statement, StatementFact, TermMaps } from '@/types'
+import type {
+  Action,
+  Passage,
+  RestValue,
+  SourceResponse,
+  Statement,
+  StatementFact,
+  TermMaps,
+} from '@/types'
 
 export const TUTORIAL_PAGE_IDS = ['tutorial-page-1', 'tutorial-page-2'] as const
 
@@ -63,7 +71,24 @@ function statement(id: string, property: string, qid: string, label: string): St
   }
 }
 
-function add(id: string, after: StatementFact, quote: string, label?: string): Action {
+// Coordinates in the two static practice pages, using the same DOM contract as archives.
+function passage(
+  node: number,
+  start_offset: number,
+  end_offset: number,
+  quotation: string,
+): Passage {
+  return {
+    id: `${node}:${start_offset}`,
+    quotation,
+    start_node: node,
+    end_node: node,
+    start_offset,
+    end_offset,
+  }
+}
+
+function add(id: string, after: StatementFact, quote: Passage, label?: string): Action {
   return {
     id,
     group_key: id,
@@ -73,18 +98,18 @@ function add(id: string, after: StatementFact, quote: string, label?: string): A
     after,
     references_to_add: [],
     entity_terms: label ? terms(label) : null,
-    evidence: [{ id, source: profile, supporting_quotes: [quote] }],
+    evidence: [{ source: profile, passages: [quote] }],
   }
 }
 
-function birthDate(id: string, time: string, quote: string): Action {
+function birthDate(id: string, time: string, quote: Passage): Action {
   return add(id, { property: { id: 'P569' }, value: date(time, 11), qualifiers: [] }, quote)
 }
 
 function edit(
   target: Statement,
   source: SourceResponse,
-  quote: string,
+  quote: Passage,
   startMonth?: string,
 ): Action {
   const { id, property, value, qualifiers } = target.document
@@ -105,7 +130,7 @@ function edit(
       ? []
       : [{ parts: [{ property: { id: 'P854' }, value: { type: 'value', content: source.url } }] }],
     entity_terms: target.entity_terms,
-    evidence: [{ id, source, supporting_quotes: [quote] }],
+    evidence: [{ source, passages: [quote] }],
   }
 }
 
@@ -127,9 +152,18 @@ export const exercises: Exercise[] = [
         birthDate(
           'mary',
           '1952-06-08',
-          'Following in the footsteps of her mother Mary Doe (born June 8, 1952), she pursued a career in public service.',
+          passage(
+            20,
+            155,
+            273,
+            'Following in the footsteps of her mother Mary Doe (born June 8, 1952), she pursued a career in public service.',
+          ),
         ),
-        birthDate('jane', '1975-03-15', 'Jane Doe was born on March 15, 1975 in Springfield.'),
+        birthDate(
+          'jane',
+          '1975-03-15',
+          passage(20, 9, 60, 'Jane Doe was born on March 15, 1975 in Springfield.'),
+        ),
       ],
     },
     answers: { mary: false, jane: true },
@@ -152,7 +186,12 @@ export const exercises: Exercise[] = [
         edit(
           member,
           profile,
-          'Jane Doe has been a Member of the Springfield Parliament since January 2020.',
+          passage(
+            22,
+            84,
+            168,
+            'Jane Doe has been a Member of the Springfield Parliament since January 2020.',
+          ),
           '2020-01',
         ),
         add(
@@ -162,10 +201,19 @@ export const exercises: Exercise[] = [
             value: { type: 'value', content: 'Q4018482' },
             qualifiers: [],
           },
-          'She currently serves on the Education Committee and the Finance Committee.',
+          passage(
+            30,
+            0,
+            74,
+            'She currently serves on the Education Committee and the Finance Committee.',
+          ),
           'Minister of Education',
         ),
-        edit(birthplace, biography, 'Jane Doe was born in Springfield on March 15, 1975.'),
+        edit(
+          birthplace,
+          biography,
+          passage(7, 7, 58, 'Jane Doe was born in Springfield on March 15, 1975.'),
+        ),
       ],
     },
     answers: { 'edit-member': true, minister: false, 'edit-birthplace': true },

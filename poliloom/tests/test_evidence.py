@@ -8,9 +8,9 @@ from pydantic_ai.models.function import FunctionModel
 
 from poliloom import cli
 from poliloom.evidence import evidence_agent, extract_evidence
-from poliloom.models import Action, Passage, Source
+from poliloom.models import Action, Source
 
-from .conftest import structured_responses
+from .conftest import make_passage, structured_responses
 
 ENTITIES = {"Q123456": {"labels": ["Test Politician"]}}
 
@@ -76,7 +76,7 @@ def test_clean_actions_keeps_sources_with_passages(
     ]
     sample_politician.wikidata_entity.sources.extend([kept, unused])
     db_session.add(
-        Passage(
+        make_passage(
             subject=sample_politician.wikidata_entity,
             source=kept,
             quotation="Born 1962",

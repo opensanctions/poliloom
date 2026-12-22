@@ -29,7 +29,7 @@ from poliloom.models import (
 from poliloom.proposals import statement_fact
 from poliloom.wikidata.date import WikidataDate
 
-from .conftest import create_with_entity, make_terms
+from .conftest import create_with_entity, make_passage, make_terms
 
 
 def _snak(prop, content):
@@ -87,7 +87,7 @@ class TestCleanupFunctionality:
             db_session.add(WikipediaLink(**link, updated_at=cutoff))
         sample_source.wikipedia_project = sample_wikipedia_project
         subject.sources.append(sample_source)
-        passage = Passage(
+        passage = make_passage(
             subject=subject, source=sample_source, quotation="Born in 1990."
         )
         review = Action(
@@ -182,7 +182,7 @@ class TestCleanupFunctionality:
     ):
         qid = sample_politician.wikidata_id
         cutoff = datetime.now(UTC) - timedelta(days=1)
-        passage = Passage(
+        passage = make_passage(
             subject_id=qid, source_id=sample_source.id, quotation="Born in 1990."
         )
         fact = {**_date("P569", "1990"), "qualifiers": []}
@@ -318,7 +318,7 @@ class TestCleanupFunctionality:
         politician = Politician(wikidata_id="Q1")
         db_session.add(politician)
         db_session.flush()
-        passage = Passage(
+        passage = make_passage(
             subject_id=politician.wikidata_id,
             source_id=sample_source.id,
             quotation="Born in 1990.",

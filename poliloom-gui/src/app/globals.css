@@ -177,12 +177,3 @@ body {
   background: var(--background);
   color: var(--foreground);
 }
-
-/* CSS Custom Highlight API styles for text highlighting */
-/* Note: Some CSS parsers may not recognize ::highlight() yet */
-/* The actual highlighting is handled by the browser's CSS Custom Highlight API */
-
-::highlight(poliloom) {
-  background-color: color-mix(in srgb, var(--color-yellow-300) 70%, transparent);
-  color: var(--color-black);
-}

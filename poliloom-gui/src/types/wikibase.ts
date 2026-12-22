@@ -54,10 +54,18 @@ export interface RestStatement extends StatementFact {
 
 export type ActionChange = 'add' | 'refine' | 'reference'
 
-export interface ActionEvidence {
+export interface Passage {
   id: string
+  quotation: string
+  start_node: number
+  start_offset: number
+  end_node: number
+  end_offset: number
+}
+
+export interface ActionEvidence {
   source: SourceResponse
-  supporting_quotes: string[] | null
+  passages: Passage[]
 }
 
 export interface Action {

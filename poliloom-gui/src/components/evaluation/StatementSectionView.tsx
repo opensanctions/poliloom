@@ -1,13 +1,5 @@
 import { useId, type ReactNode } from 'react'
-import type {
-  Action,
-  ActionEvidence,
-  RestValue,
-  SourceResponse,
-  Statement,
-  StatementFact,
-  TermMaps,
-} from '@/types'
+import type { Action, ActionEvidence, RestValue, Statement, StatementFact, TermMaps } from '@/types'
 import { proposalEvidence, type ProposalDecisions, type StatementSection } from '@/lib/actions'
 import { best_label } from '@/lib/labels'
 import { useLabelLanguages } from '@/contexts/LabelLanguageContext'
@@ -110,9 +102,8 @@ function proposalDetails(
 interface ReviewControls {
   decisions: ProposalDecisions
   onDecision: (proposal: Action[], isAccepted: boolean) => void
-  onViewSource?: (source: SourceResponse, quotes?: string[]) => void
-  onHover?: (evidence: ActionEvidence[]) => void
-  activeSourceId?: string | null
+  onViewSource?: (evidence: ActionEvidence) => void
+  selection?: ActionEvidence | null
 }
 
 interface ProposalViewProps extends ReviewControls {
@@ -132,8 +123,7 @@ function ProposalView({
   decisions,
   onDecision,
   onViewSource,
-  onHover,
-  activeSourceId,
+  selection,
 }: ProposalViewProps) {
   const headingId = useId()
   const languages = useLabelLanguages()
@@ -143,8 +133,11 @@ function ProposalView({
   const showSnapshot = basedOn && (!target || basedOn !== snapshot(target))
   const evidence = proposalEvidence(proposal)
   const decision = decisions[proposal[0].group_key] ?? null
-  const canDecide =
-    evidence.length === 0 || evidence.some(({ source }) => source.id === activeSourceId)
+  const active = evidence.find(({ source }) => source.id === selection?.source.id)
+  const canDecide = evidence.length === 0 || active !== undefined
+  const highlight = () => {
+    if (active) onViewSource?.(active)
+  }
   const description = [titleId, targetId, headingId].filter(Boolean).join(' ')
 
   return (
@@ -152,8 +145,8 @@ function ProposalView({
       role="group"
       aria-labelledby={headingId}
       className={`space-y-3 ps-7 ${target ? 'ms-5' : ''}`}
-      onMouseEnter={() => onHover?.(evidence)}
-      onFocus={() => onHover?.(evidence)}
+      onMouseEnter={highlight}
+      onFocus={highlight}
     >
       <div id={headingId}>
         <h3 className="-ms-7 flex items-start gap-2 text-sm font-semibold text-accent-foreground dark:text-accent-foreground-hover">
@@ -174,11 +167,7 @@ function ProposalView({
         {showSnapshot && <p className="text-sm text-foreground-secondary">Based on: {basedOn}</p>}
         {value && <div className="mt-1 text-lg font-semibold text-foreground">{value}</div>}
       </div>
-      <StatementSource
-        evidence={evidence}
-        activeSourceId={activeSourceId}
-        onViewSource={onViewSource}
-      />
+      <StatementSource evidence={evidence} selection={selection} onViewSource={onViewSource} />
       <div className="flex flex-wrap items-center justify-end gap-2 text-sm">
         {canDecide ? (
           <>

@@ -3,11 +3,7 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/Button'
 import { CenteredCard } from '@/components/ui/CenteredCard'
-import {
-  EvaluationView,
-  findInitialSelection,
-  type SourceSelection,
-} from '@/components/evaluation/EvaluationView'
+import { EvaluationView, findInitialSelection } from '@/components/evaluation/EvaluationView'
 import { PoliticianHeader } from '@/components/evaluation/PoliticianHeader'
 import { useSettings } from '@/contexts/SettingsContext'
 import { useClaimPolitician } from '@/hooks/useClaimPolitician'
@@ -29,9 +25,7 @@ function ReviewExercise({
   onSkip: () => void
 }) {
   const { politician, answers } = exercise
-  const [selection, setSelection] = useState<SourceSelection | null>(() =>
-    findInitialSelection(politician, []),
-  )
+  const [selection, setSelection] = useState(() => findInitialSelection(politician, []))
 
   return (
     <EvaluationView

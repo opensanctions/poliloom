@@ -32,11 +32,11 @@ class Passage(Base):
         UUID(as_uuid=True), ForeignKey("sources.id"), nullable=False, index=True
     )
     quotation = Column(Text, nullable=False)
-    # Half-open DOM range in the source's standalone HTML; nullable during backfill.
-    start_node = Column(Integer)
-    start_offset = Column(Integer)
-    end_node = Column(Integer)
-    end_offset = Column(Integer)
+    # Half-open DOM range in the source's standalone HTML.
+    start_node = Column(Integer, nullable=False)
+    start_offset = Column(Integer, nullable=False)
+    end_node = Column(Integer, nullable=False)
+    end_offset = Column(Integer, nullable=False)
     created_at = Column(
         DateTime(timezone=True), server_default=func.clock_timestamp(), nullable=False
     )

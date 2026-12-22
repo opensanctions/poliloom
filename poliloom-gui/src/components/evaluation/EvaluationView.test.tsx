@@ -1,11 +1,11 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { passage } from '@/test/factories'
+import { describe, it, expect, vi } from 'vitest'
 import { useState, ComponentProps } from 'react'
 import { screen, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { mockUseLabelLanguages } from '@/test/mocks'
 import {
   EvaluationView,
   type ReviewData,
-  SourceSelection,
   findInitialSelection,
   findSelectionForSource,
 } from './EvaluationView'
@@ -26,9 +26,7 @@ type EvaluationViewProps = ComponentProps<typeof EvaluationView>
 type WrapperProps = Omit<EvaluationViewProps, 'header' | 'selection' | 'onSelectionChange'>
 
 function ControlledEvaluationView(props: WrapperProps) {
-  const [selection, setSelection] = useState<SourceSelection | null>(() =>
-    findInitialSelection(props.politician, []),
-  )
+  const [selection, setSelection] = useState(() => findInitialSelection(props.politician, []))
   return (
     <EvaluationView
       {...props}
@@ -81,12 +79,8 @@ function makeStatement(
   return { id, document, entity_terms: options.entityTerms ?? null }
 }
 
-function evidence(
-  id: string,
-  source: SourceResponse,
-  supportingQuotes: string[] | null,
-): ActionEvidence {
-  return { id, source, supporting_quotes: supportingQuotes }
+function evidence(id: string, source: SourceResponse, quotation: string): ActionEvidence {
+  return { source, passages: [passage(id, quotation)] }
 }
 
 function fact(propertyId: string, value: RestValue, qualifiers: RestSnak[] = []): StatementFact {
@@ -189,13 +183,13 @@ const politicianWithDifferentSources: ReviewData = {
   statements: [],
   actions: [
     createAction('action-1', 'P569', timeContent('+1975-06-15T00:00:00Z'), [
-      evidence('ev-1', source1, ['born June 15']),
+      evidence('ev-1', source1, 'born June 15'),
     ]),
     createAction(
       'action-2',
       'P39',
       entityContent('Q200'),
-      [evidence('ev-2', source2, ['elected governor'])],
+      [evidence('ev-2', source2, 'elected governor')],
       {
         qualifiers: [startTimeQualifier('+2018-01-01T00:00:00Z')],
         entityTerms: terms({ en: 'Governor' }),
@@ -205,7 +199,7 @@ const politicianWithDifferentSources: ReviewData = {
       'action-3',
       'P19',
       entityContent('Q300'),
-      [evidence('ev-3', source3, ['born in Capital City'])],
+      [evidence('ev-3', source3, 'born in Capital City')],
       { entityTerms: terms({ en: 'Capital City' }) },
     ),
   ],
@@ -231,16 +225,12 @@ const politicianWithStatements: ReviewData = {
       'stmt-1',
       fact('P569', timeContent('+1980-01-01T00:00:00Z')),
       fact('P569', timeContent('+1980-01-02T00:00:00Z')),
-      [evidence('ev-e1', source1, ['born January 2'])],
+      [evidence('ev-e1', source1, 'born January 2')],
     ),
   ],
 }
 
 describe('EvaluationView', () => {
-  beforeEach(() => {
-    CSS.highlights.clear()
-  })
-
   describe('source handling', () => {
     it('auto-loads the first action evidence source on mount', () => {
       render(
@@ -258,47 +248,25 @@ describe('EvaluationView', () => {
       expect(viewButtons[0]).toHaveTextContent('Viewing source')
     })
 
-    it('clicking View on an action updates the iframe to show that source', () => {
+    it('switches the source and highlights only its selected passage', () => {
       render(
         <ControlledEvaluationView
           politician={politicianWithDifferentSources}
           footer={() => <div>Footer</div>}
         />,
       )
-
-      const iframe = screen.getByTitle('Source') as HTMLIFrameElement
-      expect(iframe.src).toContain(`/api/sources/${source1.id}/html`)
-
-      const viewButtons = screen.getAllByRole('button', { name: /View(ing)? source/ })
-      const secondViewButton = viewButtons.find((btn) => btn.textContent === 'View source')
-      fireEvent.click(secondViewButton!)
-
-      expect(iframe.src).toContain(`/api/sources/${source2.id}/html`)
-      expect(secondViewButton).toHaveTextContent('Viewing source')
-    })
-
-    it('switching between actions with different sources updates the iframe', () => {
-      render(
-        <ControlledEvaluationView
-          politician={politicianWithDifferentSources}
-          footer={() => <div>Footer</div>}
-        />,
-      )
-
-      const iframe = screen.getByTitle('Source') as HTMLIFrameElement
-      expect(iframe.src).toContain(`/api/sources/${source1.id}/html`)
-
-      const viewButtons = screen.getAllByRole('button', { name: /View(ing)? source/ })
-      expect(viewButtons.length).toBe(3)
-
-      fireEvent.click(viewButtons[1])
-      expect(iframe.src).toContain(`/api/sources/${source2.id}/html`)
-
-      fireEvent.click(viewButtons[2])
-      expect(iframe.src).toContain(`/api/sources/${source3.id}/html`)
-
-      fireEvent.click(viewButtons[0])
-      expect(iframe.src).toContain(`/api/sources/${source1.id}/html`)
+      const buttons = screen.getAllByRole('button', { name: /View(ing)? source/ })
+      const sources = [source1, source2, source3]
+      const quotes = ['born June 15', 'elected governor', 'born in Capital City']
+      for (const index of [1, 2, 0]) {
+        fireEvent.click(buttons[index])
+        expect(screen.getByTitle('Source')).toHaveAttribute(
+          'src',
+          `/api/sources/${sources[index].id}/html`,
+        )
+        expect(buttons[index]).toHaveTextContent('Viewing source')
+        expect(screen.getByRole('mark')).toHaveTextContent(quotes[index])
+      }
     })
 
     it('only the active action View button shows "Viewing"', () => {
@@ -487,7 +455,7 @@ describe('EvaluationView', () => {
         const references = [
           { parts: [{ property: { id: 'P854' }, value: entityContent(source.url) }] },
         ]
-        const sources = [evidence(`ev-${id}`, source, ['born June 15'])]
+        const sources = [evidence(`ev-${id}`, source, 'born June 15')]
         const groupKey = 'same-change'
         switch (kind) {
           case 'add':
@@ -517,7 +485,7 @@ describe('EvaluationView', () => {
         first: proposal('action-1', source1),
         second: proposal('action-2', source2),
         unrelated: createAction('action-3', 'P569', timeContent('+1980-06-15T00:00:00Z'), [
-          evidence('ev-3', source3, ['born in 1980']),
+          evidence('ev-3', source3, 'born in 1980'),
         ]),
       }
     }
@@ -556,13 +524,13 @@ describe('EvaluationView', () => {
         ...politicianWithDifferentSources,
         actions: [
           createAction('action-1', 'P569', timeContent('+1975-06-15T00:00:00Z'), [
-            evidence('ev-1', source1, ['born June 15']),
+            evidence('ev-1', source1, 'born June 15'),
           ]),
           createAction('action-1b', 'P570', timeContent('+2005-05-05T00:00:00Z'), [
-            evidence('ev-1b', source1, ['died May 5']),
+            evidence('ev-1b', source1, 'died May 5'),
           ]),
           createAction('action-3', 'P19', entityContent('Q300'), [
-            evidence('ev-3', source3, ['born in Capital City']),
+            evidence('ev-3', source3, 'born in Capital City'),
           ]),
         ],
       }
@@ -745,35 +713,32 @@ describe('findInitialSelection', () => {
   it('prefers action evidence whose source matches the user language', () => {
     const politician = makePolitician([
       createAction('a1', 'P569', timeContent('+1990-01-01T00:00:00Z'), [
-        evidence('e1', enSource, ['en quote']),
+        evidence('e1', enSource, 'en quote'),
       ]),
       createAction('a2', 'P570', timeContent('+1990-02-02T00:00:00Z'), [
-        evidence('e2', frSource, ['fr quote']),
+        evidence('e2', frSource, 'fr quote'),
       ]),
     ])
     const selection = findInitialSelection(politician, ['Q150'])
     expect(selection?.source.id).toBe('src-fr')
-    expect(selection?.quotes).toEqual(['fr quote'])
+    expect(selection?.passages).toEqual([passage('e2', 'fr quote')])
   })
 
   it('skips failed and processing evidence even when the language matches', () => {
     const politician = makePolitician([
       createAction('a1', 'P569', timeContent('+1990-01-01T00:00:00Z'), [
-        evidence('e1', { ...frSource, status: 'enrichment_error' }, ['failed']),
-        evidence('e2', { ...frSource, id: 'pending', status: 'processing' }, ['pending']),
-        evidence('e3', enSource, ['en quote']),
+        evidence('e1', { ...frSource, status: 'enrichment_error' }, 'failed'),
+        evidence('e2', { ...frSource, id: 'pending', status: 'processing' }, 'pending'),
+        evidence('e3', enSource, 'en quote'),
       ]),
     ])
-    expect(findInitialSelection(politician, ['Q150'])).toEqual({
-      source: enSource,
-      quotes: ['en quote'],
-    })
+    expect(findInitialSelection(politician, ['Q150'])).toEqual(evidence('e3', enSource, 'en quote'))
   })
 
   it('falls back to the first action with evidence when no language matches', () => {
     const politician = makePolitician([
       createAction('a1', 'P569', timeContent('+1990-01-01T00:00:00Z'), [
-        evidence('e1', enSource, ['en quote']),
+        evidence('e1', enSource, 'en quote'),
       ]),
     ])
     const selection = findInitialSelection(politician, ['Q150'])
@@ -783,7 +748,7 @@ describe('findInitialSelection', () => {
   it('uses fallback when languageQids is empty', () => {
     const politician = makePolitician([
       createAction('a1', 'P569', timeContent('+1990-01-01T00:00:00Z'), [
-        evidence('e1', enSource, ['en quote']),
+        evidence('e1', enSource, 'en quote'),
       ]),
     ])
     const selection = findInitialSelection(politician, [])
@@ -822,26 +787,26 @@ describe('findSelectionForSource', () => {
     }
   }
 
-  it('returns the source with quotes from the first matching action evidence', () => {
+  it('returns the passages from the first matching proposal', () => {
     const politician = makePolitician([
       createAction('a1', 'P569', timeContent('+1990-01-01T00:00:00Z'), [
-        evidence('e1', otherSrc, ['skip']),
-        evidence('e2', src, ['first match']),
+        evidence('e1', otherSrc, 'skip'),
+        evidence('e2', src, 'first match'),
       ]),
       createAction('a2', 'P570', timeContent('+2000-01-01T00:00:00Z'), [
-        evidence('e3', src, ['second match']),
+        evidence('e3', src, 'second match'),
       ]),
     ])
     const selection = findSelectionForSource(politician, 'src-1')
     expect(selection?.source.id).toBe('src-1')
-    expect(selection?.quotes).toEqual(['first match'])
+    expect(selection?.passages).toEqual([passage('e2', 'first match')])
   })
 
-  it('returns the source with null quotes when no action evidence links to it', () => {
+  it('returns the source with no passages when no action evidence links to it', () => {
     const politician = makePolitician([])
     const selection = findSelectionForSource(politician, 'src-1')
     expect(selection?.source.id).toBe('src-1')
-    expect(selection?.quotes).toBeNull()
+    expect(selection?.passages).toEqual([])
   })
 
   it('returns null for failed or still-processing sources', () => {

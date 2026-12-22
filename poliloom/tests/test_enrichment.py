@@ -16,7 +16,7 @@ from poliloom.models import Action, Passage, Source, SourceStatus, Statement
 from poliloom.proposals import action_group_key, action_key
 from poliloom.scheduling import process_sources
 
-from .conftest import captured_page, structured_responses
+from .conftest import captured_page, make_passage, structured_responses
 from .test_actions import date_fact
 
 
@@ -25,10 +25,13 @@ def test_exact_duplicate_ignored_but_new_evidence_is_reviewable(
     db_session, sample_politician, sample_source, decision
 ):
     first, second, third = [
-        Passage(
-            source=sample_source, subject=sample_politician.wikidata_entity, quotation=q
+        make_passage(
+            source=sample_source,
+            subject=sample_politician.wikidata_entity,
+            quotation=q,
+            node=i,
         )
-        for q in ("London", "Born 1962", "1962 birth")
+        for i, q in enumerate(("London", "Born 1962", "1962 birth"))
     ]
     db_session.add_all([first, second, third])
     db_session.flush()
@@ -72,7 +75,8 @@ def test_only_rejections_of_the_same_change_count_toward_seen_passages(
 ):
     qid = sample_politician.wikidata_id
     a, b, c, d, e = [
-        Passage(source=sample_source, subject_id=qid, quotation=q) for q in "ABCDE"
+        make_passage(source=sample_source, subject_id=qid, quotation=q, node=i)
+        for i, q in enumerate("ABCDE")
     ]
     db_session.add_all([a, b, c, d, e])
     db_session.flush()
@@ -113,7 +117,7 @@ async def test_editor_results_rechecked_against_fresh_statements(
     db_session, sample_politician, sample_source, existing
 ):
     qid = sample_politician.wikidata_id
-    passage = Passage(
+    passage = make_passage(
         subject_id=qid, source=sample_source, quotation="1962-01-15 – 2025"
     )
     db_session.add(passage)
@@ -158,7 +162,7 @@ async def test_editor_results_rechecked_against_fresh_statements(
 async def test_batch_uses_all_passages_and_commits_actions_only_after_editor_success(
     db_session, sample_politician, sample_source, monkeypatch, tmp_path, fail
 ):
-    prior = Passage(
+    prior = make_passage(
         subject=sample_politician.wikidata_entity,
         source=sample_source,
         quotation="Her name was Jane.",

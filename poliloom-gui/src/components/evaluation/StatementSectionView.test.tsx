@@ -1,3 +1,4 @@
+import { passage } from '@/test/factories'
 import { render, screen, fireEvent, within } from '@testing-library/react'
 import { beforeEach, vi } from 'vitest'
 import { mockUseLabelLanguages } from '@/test/mocks'
@@ -42,9 +43,8 @@ const mockSource: SourceResponse = {
 }
 
 const mockEvidence: ActionEvidence = {
-  id: 'ev-1',
   source: mockSource,
-  supporting_quotes: ['Test proof line'],
+  passages: [passage('p0', 'Test proof line')],
 }
 
 function fact(propertyId: string, value: RestValue, qualifiers: RestSnak[] = []): StatementFact {
@@ -167,7 +167,10 @@ const end = { property: { id: 'P582' }, value: timeContent('+2024-12-31T00:00:00
 const position = entityContent('Q400')
 const term = statement('s1', 'P39', position, { entityTerms: terms({ sv: 'Statsminister' }) })
 const secondSource = { ...mockSource, id: 'archived-2', url: 'https://example.com/second' }
-const secondEvidence = { id: 'ev-2', source: secondSource, supporting_quotes: ['Second proof'] }
+const secondEvidence = {
+  source: secondSource,
+  passages: [passage('p1', 'Second proof')],
+}
 
 describe('Wikidata context', () => {
   it('shows existing terms together without decisions or raw metadata', () => {
@@ -207,8 +210,8 @@ describe('Wikidata context', () => {
 
 describe('Proposed additions', () => {
   it('groups the new position and term with all supporting sources and one decision', () => {
-    const actions = [mockEvidence, secondEvidence].map((evidence) =>
-      addAction(evidence.id, 'P39', position, {
+    const actions = [mockEvidence, secondEvidence].map((evidence, index) =>
+      addAction(`action-${index}`, 'P39', position, {
         entityTerms: terms({ sv: 'Statsminister' }),
         qualifiers: [start],
         evidence: [evidence],
@@ -216,7 +219,7 @@ describe('Proposed additions', () => {
       }),
     )
     const decide = renderSection([], actions, {
-      activeSourceId: mockSource.id,
+      selection: mockEvidence,
     })
     expect(screen.queryByText('On Wikidata')).not.toBeInTheDocument()
     const proposal = within(screen.getByRole('group', { name: /Proposed new position/ }))
@@ -229,26 +232,33 @@ describe('Proposed additions', () => {
   })
 
   it('highlights the evidence for the proposal reached by keyboard or pointer', () => {
-    const onHover = vi.fn()
+    const onViewSource = vi.fn()
     const action = addAction('a1', 'P569', birth, { evidence: [mockEvidence] })
     renderSection([], [action], {
-      onHover,
-      activeSourceId: mockSource.id,
+      onViewSource,
+      selection: mockEvidence,
     })
     fireEvent.focus(screen.getByRole('button', { name: /Accept/ }))
-    expect(onHover).toHaveBeenCalledWith([mockEvidence])
-    onHover.mockClear()
+    expect(onViewSource).toHaveBeenCalledWith(mockEvidence)
+    onViewSource.mockClear()
     fireEvent.mouseEnter(screen.getByRole('group', { name: /Proposed addition/ }))
-    expect(onHover).toHaveBeenCalledWith([mockEvidence])
+    expect(onViewSource).toHaveBeenCalledWith(mockEvidence)
   })
 
-  it('combines quotes from the same source and requires viewing it before deciding', () => {
+  it('combines shared passages once, preserves repeated text at distinct positions and requires viewing it before deciding', () => {
     const onViewSource = vi.fn()
     const actions = [
       mockEvidence,
-      { ...mockEvidence, id: 'ev-2', supporting_quotes: ['Test proof line', 'Second proof'] },
-    ].map((evidence) =>
-      addAction(evidence.id, 'P19', entityContent('Q300'), {
+      {
+        ...mockEvidence,
+        passages: [
+          ...mockEvidence.passages,
+          passage('repeat', 'Test proof line', 1),
+          passage('other', 'Second proof', 2),
+        ],
+      },
+    ].map((evidence, index) =>
+      addAction(`action-${index}`, 'P19', entityContent('Q300'), {
         entityTerms: terms({ sv: 'Teststad' }),
         evidence: [evidence],
         groupKey: 'place',
@@ -258,12 +268,12 @@ describe('Proposed additions', () => {
     expect(screen.getByRole('heading', { name: 'Proposed birthplace' })).toBeInTheDocument()
     expect(screen.getByText('Teststad')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: mockSource.url })).toBeInTheDocument()
-    expect(screen.getByText('"Test proof line"')).toBeInTheDocument()
+    expect(screen.getAllByText('"Test proof line"')).toHaveLength(2)
     expect(screen.getByText('"Second proof"')).toBeInTheDocument()
     expect(screen.getByText('View source to decide')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Accept/ })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /View source/ }))
-    expect(onViewSource).toHaveBeenCalledWith(mockSource, ['Test proof line', 'Second proof'])
+    expect(onViewSource).toHaveBeenCalledWith(actions[1].evidence[0])
   })
 
   it.each([true, false])(
@@ -351,14 +361,14 @@ describe('Proposed changes', () => {
   it.each([1, 2])(
     'identifies a reference-only proposal with %i source(s) without repeating the value',
     (count) => {
-      const actions = [mockEvidence, secondEvidence].slice(0, count).map((evidence) =>
-        referenceAction(evidence.id, 's1', fact('P569', birth), [cite(evidence.source.url)], {
+      const actions = [mockEvidence, secondEvidence].slice(0, count).map((evidence, index) =>
+        referenceAction(`action-${index}`, 's1', fact('P569', birth), [cite(evidence.source.url)], {
           evidence: [evidence],
           groupKey: 'reference',
         }),
       )
       renderSection([statement('s1', 'P569', birth)], actions, {
-        activeSourceId: mockSource.id,
+        selection: mockEvidence,
       })
       expect(screen.getByText('May 15, 1990')).toBeInTheDocument()
       const proposal = within(

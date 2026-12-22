@@ -1,13 +1,13 @@
-import { ActionEvidence, SourceResponse } from '@/types'
+import { ActionEvidence } from '@/types'
 import { SourceItem } from './SourceItem'
 
 interface StatementSourceProps {
   evidence: ActionEvidence[]
-  activeSourceId?: string | null
-  onViewSource?: (source: SourceResponse, quotes?: string[]) => void
+  selection?: ActionEvidence | null
+  onViewSource?: (evidence: ActionEvidence) => void
 }
 
-export function StatementSource({ evidence, activeSourceId, onViewSource }: StatementSourceProps) {
+export function StatementSource({ evidence, selection, onViewSource }: StatementSourceProps) {
   if (evidence.length === 0) {
     return null
   }
@@ -18,16 +18,20 @@ export function StatementSource({ evidence, activeSourceId, onViewSource }: Stat
         .toSorted((a, b) => a.source.url.localeCompare(b.source.url))
         .map((ref) => (
           <SourceItem
-            key={ref.id}
+            key={ref.source.id}
             page={ref.source}
-            isActive={activeSourceId === ref.source.id}
-            onView={() => onViewSource?.(ref.source, ref.supporting_quotes ?? undefined)}
+            isActive={selection?.source.id === ref.source.id}
+            onView={() => onViewSource?.(ref)}
             label="View source"
             activeLabel="Viewing source"
           >
-            {ref.supporting_quotes?.map((quote, index) => (
-              <blockquote key={index} className="mt-1 text-sm text-foreground-tertiary">
-                &quot;{quote}&quot;
+            {ref.passages.map(({ id, quotation }) => (
+              <blockquote key={id} className="mt-1 text-sm text-foreground-tertiary">
+                {selection?.passages.some((p) => p.id === id) ? (
+                  <mark className="bg-yellow-300/70 text-black">&quot;{quotation}&quot;</mark>
+                ) : (
+                  `"${quotation}"`
+                )}
               </blockquote>
             ))}
           </SourceItem>

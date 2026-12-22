@@ -15,7 +15,6 @@ from poliloom.models import (
     Action,
     Country,
     Location,
-    Passage,
     Position,
     RelationType,
     Source,
@@ -24,6 +23,8 @@ from poliloom.models import (
     WikidataRelation,
 )
 from poliloom.wikidata.date import WikidataDate
+
+from .conftest import make_passage
 
 
 def _script(*steps):
@@ -85,7 +86,7 @@ def _statement(
 def _passage(db, politician, quotation, *, source=None):
     if source is None:
         source = Source(url="https://parliament.example/bio")
-    passage = Passage(
+    passage = make_passage(
         subject_id=politician.wikidata_id, quotation=quotation, source=source
     )
     db.add(passage)
@@ -559,7 +560,7 @@ async def test_reference_only_requires_a_new_non_wikipedia_reference(
 async def test_wrong_politician_passages_are_rejected_before_a_model_run(
     db_session, sample_politician
 ):
-    passage = Passage(id=uuid4(), subject_id="Q999", quotation="Wrong person.")
+    passage = make_passage(id=uuid4(), subject_id="Q999", quotation="Wrong person.")
     with pytest.raises(ValueError, match="belongs to another politician"):
         await edit(db_session, sample_politician, [passage])
 

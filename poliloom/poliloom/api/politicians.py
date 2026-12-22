@@ -96,17 +96,13 @@ def _load_value_entities(
 
 def _build_action_evidence(action: Action) -> list[ActionEvidenceResponse]:
     """Group the action's passages into one evidence entry per source."""
-    quotations_by_source: dict[Source, list[str]] = defaultdict(list)
+    passages_by_source: dict[Source, list[Passage]] = defaultdict(list)
     for passage in action.passages:
-        quotations_by_source[passage.source].append(passage.quotation)
+        passages_by_source[passage.source].append(passage)
 
     return [
-        ActionEvidenceResponse(
-            id=source.id,
-            source=SourceResponse.model_validate(source),
-            supporting_quotes=quotations,
-        )
-        for source, quotations in quotations_by_source.items()
+        ActionEvidenceResponse(source=source, passages=passages)
+        for source, passages in passages_by_source.items()
     ]
 
 

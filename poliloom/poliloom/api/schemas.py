@@ -80,12 +80,22 @@ class StatementResponse(UUIDBaseModel):
     entity_terms: TermMaps | None = None  # Terms of the statement's value entity
 
 
-class ActionEvidenceResponse(UUIDBaseModel):
-    """Evidence linking an action to a source."""
+class PassageResponse(UUIDBaseModel):
+    """Half-open range of body text nodes with UTF-16 offsets in the archived HTML."""
 
     id: UUID
+    quotation: str
+    start_node: int
+    start_offset: int
+    end_node: int
+    end_offset: int
+
+
+class ActionEvidenceResponse(BaseModel):
+    """Passages from a single source cited by an action."""
+
     source: SourceResponse
-    supporting_quotes: list[str] | None = None
+    passages: list[PassageResponse]
 
 
 class ActionResponse(UUIDBaseModel):

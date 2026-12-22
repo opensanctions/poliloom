@@ -17,7 +17,6 @@ import { Button } from '@/components/ui/Button'
 import {
   EvaluationView,
   FooterContext,
-  SourceSelection,
   findInitialSelection,
   findSelectionForSource,
 } from '@/components/evaluation/EvaluationView'
@@ -97,9 +96,7 @@ export function PoliticianEvaluation({ politician: initial }: PoliticianEvaluati
     }
   }
 
-  const [selection, setSelection] = useState<SourceSelection | null>(() =>
-    findInitialSelection(politician, languageQids),
-  )
+  const [selection, setSelection] = useState(() => findInitialSelection(politician, languageQids))
 
   useEffect(() => {
     for (const sourceId of completedSourceIdsRef.current) {

@@ -1,6 +1,7 @@
 """Tests for the claim-based action review queue."""
 
 from datetime import UTC, datetime, timedelta
+from itertools import count
 from uuid import uuid4
 
 import pytest
@@ -9,9 +10,10 @@ from poliloom.models import (
     Action,
     ActionClaim,
     ActionSkip,
-    Passage,
 )
 from poliloom.review_queue import claim_next
+
+from .conftest import make_passage
 
 
 def birth_date_fact():
@@ -30,6 +32,8 @@ def birth_date_fact():
 def create_action(db_session):
     """Factory to create actions with optional evidence sources."""
 
+    nodes = count()
+
     def _create(politician, *, sources=(), is_accepted=None):
         action = Action(
             action_key=uuid4().hex,
@@ -38,7 +42,8 @@ def create_action(db_session):
             is_accepted=is_accepted,
         )
         action.passages = [
-            Passage(
+            make_passage(
+                node=next(nodes),
                 subject_id=politician.wikidata_id,
                 source_id=source.id,
                 quotation=f"Evidence for action {action.action_key}",

@@ -9,6 +9,7 @@ import {
   mockSettingsPatch,
   mockUseSettings,
 } from '@/test/mocks'
+import { passageRanges, sourceTextNodes } from '@/lib/passageRanges'
 import { TutorialContent } from './TutorialContent'
 import { exercises } from './tutorialData'
 
@@ -160,11 +161,13 @@ describe('Tutorial', () => {
   it('uses quotes that can be highlighted in the corresponding practice page', () => {
     for (const { politician } of exercises) {
       for (const action of politician.actions) {
-        for (const { source, supporting_quotes } of action.evidence) {
+        for (const { source, passages } of action.evidence) {
           const html = readFileSync(`src/app/(app)/tutorial/pages/${source.id}.html`, 'utf8')
           const page = new DOMParser().parseFromString(html, 'text/html')
-          const text = page.body.textContent.replace(/\s+/g, ' ')
-          for (const quote of supporting_quotes ?? []) expect(text).toContain(quote)
+          const ranges = passageRanges(sourceTextNodes(page), passages)
+          expect(ranges.map((range) => range.toString().replace(/\s+/g, ' '))).toEqual(
+            passages.map((p) => p.quotation),
+          )
         }
       }
     }

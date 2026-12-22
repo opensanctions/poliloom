@@ -78,7 +78,7 @@ function action(
     group_key: options.groupKey ?? id,
     change: options.change ?? 'add',
     entity_terms: null,
-    evidence: [{ id: `ev-${id}`, source: mockSource, supporting_quotes: null }],
+    evidence: [{ source: mockSource, passages: [] }],
   }
 }
 

@@ -26,14 +26,6 @@ export const mockFetch = vi.mocked(fetch)
 
 // --- vi.mock calls ---
 
-vi.mock('@/hooks/useIframeHighlighting', () => ({
-  useIframeAutoHighlight: () => ({
-    isIframeLoaded: true,
-    handleIframeLoad: vi.fn(),
-    highlightText: vi.fn(),
-  }),
-}))
-
 vi.mock('next/navigation', () => ({
   useRouter: () => ({
     push: mockRouterPush,

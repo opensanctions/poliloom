@@ -21,6 +21,7 @@ from poliloom.models import (
     Country,
     Language,
     Location,
+    Passage,
     Politician,
     Position,
     Source,
@@ -30,6 +31,18 @@ from poliloom.models import (
     WikidataEntityMixin,
     WikipediaLink,
 )
+
+
+def make_passage(*, quotation: str, node: int = 0, **kwargs) -> Passage:
+    """A test quotation occupying one text node in the source."""
+    return Passage(
+        quotation=quotation,
+        start_node=node,
+        start_offset=0,
+        end_node=node,
+        end_offset=len(quotation.encode("utf-16-le")) // 2,
+        **kwargs,
+    )
 
 
 def make_terms(name: str | None = None, aliases: list[str] | None = None) -> dict:

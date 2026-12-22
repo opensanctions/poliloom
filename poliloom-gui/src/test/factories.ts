@@ -1,4 +1,11 @@
-import type { CountryResponse, LanguageResponse, SearchEntity, TermLabels, TermMaps } from '@/types'
+import type {
+  CountryResponse,
+  LanguageResponse,
+  Passage,
+  SearchEntity,
+  TermLabels,
+  TermMaps,
+} from '@/types'
 
 // Typed factories for backend-mirrored response types. Each returns a
 // complete, schema-exact object; tests override only the fields they
@@ -44,5 +51,16 @@ export function searchEntity(overrides: Partial<SearchEntity> = {}): SearchEntit
       aliases: {},
     },
     ...overrides,
+  }
+}
+
+export function passage(id: string, quotation: string, node = 0): Passage {
+  return {
+    id,
+    quotation,
+    start_node: node,
+    start_offset: 0,
+    end_node: node,
+    end_offset: quotation.length,
   }
 }

@@ -62,29 +62,15 @@ function itemFact(item: StatementItem): StatementFact {
   return item.statement?.document ?? item.proposals[0][0].after
 }
 
-/** Combine a proposal's evidence by source, preserving every distinct quote. */
+/** Shared passages count once; identical quotations at different locations do not. */
 export function proposalEvidence(actions: Action[]): ActionEvidence[] {
-  const evidenceBySource = new Map<string, ActionEvidence>()
-  for (const action of actions) {
-    for (const evidence of action.evidence) {
-      const existing = evidenceBySource.get(evidence.source.id)
-      evidenceBySource.set(
-        evidence.source.id,
-        existing
-          ? {
-              ...existing,
-              supporting_quotes: Array.from(
-                new Set([
-                  ...(existing.supporting_quotes ?? []),
-                  ...(evidence.supporting_quotes ?? []),
-                ]),
-              ),
-            }
-          : evidence,
-      )
-    }
-  }
-  return Array.from(evidenceBySource.values())
+  const evidence = actions.flatMap((action) => action.evidence)
+  const bySource = Map.groupBy(evidence, (entry) => entry.source.id)
+  return Array.from(bySource.values(), (group) => {
+    const passages = group.flatMap((entry) => entry.passages)
+    const distinct = new Map(passages.map((passage) => [passage.id, passage]))
+    return { source: group[0].source, passages: Array.from(distinct.values()) }
+  })
 }
 
 function buildItems(statements: Statement[], actions: Action[]): StatementItem[] {

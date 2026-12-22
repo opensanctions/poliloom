@@ -1,3 +1,4 @@
+import { passage } from '@/test/factories'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { StatementSource } from './StatementSource'
 import { vi } from 'vitest'
@@ -14,38 +15,25 @@ const mockSource: SourceResponse = {
 }
 
 const mockEvidence: ActionEvidence = {
-  id: 'ev-1',
   source: mockSource,
-  supporting_quotes: ['test quote'],
-}
-
-const mockEvidenceNoQuotes: ActionEvidence = {
-  id: 'ev-2',
-  source: mockSource,
-  supporting_quotes: null,
+  passages: [passage('p0', 'test quote')],
 }
 
 describe('StatementSource', () => {
   describe('View button behavior', () => {
     it('renders View button when evidence exists', () => {
-      render(
-        <StatementSource
-          evidence={[mockEvidence]}
-          activeSourceId={null}
-          onViewSource={mockOnShowSource}
-        />,
-      )
+      render(<StatementSource evidence={[mockEvidence]} onViewSource={mockOnShowSource} />)
 
       const viewButton = screen.getByRole('button', { name: /View/ })
       expect(viewButton).toBeInTheDocument()
       expect(viewButton).toHaveTextContent('View source')
     })
 
-    it('shows "Viewing" text when activeSourceId matches', () => {
+    it('shows "Viewing" text when the selected source matches', () => {
       render(
         <StatementSource
           evidence={[mockEvidence]}
-          activeSourceId="archived-1"
+          selection={mockEvidence}
           onViewSource={mockOnShowSource}
         />,
       )
@@ -55,11 +43,11 @@ describe('StatementSource', () => {
       expect(viewButton).toHaveTextContent('Viewing source')
     })
 
-    it('shows "View" text when activeSourceId does not match', () => {
+    it('shows "View" text when the selected source does not match', () => {
       render(
         <StatementSource
           evidence={[mockEvidence]}
-          activeSourceId="other-page"
+          selection={{ ...mockEvidence, source: { ...mockSource, id: 'other-page' } }}
           onViewSource={mockOnShowSource}
         />,
       )
@@ -70,25 +58,17 @@ describe('StatementSource', () => {
     })
 
     it('calls onViewSource with the evidence source and quotes when View is clicked', () => {
-      render(
-        <StatementSource
-          evidence={[mockEvidence]}
-          activeSourceId={null}
-          onViewSource={mockOnShowSource}
-        />,
-      )
+      render(<StatementSource evidence={[mockEvidence]} onViewSource={mockOnShowSource} />)
 
       const viewButton = screen.getByRole('button', { name: /View/ })
       fireEvent.click(viewButton)
 
       expect(mockOnShowSource).toHaveBeenCalledTimes(1)
-      expect(mockOnShowSource).toHaveBeenCalledWith(mockSource, mockEvidence.supporting_quotes)
+      expect(mockOnShowSource).toHaveBeenCalledWith(mockEvidence)
     })
 
     it('does not render when evidence is empty', () => {
-      render(
-        <StatementSource evidence={[]} activeSourceId={null} onViewSource={mockOnShowSource} />,
-      )
+      render(<StatementSource evidence={[]} onViewSource={mockOnShowSource} />)
 
       expect(screen.queryByRole('button', { name: /View/ })).not.toBeInTheDocument()
     })
@@ -97,7 +77,7 @@ describe('StatementSource', () => {
       render(
         <StatementSource
           evidence={[mockEvidence]}
-          activeSourceId="archived-1"
+          selection={mockEvidence}
           onViewSource={mockOnShowSource}
         />,
       )
@@ -110,49 +90,23 @@ describe('StatementSource', () => {
   describe('supporting quotes display', () => {
     it('renders supporting quotes when provided', () => {
       const evidenceWithQuotes: ActionEvidence = {
-        id: 'ev-quotes',
         source: mockSource,
-        supporting_quotes: ['first quote', 'second quote'],
+        passages: [passage('p1', 'first quote'), passage('p2', 'second quote', 1)],
       }
 
-      render(
-        <StatementSource
-          evidence={[evidenceWithQuotes]}
-          activeSourceId={null}
-          onViewSource={mockOnShowSource}
-        />,
-      )
+      render(<StatementSource evidence={[evidenceWithQuotes]} onViewSource={mockOnShowSource} />)
 
       expect(screen.getByText('"first quote"')).toBeInTheDocument()
       expect(screen.getByText('"second quote"')).toBeInTheDocument()
     })
 
-    it('does not render quotes section when supporting_quotes is null', () => {
-      render(
-        <StatementSource
-          evidence={[mockEvidenceNoQuotes]}
-          activeSourceId={null}
-          onViewSource={mockOnShowSource}
-        />,
-      )
-
-      expect(screen.queryByRole('blockquote')).not.toBeInTheDocument()
-    })
-
-    it('does not render quotes section when supporting_quotes is empty', () => {
+    it('does not render quotes section when passages is empty', () => {
       const evidenceEmptyQuotes: ActionEvidence = {
-        id: 'ev-empty',
         source: mockSource,
-        supporting_quotes: [],
+        passages: [],
       }
 
-      render(
-        <StatementSource
-          evidence={[evidenceEmptyQuotes]}
-          activeSourceId={null}
-          onViewSource={mockOnShowSource}
-        />,
-      )
+      render(<StatementSource evidence={[evidenceEmptyQuotes]} onViewSource={mockOnShowSource} />)
 
       expect(screen.queryByRole('blockquote')).not.toBeInTheDocument()
     })
@@ -160,13 +114,7 @@ describe('StatementSource', () => {
 
   describe('URL display', () => {
     it('renders source URL as a link', () => {
-      render(
-        <StatementSource
-          evidence={[mockEvidence]}
-          activeSourceId={null}
-          onViewSource={mockOnShowSource}
-        />,
-      )
+      render(<StatementSource evidence={[mockEvidence]} onViewSource={mockOnShowSource} />)
 
       const link = screen.getByRole('link', { name: mockSource.url })
       expect(link).toHaveAttribute('href', mockSource.url)

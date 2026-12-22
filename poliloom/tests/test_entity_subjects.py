@@ -18,6 +18,7 @@ from poliloom.models import (
 )
 from poliloom.review_queue import claim_next
 
+from .conftest import make_passage
 from .test_actions import date_fact
 
 
@@ -36,7 +37,9 @@ def test_deleting_entity_removes_history_but_keeps_source(
             after=date_fact("1962"),
             is_accepted=False,
             passages=[
-                Passage(subject_id=qid, source=sample_source, quotation="Born 1962")
+                make_passage(
+                    subject_id=qid, source=sample_source, quotation="Born 1962"
+                )
             ],
         )
     )
@@ -71,7 +74,7 @@ def test_membership_gates_work_not_history(
     subject = sample_politician.wikidata_entity
     subject.sources.append(sample_source)
     create_citizenship(sample_politician, sample_country)
-    passage = Passage(subject_id=qid, source=sample_source, quotation="Born 1962")
+    passage = make_passage(subject_id=qid, source=sample_source, quotation="Born 1962")
     for key, decision in [("pending", None), ("decided", True)]:
         db.add(
             Action(
@@ -132,7 +135,7 @@ def test_manual_orphan_cleanup_protects_each_independent_reference(
                 is_accepted=False,
                 after={"property": {"id": "P39"}, "value": {"content": "Q3"}},
             ),
-            Passage(subject_id="Q4", source=sample_source, quotation="Born 1962"),
+            make_passage(subject_id="Q4", source=sample_source, quotation="Born 1962"),
             WikipediaLink(
                 subject_id="Q5",
                 wikipedia_project=sample_wikipedia_project,

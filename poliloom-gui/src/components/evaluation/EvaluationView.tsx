@@ -1,17 +1,19 @@
 'use client'
 
-import { useState, useMemo, useRef, useEffect, useCallback, ReactNode } from 'react'
+import { useState, useMemo, useCallback, ReactNode } from 'react'
 import {
   type Action,
   type ActionEvidence,
   type PatchActionsResponse,
   type Politician,
   type ReviewSubmitPayload,
-  type SourceResponse,
 } from '@/types'
-import { buildSubmission, reviewSections, type ProposalDecisions } from '@/lib/actions'
-import { useIframeAutoHighlight } from '@/hooks/useIframeHighlighting'
-import { highlightTextInScope } from '@/lib/textHighlighter'
+import {
+  buildSubmission,
+  proposalEvidence,
+  reviewSections,
+  type ProposalDecisions,
+} from '@/lib/actions'
 import { TwoPanel } from '@/components/layout/TwoPanel'
 import { CenteredCard } from '@/components/ui/CenteredCard'
 import { StatementSectionView } from './StatementSectionView'
@@ -20,39 +22,35 @@ import { SourcesSection } from './SourcesSection'
 
 export type ReviewData = Pick<Politician, 'sources' | 'statements' | 'actions'>
 
-export interface SourceSelection {
-  source: SourceResponse
-  quotes: string[] | null
+function reviewEvidence(actions: Action[]) {
+  const proposals = Map.groupBy(actions, (action) => action.group_key)
+  return Array.from(proposals.values()).flatMap(proposalEvidence)
 }
 
 export function findInitialSelection(
   politician: ReviewData,
   languageQids: string[],
-): SourceSelection | null {
-  const ready = politician.actions
-    .flatMap((action) => action.evidence)
-    .filter(({ source }) => source.status === 'done')
-  const evidence =
+): ActionEvidence | null {
+  const ready = reviewEvidence(politician.actions).filter(({ source }) => source.status === 'done')
+  return (
     ready.find(({ source }) => source.language_qids.some((qid) => languageQids.includes(qid))) ??
-    ready[0]
-  return evidence ? { source: evidence.source, quotes: evidence.supporting_quotes ?? null } : null
+    ready[0] ??
+    null
+  )
 }
 
 export function findSelectionForSource(
   politician: ReviewData,
   sourceId: string,
-): SourceSelection | null {
+): ActionEvidence | null {
   const source = politician.sources.find((s) => s.id === sourceId)
   if (source?.status !== 'done') return null
-
-  for (const action of politician.actions) {
-    const evidence = action.evidence.find((e) => e.source.id === sourceId)
-    if (evidence) {
-      return { source, quotes: evidence.supporting_quotes ?? null }
+  return (
+    reviewEvidence(politician.actions).find((entry) => entry.source.id === sourceId) ?? {
+      source,
+      passages: [],
     }
-  }
-
-  return { source, quotes: null }
+  )
 }
 
 export interface FooterContext {
@@ -65,8 +63,8 @@ export interface FooterContext {
 interface EvaluationViewProps {
   politician: ReviewData
   header: ReactNode
-  selection: SourceSelection | null
-  onSelectionChange: (selection: SourceSelection | null) => void
+  selection: ActionEvidence | null
+  onSelectionChange: (selection: ActionEvidence | null) => void
   onSubmit?: (payload: ReviewSubmitPayload) => Promise<PatchActionsResponse | void>
   footer: (context: FooterContext) => ReactNode
   sourcesApiPath?: string
@@ -98,24 +96,6 @@ export function EvaluationView({
   const decidedCount = politician.actions.filter(
     (action) => decisions[action.group_key] !== undefined,
   ).length
-
-  const iframeRef = useRef<HTMLIFrameElement | null>(null)
-  const statementsRef = useRef<HTMLDivElement | null>(null)
-  const quotes = selection?.quotes ?? null
-  const { isIframeLoaded, handleIframeLoad, highlightText } = useIframeAutoHighlight(
-    iframeRef,
-    quotes,
-  )
-
-  useEffect(() => {
-    if (statementsRef.current) {
-      highlightTextInScope(document, statementsRef.current, quotes ?? [])
-    }
-
-    if (isIframeLoaded) {
-      highlightText(quotes ?? [])
-    }
-  }, [quotes, isIframeLoaded, highlightText])
 
   const handleDecision = useCallback((proposal: Action[], isAccepted: boolean) => {
     const key = proposal[0].group_key
@@ -151,33 +131,17 @@ export function EvaluationView({
     }
   }, [onSubmit, politician.actions, decisions])
 
-  const handleViewSource = useCallback(
-    (source: SourceResponse, quotes?: string[]) => {
-      onSelectionChange({ source, quotes: quotes ?? null })
-    },
-    [onSelectionChange],
-  )
-
-  const handleEvidenceHover = (evidence: ActionEvidence[]) => {
-    if (!selection) return
-    const matching = evidence.find((entry) => entry.source.id === selection.source.id)
-    if (!matching?.supporting_quotes?.length) return
-    onSelectionChange({ ...selection, quotes: matching.supporting_quotes })
-  }
-
-  const activeSourceId = selection?.source.id ?? null
-
   const leftPanel = (
     <div className="grid grid-rows-[1fr_auto] h-full">
-      <div className="overflow-y-auto min-h-0 p-6" ref={statementsRef}>
+      <div className="overflow-y-auto min-h-0 p-6">
         <div className="flex flex-col gap-8">
           {header}
 
           <SourcesSection
             sources={politician.sources}
-            activeSourceId={activeSourceId}
+            activeSourceId={selection?.source.id ?? null}
             processingFailed={sourceProcessingFailed}
-            onViewSource={handleViewSource}
+            onViewSource={(source) => onSelectionChange({ source, passages: [] })}
             onAddSource={onAddSource}
           />
 
@@ -187,9 +151,8 @@ export function EvaluationView({
               section={section}
               decisions={decisions}
               onDecision={handleDecision}
-              onViewSource={handleViewSource}
-              onHover={handleEvidenceHover}
-              activeSourceId={activeSourceId}
+              onViewSource={onSelectionChange}
+              selection={selection}
             />
           ))}
         </div>
@@ -220,10 +183,10 @@ export function EvaluationView({
 
   const rightPanel = selection ? (
     <SourceViewer
+      key={selection.source.id}
       pageId={selection.source.id}
       apiBasePath={sourcesApiPath}
-      iframeRef={iframeRef}
-      onLoad={handleIframeLoad}
+      passages={selection.passages}
     />
   ) : (
     <CenteredCard emoji="📄" title="Select a Source">
