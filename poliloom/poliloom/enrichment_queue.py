@@ -26,8 +26,8 @@ def get_enrichment_cooldown_cutoff() -> datetime:
     return datetime.now(UTC) - timedelta(days=get_enrichment_cooldown_days())
 
 
-def enrichment_interrupted():
-    """Stop topping up and allow a fresh attempt on the next explicit request."""
+def _enrichment_interrupted():
+    """Interrupted attempts allow a fresh snapshot on the next request."""
     return or_(
         Source.status.in_(
             (
@@ -51,7 +51,7 @@ def _eligible_links_query(languages: list[str]):
             EntitySource.subject_id == WikipediaLink.subject_id,
             Source.wikipedia_project_id == WikipediaLink.wikipedia_project_id,
             Source.fetch_timestamp >= get_enrichment_cooldown_cutoff(),
-            ~enrichment_interrupted(),
+            ~_enrichment_interrupted(),
         )
     )
     matching_language = select(WikidataRelation.child_entity_id).where(

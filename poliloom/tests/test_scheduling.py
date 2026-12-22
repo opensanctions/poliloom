@@ -1,5 +1,6 @@
 """Tests for scheduling module: orchestration of the enrichment pipeline."""
 
+import asyncio
 from unittest.mock import patch
 
 import pytest
@@ -8,20 +9,20 @@ from sqlalchemy import delete, event
 
 from poliloom.models import Action, ActionSkip, Politician, Source, SourceStatus
 from poliloom.scheduling import (
-    enrich_until_serveable,
     process_sources,
-    schedule_enrichment,
+    schedule_enrichments,
+    top_up_review_queue,
 )
 
 from .conftest import captured_page, create_with_entity, make_terms
 from .test_actions import date_fact
 
 
-class TestScheduleEnrichment:
-    """Test schedule_enrichment selects a politician and creates sources."""
+class TestScheduleEnrichments:
+    """Test schedule_enrichments selects politicians and creates sources."""
 
-    def test_returns_none_when_no_politicians(self, db_session):
-        assert schedule_enrichment(db_session, ["Q1860"]) is None
+    def test_returns_empty_batch_when_no_politicians(self, db_session):
+        assert not schedule_enrichments(db_session, ["Q1860"])
 
     def test_schedules_politician_with_wikipedia_links(
         self,
@@ -34,9 +35,8 @@ class TestScheduleEnrichment:
         create_citizenship(sample_politician, sample_country)
         db_session.flush()
 
-        result = schedule_enrichment(db_session, ["Q1860"])
+        (result,) = schedule_enrichments(db_session, ["Q1860"])
 
-        assert result is not None
         assert result.wikidata_id == sample_politician.wikidata_id
         assert len(result.source_ids) >= 1
 
@@ -64,9 +64,8 @@ class TestScheduleEnrichment:
         db_session.flush()
         create_wikipedia_link(english_only, sample_wikipedia_project)
 
-        result = schedule_enrichment(db_session, ["Q1860", "Q188"])
+        (result,) = schedule_enrichments(db_session, ["Q1860", "Q188"])
 
-        assert result is not None
         assert result.wikidata_id == english_only.wikidata_id
         (source_id,) = result.source_ids
         assert (
@@ -74,83 +73,57 @@ class TestScheduleEnrichment:
             == sample_wikipedia_project.wikidata_id
         )
 
-    def test_returns_none_when_no_wikipedia_links(self, db_session, sample_politician):
-        assert schedule_enrichment(db_session, ["Q1860"]) is None
-
-
-class TestEnrichUntilServeable:
-    async def test_skips_only_affect_the_reviewers_own_top_up(
-        self, db_session, monkeypatch, sample_politician, sample_wikipedia_link
+    def test_returns_empty_batch_when_no_wikipedia_links(
+        self, db_session, sample_politician
     ):
-        previous = create_with_entity(
-            Politician, db_session, "Q99", make_terms("Previous")
-        )
-        action = Action(
-            subject_id=previous.wikidata_id, action_key="old", after=date_fact("1962")
-        )
-        db_session.add(action)
-        db_session.flush()
-        db_session.add(ActionSkip(user_id="user-a", action_id=action.id))
-        db_session.flush()
-        monkeypatch.setattr("poliloom.scheduling.get_engine", db_session.connection)
+        assert not schedule_enrichments(db_session, ["Q1860"])
 
-        with patch("poliloom.scheduling.process_sources") as process:
-            await enrich_until_serveable("user-b", ["Q1860"])
-            process.assert_not_awaited()
 
-            await enrich_until_serveable("user-a", ["Q1860"])
-            process.assert_awaited_once()
-            assert process.await_args.args[1] == sample_politician.wikidata_id
-
-    @pytest.mark.parametrize(
-        ("produces_action", "initial_claim", "batches"),
-        [
-            (True, False, 1),
-            (False, False, 2),
-            (True, True, 2),  # Newly produced work on the current page is not a spare.
-        ],
-    )
-    async def test_enriches_until_work_is_available_or_candidates_run_out(
+class TestTopUpReviewQueue:
+    async def test_three_ready_does_nothing_but_two_starts_one_concurrent_batch(
         self,
         db_session,
         monkeypatch,
         sample_wikipedia_link,
         sample_wikipedia_project,
         create_wikipedia_link,
-        produces_action,
-        initial_claim,
-        batches,
     ):
-        other = create_with_entity(Politician, db_session, "Q99", make_terms("Other"))
-        db_session.flush()
-        create_wikipedia_link(other, sample_wikipedia_project)
-        db_session.flush()
         monkeypatch.setattr("poliloom.scheduling.get_engine", db_session.connection)
+        current = sample_wikipedia_link.subject_id
+        for qid in ["Q10", "Q11", "Q12"]:
+            create_with_entity(Politician, db_session, qid, make_terms(qid))
+            db_session.flush()
+            action = Action(subject_id=qid, action_key=qid, after=date_fact("1962"))
+            db_session.add(action)
+            if qid == "Q12":
+                db_session.flush()
+                db_session.add(ActionSkip(user_id="user-a", action_id=action.id))
+
+        for qid in ["Q20", "Q21", "Q22", "Q23"]:
+            politician = create_with_entity(
+                Politician, db_session, qid, make_terms(qid)
+            )
+            db_session.flush()
+            create_wikipedia_link(politician, sample_wikipedia_project)
+        db_session.flush()
+
+        started = []
 
         async def process(source_ids, subject_id):
-            if produces_action:
-                db_session.add(
-                    Action(
-                        subject_id=subject_id,
-                        action_key=subject_id,
-                        after=date_fact("1962"),
-                    )
-                )
-                db_session.flush()
-            return True
+            started.append(subject_id)
+            await asyncio.sleep(0)
+            assert len(started) == 3  # All start before any finish.
 
-        with patch(
-            "poliloom.scheduling.process_sources", side_effect=process
-        ) as enrich:
-            initial = (
-                schedule_enrichment(db_session, ["Q1860"]) if initial_claim else None
-            )
-            await enrich_until_serveable("user", ["Q1860"], initial=initial)
+        with patch("poliloom.scheduling.process_sources", side_effect=process):
+            await top_up_review_queue("user-b", ["Q1860"], None, current)
+            assert not started
+            await top_up_review_queue("user-a", ["Q1860"], None, current)
 
-        assert enrich.await_count == batches
+        # No actions produced: don't loop or enrich the current politician again.
+        assert set(started) == {"Q21", "Q22", "Q23"}
 
     @pytest.mark.parametrize("stage", ["fetch", "extract", "edit"])
-    async def test_interruption_stops_before_another_batch_and_allows_retry(
+    async def test_interrupted_source_can_be_retried_on_next_request(
         self, db_session, monkeypatch, sample_wikipedia_link, stage
     ):
         monkeypatch.setattr("poliloom.scheduling.get_engine", db_session.connection)
@@ -170,13 +143,10 @@ class TestEnrichUntilServeable:
             patch("poliloom.enrichment.edit", return_value=[]) as edit,
         ):
             if stage == "extract":
-                extract.side_effect = [failure, []]
+                extract.side_effect = failure
             elif stage == "edit":
-                edit.side_effect = [failure, []]
-            initial = (
-                schedule_enrichment(db_session, ["Q1860"]) if stage == "edit" else None
-            )
-            await enrich_until_serveable("user", ["Q1860"], initial=initial)
+                edit.side_effect = failure
+            await top_up_review_queue("user", ["Q1860"], None, "Q99")
             fetch.assert_awaited_once()
             source = db_session.query(Source).one()
             assert source.status == (
@@ -184,10 +154,10 @@ class TestEnrichUntilServeable:
                 if stage == "fetch"
                 else SourceStatus.ENRICHMENT_ERROR
             )
-            retry = schedule_enrichment(db_session, ["Q1860"])
+            (retry,) = schedule_enrichments(db_session, ["Q1860"])
             assert retry.source_ids != [source.id]
 
-    async def test_page_failure_does_not_interrupt_top_up(
+    async def test_top_up_processes_a_partial_batch_when_fewer_candidates_remain(
         self,
         db_session,
         monkeypatch,
@@ -204,7 +174,7 @@ class TestEnrichUntilServeable:
             "poliloom.archiving.Pravda.capture",
             return_value=await captured_page(sample_wikipedia_link.url, status=404),
         ) as fetch:
-            await enrich_until_serveable("user", ["Q1860"])
+            await top_up_review_queue("user", ["Q1860"], None, "Q100")
         assert fetch.await_count == 2
 
 
@@ -220,11 +190,15 @@ async def test_removed_membership_interrupts_scheduled_work_without_fetching(
     def remove_membership(session):
         conn.execute(delete(Politician).where(Politician.wikidata_id == qid))
 
-    batch = schedule_enrichment(db_session, ["Q1860"])
+    (batch,) = schedule_enrichments(db_session, ["Q1860"])
     monkeypatch.setattr("poliloom.scheduling.get_engine", db_session.connection)
     with patch("poliloom.scheduling.extract_source") as extract:
-        assert not await process_sources(batch.source_ids, batch.wikidata_id)
+        await process_sources(batch.source_ids, batch.wikidata_id)
         extract.assert_not_awaited()
+    assert (
+        db_session.get_one(Source, batch.source_ids[0]).status
+        == SourceStatus.INTERNAL_ERROR
+    )
     Politician.upsert_batch(db_session, [{"wikidata_id": qid}])
-    retry = schedule_enrichment(db_session, ["Q1860"])
+    (retry,) = schedule_enrichments(db_session, ["Q1860"])
     assert retry.source_ids != batch.source_ids

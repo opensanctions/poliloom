@@ -18,12 +18,13 @@ from .enrichment_queue import (
     MAX_ENRICHMENT_SOURCES,
     create_enrichment_sources,
     enrichment_candidates_query,
-    enrichment_interrupted,
 )
 from .models import Politician, Source, SourceStatus
 from .review_queue import review_candidates_query
 
 logger = logging.getLogger(__name__)
+
+REVIEW_BATCH_SIZE = 3
 
 
 @dataclass
@@ -34,56 +35,44 @@ class ScheduledEnrichment:
     source_ids: list[UUID]
 
 
-def schedule_enrichment(
+def schedule_enrichments(
     db: Session,
     languages: list[str],
     countries: list[str] | None = None,
-) -> ScheduledEnrichment | None:
-    """Pick the next politician and create sources for its Wikipedia links.
+    *,
+    limit: int = 1,
+    exclude_qid: str | None = None,
+) -> list[ScheduledEnrichment]:
+    """Lock distinct politicians and create their Wikipedia sources in one batch."""
+    query = enrichment_candidates_query(languages, countries)
+    if exclude_qid:
+        query = query.where(Politician.wikidata_id != exclude_qid)
+    query = query.limit(limit).with_for_update(of=Politician, skip_locked=True)
 
-    Returns:
-        ScheduledEnrichment if a politician was found, None otherwise.
-    """
-    query = (
-        enrichment_candidates_query(
-            languages=languages,
-            countries=countries,
-        )
-        .limit(1)
-        .with_for_update(of=Politician, skip_locked=True)
-    )
-
-    politician = db.scalars(query).first()
-
-    if not politician:
-        return None
-
-    qid = politician.wikidata_id
+    scheduled = []
     try:
-        sources = create_enrichment_sources(politician, db, languages=languages)
-
-        if not sources:
-            db.commit()
-            return None
-
-        logger.info(
-            f"Processing {len(sources)} Wikipedia sources for "
-            f"{qid}: "
-            f"{[f'{s.wikipedia_project_id} ({s.url})' for s in sources]}"
-        )
-
-        batch = ScheduledEnrichment(wikidata_id=qid, source_ids=[s.id for s in sources])
+        for politician in db.scalars(query):
+            sources = create_enrichment_sources(politician, db, languages)
+            if not sources:
+                continue
+            qid = politician.wikidata_id
+            logger.info(
+                "Processing %d Wikipedia sources for %s: %s",
+                len(sources),
+                qid,
+                [f"{s.wikipedia_project_id} ({s.url})" for s in sources],
+            )
+            scheduled.append(ScheduledEnrichment(qid, [s.id for s in sources]))
         db.commit()
-        return batch
-
-    except SQLAlchemyError as e:
-        logger.error("Error scheduling enrichment for politician %s: %s", qid, e)
+        return scheduled
+    except SQLAlchemyError:
+        logger.exception("Error scheduling enrichment")
         db.rollback()
-        return None
+        return []
 
 
-async def process_sources(source_ids: list[UUID], subject_id: str) -> bool:
-    """Finish the whole batch. Return whether it is safe to schedule more work."""
+async def process_sources(source_ids: list[UUID], subject_id: str) -> None:
+    """Extract sources concurrently, then edit once using all available evidence."""
     slots = asyncio.Semaphore(MAX_ENRICHMENT_SOURCES)
 
     async def extract(source_id: UUID) -> None:
@@ -102,19 +91,14 @@ async def process_sources(source_ids: list[UUID], subject_id: str) -> bool:
     await asyncio.gather(*(extract(sid) for sid in source_ids))
 
     with Session(get_engine()) as db:
-        # Only sources with new passages are still processing. A failed sibling
-        # stops the next batch, not the editor for successfully extracted pages.
-        results = db.execute(
-            select(Source, enrichment_interrupted())
-            .where(Source.id.in_(source_ids))
+        # Only sources with new passages are still processing.
+        ready = db.scalars(
+            select(Source)
+            .where(Source.id.in_(source_ids), Source.status == SourceStatus.PROCESSING)
             .options(selectinload(Source.subjects))
         ).all()
-        ready = [
-            source for source, _ in results if source.status == SourceStatus.PROCESSING
-        ]
-        uninterrupted = not any(interrupted for _, interrupted in results)
         if not ready:
-            return uninterrupted
+            return
 
         try:
             await enrich_politician(db, subject_id)
@@ -127,37 +111,38 @@ async def process_sources(source_ids: list[UUID], subject_id: str) -> bool:
                 if isinstance(exc, AgentRunError)
                 else SourceStatus.INTERNAL_ERROR
             )
-            uninterrupted = False
 
         # Publish terminal states in the same commit as any new actions.
         for source in ready:
             source.status = status
         db.commit()
-        return uninterrupted
 
 
-async def enrich_until_serveable(
+async def top_up_review_queue(
     user_id: str,
     languages: list[str],
-    countries: list[str] | None = None,
-    initial: ScheduledEnrichment | None = None,
+    countries: list[str] | None,
+    current_qid: str,
 ) -> None:
-    """Finish any requested politician before topping up the shared queue."""
+    """Start one full batch if fewer than three politicians are claimable."""
 
-    def schedule_next() -> ScheduledEnrichment | None:
+    def schedule_batch() -> list[ScheduledEnrichment]:
         with Session(get_engine()) as db:
-            candidates = review_candidates_query(user_id, languages, countries)
-            if initial:
-                # The page may not have claimed the just-produced actions yet.
-                candidates = candidates.where(
-                    Politician.wikidata_id != initial.wikidata_id
-                )
-            if db.scalar(select(candidates.exists())):
-                return None
-            return schedule_enrichment(db, languages, countries)
+            candidates = review_candidates_query(user_id, languages, countries).where(
+                Politician.wikidata_id != current_qid
+            )
+            ready = db.scalars(candidates.limit(REVIEW_BATCH_SIZE)).all()
+            if len(ready) == REVIEW_BATCH_SIZE:
+                return []
+            return schedule_enrichments(
+                db,
+                languages,
+                countries,
+                limit=REVIEW_BATCH_SIZE,
+                exclude_qid=current_qid,
+            )
 
-    scheduled = initial or await run_in_threadpool(schedule_next)
-    while scheduled:
-        if not await process_sources(scheduled.source_ids, scheduled.wikidata_id):
-            return
-        scheduled = await run_in_threadpool(schedule_next)
+    batch = await run_in_threadpool(schedule_batch)
+    await asyncio.gather(
+        *(process_sources(job.source_ids, job.wikidata_id) for job in batch)
+    )

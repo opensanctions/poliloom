@@ -27,9 +27,9 @@ from ..models import (
 from ..proposals import action_group_key, fact_key
 from ..review_queue import claim_next, claim_visible_actions, claimable_action_ids
 from ..scheduling import (
-    enrich_until_serveable,
     process_sources,
-    schedule_enrichment,
+    schedule_enrichments,
+    top_up_review_queue,
 )
 from ..sse import DecisionCountEvent, event_bus
 from ..wikidata.document import statement_entity_id
@@ -178,19 +178,18 @@ async def claim_politician(
     user_id = str(current_user.user_id)
     country_filter = countries or None
     qid = await run_in_threadpool(claim_next, db, user_id, languages, country_filter)
-    scheduled = None
     if qid is None:
         scheduled = await run_in_threadpool(
-            schedule_enrichment, db, languages, country_filter
+            schedule_enrichments, db, languages, country_filter
         )
-        if scheduled is None:
+        if not scheduled:
             return ClaimPoliticianResponse()
 
-        qid = scheduled.wikidata_id
+        (current,) = scheduled
+        qid = current.wikidata_id
+        asyncio.create_task(process_sources(current.source_ids, qid))
 
-    asyncio.create_task(
-        enrich_until_serveable(user_id, languages, country_filter, scheduled)
-    )
+    asyncio.create_task(top_up_review_queue(user_id, languages, country_filter, qid))
     return ClaimPoliticianResponse(wikidata_id=qid)
 
 

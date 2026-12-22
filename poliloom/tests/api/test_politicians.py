@@ -184,14 +184,14 @@ class TestClaimPoliticianEndpoint:
     def test_claims_ready_politician_and_tops_up_queue(
         self, client, mock_auth, politician_with_pending_actions
     ):
-        with patch("poliloom.api.politicians.enrich_until_serveable") as top_up:
+        with patch("poliloom.api.politicians.top_up_review_queue") as top_up:
             response = client.post(
                 "/politicians/claim?languages=Q1860", headers=mock_auth
             )
 
         assert response.status_code == 200
         assert response.json() == {"wikidata_id": "Q123456"}
-        top_up.assert_awaited_once_with("12345", ["Q1860"], None, None)
+        top_up.assert_awaited_once_with("12345", ["Q1860"], None, "Q123456")
 
     def test_empty_pool_enriches_current_politician_and_tops_up_queue(
         self,
@@ -203,20 +203,24 @@ class TestClaimPoliticianEndpoint:
         create_citizenship,
     ):
         create_citizenship(sample_politician, sample_country)
-        with patch("poliloom.api.politicians.enrich_until_serveable") as top_up:
+        with (
+            patch("poliloom.api.politicians.process_sources") as process,
+            patch("poliloom.api.politicians.top_up_review_queue") as top_up,
+        ):
             response = client.post(
                 "/politicians/claim?languages=Q1860&countries=Q30", headers=mock_auth
             )
 
         assert response.status_code == 200
         assert response.json() == {"wikidata_id": sample_politician.wikidata_id}
-        top_up.assert_awaited_once()
-        user, languages, countries, scheduled = top_up.await_args.args
-        assert (user, languages, countries) == ("12345", ["Q1860"], ["Q30"])
-        assert scheduled.wikidata_id == sample_politician.wikidata_id
+        qid = sample_politician.wikidata_id
+        process.assert_awaited_once_with(
+            [sample_politician.wikidata_entity.sources[0].id], qid
+        )
+        top_up.assert_awaited_once_with("12345", ["Q1860"], ["Q30"], qid)
 
     def test_returns_null_when_no_politicians(self, client, mock_auth):
-        with patch("poliloom.api.politicians.enrich_until_serveable") as top_up:
+        with patch("poliloom.api.politicians.top_up_review_queue") as top_up:
             response = client.post(
                 "/politicians/claim?languages=Q1860", headers=mock_auth
             )
