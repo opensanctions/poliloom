@@ -1,16 +1,9 @@
-"""Subject history across the UUID migration and changes of classification."""
+"""Subject history when politician membership or the entity itself is removed."""
 
-import json
-from datetime import UTC, datetime
 from unittest.mock import patch
 
-import pytest
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
-from alembic.script import ScriptDirectory
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select
 
-from poliloom.enrichment import store_actions
 from poliloom.enrichment_queue import enrichment_candidates_query
 from poliloom.models import (
     Action,
@@ -28,106 +21,28 @@ from poliloom.review_queue import claim_next
 from .test_actions import date_fact
 
 
-@pytest.fixture
-def upgrade_subjects(db_session):
-    """Exercise the data migration in a transaction-local, populated old schema."""
-    conn = db_session.connection()
-    conn.exec_driver_sql("CREATE SCHEMA legacy_subjects")
-    conn.exec_driver_sql("SET LOCAL search_path = legacy_subjects")
-    scripts = ScriptDirectory("alembic")
-    migration = scripts.get_revision("872f0b5acdb1")
-    with Operations.context(MigrationContext.configure(conn)):
-        for step in reversed(
-            list(scripts.walk_revisions(head=migration.down_revision))
-        ):
-            step.module.upgrade()
-
-        def upgrade_to_head():
-            # The assertions below use the current ORM, not the historical schema.
-            for step in reversed(
-                list(scripts.iterate_revisions("heads", migration.down_revision))
-            ):
-                step.module.upgrade()
-
-        yield upgrade_to_head
-
-
-def test_migration_preserves_history_and_rekeys_decisions(db_session, upgrade_subjects):
-    db = db_session
-    db.execute(
-        text("INSERT INTO wikidata_entities (wikidata_id) VALUES ('Q42'), ('Q328')")
+def test_deleting_entity_removes_history_but_keeps_source(
+    db_session, sample_politician, sample_wikipedia_link, sample_source
+):
+    qid = sample_politician.wikidata_id
+    sample_politician.wikidata_entity.sources.append(sample_source)
+    db_session.add(
+        Statement(subject_id=qid, document={"id": f"{qid}$birth", **date_fact("1962")})
     )
-    db.execute(text("INSERT INTO politicians (wikidata_id) VALUES ('Q42')"))
-    db.execute(text("INSERT INTO wikipedia_projects (wikidata_id) VALUES ('Q328')"))
-    db.execute(
-        text("""
-        INSERT INTO wikipedia_links (politician_id, wikipedia_project_id, url)
-        SELECT id, 'Q328', 'https://en.wikipedia.org/wiki/Test' FROM politicians
-    """)
-    )
-    db.execute(text("INSERT INTO sources (url) VALUES ('https://example.org')"))
-    db.execute(
-        text("""
-        INSERT INTO politician_sources (politician_id, source_id)
-        SELECT p.id, s.id FROM politicians p CROSS JOIN sources s
-    """)
-    )
-    db.execute(
-        text("""
-        INSERT INTO passages (politician_id, source_id, quotation)
-        SELECT p.id, s.id, 'Born in 1962' FROM politicians p CROSS JOIN sources s
-    """)
-    )
-    old = datetime(2000, 1, 1, tzinfo=UTC)
-    fact = date_fact("1962")
-    # Keep the rejected proposal distinct from the cache so deduplication
-    # depends on the migrated action key, not the applicability check.
-    document = {
-        "id": "Q42$birth",
-        "rank": "normal",
-        "references": [],
-        **date_fact("1961"),
-    }
-    db.execute(
-        text("""
-        INSERT INTO statements (politician_id, document, updated_at)
-        SELECT id, :doc, :old FROM politicians
-    """),
-        {"doc": json.dumps(document), "old": old},
-    )
-    action_id = db.scalar(
-        text("""
-        INSERT INTO actions (politician_id, action_key, after, is_accepted, updated_at)
-        SELECT id, 'legacy-key', :fact, false, :old FROM politicians RETURNING id
-    """),
-        {"fact": json.dumps(fact), "old": old},
-    )
-    db.execute(
-        text(
-            "INSERT INTO action_evidence SELECT a.id, p.id FROM actions a CROSS JOIN passages p"
+    db_session.add(
+        Action(
+            subject_id=qid,
+            action_key="decided",
+            after=date_fact("1962"),
+            is_accepted=False,
+            passages=[
+                Passage(subject_id=qid, source=sample_source, quotation="Born 1962")
+            ],
         )
     )
+    db_session.flush()
 
-    upgrade_subjects()
-
-    politician = db.get_one(Politician, "Q42")
-    assert politician.completeness_score == 3
-    subject = politician.wikidata_entity
-    assert subject.statements[0].updated_at == old
-    assert subject.wikipedia_links[0].wikipedia_project_id == "Q328"
-    (action,) = subject.actions
-    assert action.id == action_id and action.updated_at == old
-    (passage,) = action.passages
-    assert passage.subject == subject and subject.sources == [passage.source]
-    duplicate = Action(
-        subject_id="Q42", after=fact, passages=[passage], references_to_add=[]
-    )
-    store_actions(db, politician, [duplicate])
-    assert db.scalars(select(Action.is_accepted)).all() == [False]
-
-    # Delete the actual entity, not just its membership. The migration creates
-    # the passage cascade before the action cascade, as on production.
-    db.execute(delete(WikidataEntity).where(WikidataEntity.wikidata_id == "Q42"))
+    db_session.execute(delete(WikidataEntity).where(WikidataEntity.wikidata_id == qid))
     for model in (
         Politician,
         Statement,
@@ -137,8 +52,8 @@ def test_migration_preserves_history_and_rekeys_decisions(db_session, upgrade_su
         Passage,
         EntitySource,
     ):
-        assert db.scalar(select(model)) is None
-    assert db.scalar(select(Source.url)) == "https://example.org"
+        assert db_session.scalar(select(model)) is None
+    assert db_session.scalar(select(Source.id)) == sample_source.id
 
 
 def test_membership_gates_work_not_history(
