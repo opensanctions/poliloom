@@ -52,24 +52,12 @@ class UpsertMixin:
     _upsert_update_columns: ClassVar[list[str]] = []
     # Override this in subclasses to specify the conflict columns (defaults to primary key)
     _upsert_conflict_columns = None
-    # Override this in subclasses to specify the index WHERE clause for partial indexes
-    _upsert_index_where = None
 
     @classmethod
-    def upsert_batch(cls, session: Session, data: list[dict], returning_columns=None):
-        """
-        Upsert a batch of records.
-
-        Args:
-            session: Database session
-            data: List of dicts with column data
-            returning_columns: Optional list of columns to return from the upsert
-
-        Returns:
-            List of inserted/updated records if returning_columns specified, None otherwise
-        """
+    def upsert_batch(cls, session: Session, data: list[dict]) -> None:
+        """Upsert a batch of records."""
         if not data:
-            return [] if returning_columns else None
+            return
 
         stmt = insert(cls).values(data)
 
@@ -78,29 +66,19 @@ class UpsertMixin:
         if conflict_columns is None:
             conflict_columns = [col.name for col in cls.__table__.primary_key.columns]
 
-        # Build conflict handling kwargs
-        conflict_kwargs = {"index_elements": conflict_columns}
-        if cls._upsert_index_where is not None:
-            conflict_kwargs["index_where"] = cls._upsert_index_where
-
         # Do not skip identical updates: dump GC relies on the updated_at trigger
         # to mark unchanged rows as seen.
         if cls._upsert_update_columns:
             update_dict = {
                 col: getattr(stmt.excluded, col) for col in cls._upsert_update_columns
             }
-            stmt = stmt.on_conflict_do_update(set_=update_dict, **conflict_kwargs)
+            stmt = stmt.on_conflict_do_update(
+                index_elements=conflict_columns, set_=update_dict
+            )
         else:
-            stmt = stmt.on_conflict_do_nothing(**conflict_kwargs)
+            stmt = stmt.on_conflict_do_nothing(index_elements=conflict_columns)
 
-        # Add RETURNING clause if requested
-        if returning_columns:
-            stmt = stmt.returning(*returning_columns)
-            result = session.execute(stmt)
-            return result.fetchall()
-        else:
-            session.execute(stmt)
-            return None
+        session.execute(stmt)
 
 
 class LanguageCodeMixin:

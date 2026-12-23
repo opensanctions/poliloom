@@ -9,7 +9,7 @@ import click
 import fsspec
 import httpx2
 import meilisearch
-from sqlalchemy import exists, func, select
+from sqlalchemy import delete, exists, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -26,6 +26,7 @@ from poliloom.models import (
     Country,
     DownloadAlreadyCompleteError,
     DownloadInProgressError,
+    EntitySource,
     Language,
     Location,
     Passage,
@@ -576,66 +577,59 @@ def clean_actions(dry_run):
         try:
             pending_filter = Action.is_accepted.is_(None)
 
-            # Count pending actions
-            count_query = session.query(Action).filter(pending_filter).count()
-
-            if count_query == 0:
-                click.echo("✅ No pending actions found")
-                return
-
-            click.echo(f"Found {count_query} pending actions")
-
             if dry_run:
-                click.echo(f"  • [DRY RUN] Would delete {count_query} pending actions")
-                # Count affected subjects
-                affected_subjects = (
-                    session.query(Action.subject_id)
-                    .filter(pending_filter)
-                    .distinct()
-                    .count()
+                pending_count, affected_subjects = session.execute(
+                    select(
+                        func.count(), func.count(Action.subject_id.distinct())
+                    ).where(pending_filter)
+                ).one()
+                if pending_count == 0:
+                    click.echo("✅ No pending actions found")
+                    return
+
+                click.echo(f"Found {pending_count} pending actions")
+                click.echo(
+                    f"  • [DRY RUN] Would delete {pending_count} pending actions"
                 )
                 click.echo(
                     f"  • [DRY RUN] Would remove unreferenced Wikipedia sources for {affected_subjects} subjects"
                 )
-            else:
-                # Get affected subject QIDs before deleting actions
-                affected_subject_ids = [
-                    row[0]
-                    for row in session.query(Action.subject_id)
-                    .filter(pending_filter)
-                    .distinct()
-                    .all()
-                ]
+                return
 
-                # Delete pending actions
-                deleted_count = (
-                    session.query(Action)
-                    .filter(pending_filter)
-                    .delete(synchronize_session=False)
+            deleted_actions = (
+                delete(Action)
+                .where(pending_filter)
+                .returning(Action.subject_id)
+                .cte("deleted_actions")
+            )
+            affected_sources = select(EntitySource.source_id).where(
+                EntitySource.subject_id.in_(select(deleted_actions.c.subject_id))
+            )
+            # Both source junction tables have cascading foreign keys.
+            deleted_sources = (
+                delete(Source)
+                .where(
+                    Source.wikipedia_project_id.is_not(None),
+                    Source.id.in_(affected_sources),
+                    ~exists().where(Passage.source_id == Source.id),
                 )
+                .returning(Source.id)
+                .cte("deleted_sources")
+            )
+            action_count, source_count = session.execute(
+                select(
+                    select(func.count()).select_from(deleted_actions).scalar_subquery(),
+                    select(func.count()).select_from(deleted_sources).scalar_subquery(),
+                )
+            ).one()
+            if action_count == 0:
+                click.echo("✅ No pending actions found")
+                return
 
-                # Remove only Wikipedia sources no longer used as provenance. ORM
-                # deletion cleans source_languages; the entity_sources FK cascades.
-                has_passages = exists().where(Passage.source_id == Source.id)
-                sources_to_delete = (
-                    session.query(Source)
-                    .filter(
-                        Source.wikipedia_project_id.isnot(None),
-                        Source.subjects.any(
-                            WikidataEntity.wikidata_id.in_(affected_subject_ids)
-                        ),
-                        ~has_passages,
-                    )
-                    .all()
-                )
-                for source in sources_to_delete:
-                    session.delete(source)
-
-                session.commit()
-                click.echo(f"✅ Successfully deleted {deleted_count} pending actions")
-                click.echo(
-                    f"✅ Deleted {len(sources_to_delete)} unreferenced Wikipedia sources"
-                )
+            click.echo(f"Found {action_count} pending actions")
+            session.commit()
+            click.echo(f"✅ Successfully deleted {action_count} pending actions")
+            click.echo(f"✅ Deleted {source_count} unreferenced Wikipedia sources")
 
         except SQLAlchemyError as e:
             session.rollback()
