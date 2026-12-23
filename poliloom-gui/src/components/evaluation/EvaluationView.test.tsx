@@ -18,7 +18,7 @@ import { EvaluationView, type ReviewData } from './EvaluationView'
 import type { Action, ActionEvidence, RestSnak, SourceResponse } from '@/types'
 
 function Review(props: Pick<ComponentProps<typeof EvaluationView>, 'politician' | 'onAddSource'>) {
-  return <EvaluationView {...props} title="Jane Doe" footer={() => null} />
+  return <EvaluationView {...props} title={<h1>Jane Doe</h1>} footer={() => null} />
 }
 
 const endTimeQualifier = (time: string, precision = 11): RestSnak => ({
@@ -295,7 +295,9 @@ describe('EvaluationView', () => {
         /Mayor.*2014.*Proposed end date December 31, 2018/,
       )
       expect(rows[3]).toHaveAccessibleName('On Wikidata Mayor (Q400) Start date: January 1, 2020')
-      expect(within(rows[3]).queryByRole('button')).not.toBeInTheDocument()
+      expect(
+        within(rows[3]).queryByRole('button', { name: /Accept|Discard/ }),
+      ).not.toBeInTheDocument()
     })
 
     it('renders position labels in the browser language', () => {

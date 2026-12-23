@@ -120,6 +120,29 @@ describe('PoliticianEvaluation', () => {
     )
   })
 
+  it('replaces the politician description with the language list and restores it on collapse', () => {
+    const person = {
+      ...politician,
+      terms: {
+        labels: { en: 'Jane Doe', ja: 'ジェーン・ドウ' },
+        descriptions: { en: 'Dutch politician', ja: 'オランダの政治家' },
+        aliases: {},
+      },
+    }
+    render(<PoliticianEvaluation politician={person} />)
+
+    const toggle = screen.getByRole('button', { name: 'Languages for Jane Doe', expanded: false })
+    expect(screen.getByText('Dutch politician')).toBeVisible()
+    fireEvent.click(toggle)
+    expect(screen.getByRole('heading', { level: 1, name: 'Jane Doe (Q987654)' })).toBeVisible()
+    expect(screen.getByText('Dutch politician')).toHaveAttribute('lang', 'en')
+    expect(screen.getByText('オランダの政治家')).toBeVisible()
+
+    fireEvent.click(toggle)
+    expect(screen.queryByText('オランダの政治家')).not.toBeInTheDocument()
+    expect(screen.getByText('Dutch politician')).toBeVisible()
+  })
+
   it('shows recorded facts without decision controls when there is nothing to review', () => {
     render(<PoliticianEvaluation politician={{ ...politician, actions: [] }} />)
 

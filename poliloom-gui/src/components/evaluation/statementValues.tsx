@@ -3,7 +3,7 @@ import type { RestValue, Statement, StatementFact, TermMaps } from '@/types'
 import type { Proposal } from '@/lib/actions'
 import { parseTimeValue, timeValue } from '@/lib/wikidata/dateParser'
 import { formatTimeframe, parseTimeframe } from '@/lib/wikidata/qualifierParser'
-import { EntityLink } from './EntityLink'
+import { Entity } from './Entity'
 
 function valueText(value: RestValue): string {
   const time = timeValue(value)
@@ -15,7 +15,7 @@ function valueText(value: RestValue): string {
 export function valueDisplay(value: RestValue, terms: TermMaps | null): ReactNode {
   const text = valueText(value)
   if (!text.startsWith('Q')) return text
-  return <EntityLink qid={text} terms={terms} />
+  return <Entity qid={text} terms={terms} />
 }
 
 export function positionDates(fact: StatementFact, detail: boolean) {
@@ -72,7 +72,7 @@ export function proposalDetails(proposal: Proposal, existingPosition: Statement 
           <>
             {value}
             {(dates.start || dates.end) && (
-              <span className="block text-base font-medium">{formatTimeframe(dates)}</span>
+              <p className="text-base font-medium">{formatTimeframe(dates)}</p>
             )}
           </>
         ),

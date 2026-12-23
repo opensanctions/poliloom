@@ -52,7 +52,9 @@ export function ProposalView({
           {label}
         </h3>
         {showSnapshot && <p className="text-sm text-foreground-secondary">Based on: {basedOn}</p>}
-        {value && <div className="mt-1 text-lg font-semibold text-foreground">{value}</div>}
+        {value && (
+          <div className="mt-1 space-y-2 text-lg font-semibold text-foreground">{value}</div>
+        )}
       </div>
       {proposal.evidence.length > 0 && (
         <div className="space-y-2">

@@ -87,6 +87,32 @@ describe('Wikidata context', () => {
     expect(screen.queryByText(/P580|P854/)).not.toBeInTheDocument()
   })
 
+  it('expands all available entity terms inline, including languages without a label', () => {
+    mockUseLabelLanguages.mockReturnValue(['en'])
+    const city = statement('s1', 'P19', entityContent('Q727'), {
+      entityTerms: {
+        labels: { en: 'Amsterdam', ja: 'アムステルダム' },
+        descriptions: { nl: 'hoofdstad van Nederland', en: 'capital of the Netherlands' },
+        aliases: { nl: ['Mokum', 'A’dam'], 'zh-min-nan': ['Am-su-the-tam'] },
+      },
+    })
+    renderSection([city], [])
+    const toggle = screen.getByRole('button', { name: 'Languages for Amsterdam', expanded: false })
+    expect(screen.getByText('capital of the Netherlands')).toBeVisible()
+    expect(screen.queryByText('hoofdstad van Nederland')).not.toBeInTheDocument()
+    expect(screen.queryByText('Mokum', { exact: false })).not.toBeInTheDocument()
+    fireEvent.click(toggle)
+    expect(screen.getByText('アムステルダム')).toBeVisible()
+    expect(screen.getByText('Nederlands (Dutch)')).toBeVisible()
+    expect(screen.getByText('hoofdstad van Nederland')).toBeVisible()
+    expect(screen.getByText('Mokum, A’dam')).toBeVisible()
+    expect(screen.getByText('zh-min-nan')).toBeVisible()
+    expect(screen.getByText('Am-su-the-tam')).toBeVisible()
+    fireEvent.click(toggle)
+    expect(screen.queryByText('アムステルダム')).not.toBeInTheDocument()
+    expect(screen.getByText('capital of the Netherlands')).toBeVisible()
+  })
+
   it('shows a missing date once even with two proposed additions', () => {
     const alternatives = [birth, timeContent('+1991-00-00T00:00:00Z', 9)]
     renderSection(

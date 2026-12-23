@@ -7,7 +7,7 @@ import type { PatchActionsResponse, Politician, ReviewSubmitPayload } from '@/ty
 import { useClaimPolitician } from '@/hooks/useClaimPolitician'
 import { useEventStream } from '@/contexts/EventStreamContext'
 import { buildSubmission } from '@/lib/actions'
-import { EntityLink } from '@/components/evaluation/EntityLink'
+import { Entity } from '@/components/evaluation/Entity'
 import { EvaluationView } from '@/components/evaluation/EvaluationView'
 
 interface PoliticianEvaluationProps {
@@ -62,7 +62,7 @@ export function PoliticianEvaluation({ politician }: PoliticianEvaluationProps) 
   return (
     <EvaluationView
       politician={politician}
-      title={<EntityLink terms={politician.terms} qid={politician.wikidata_id} />}
+      title={<Entity nameAs="h1" terms={politician.terms} qid={politician.wikidata_id} />}
       footer={(decisions) => {
         const payload = buildSubmission(politician.actions, decisions)
         const label = submitted

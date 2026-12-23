@@ -24,7 +24,7 @@ function ReviewExercise({
   return (
     <EvaluationView
       politician={politician}
-      title="Jane Doe"
+      title={<h1>Jane Doe</h1>}
       sourceUrl={(id) => `/tutorial/${id}.html`}
       footer={(decisions) => (
         <div className="flex flex-wrap justify-between items-center max-sm:text-sm">
