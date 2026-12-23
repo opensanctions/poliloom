@@ -12,7 +12,7 @@ import {
 } from '@/test/factories'
 import { describe, it, expect, vi } from 'vitest'
 import type { ComponentProps } from 'react'
-import { act, screen, fireEvent, render, within } from '@testing-library/react'
+import { act, screen, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { mockUseLabelLanguages } from '@/test/mocks'
 import { EvaluationView, type ReviewData } from './EvaluationView'
 import type { Action, ActionEvidence, RestSnak, SourceResponse } from '@/types'
@@ -100,8 +100,11 @@ const politicianWithStatements: ReviewData = {
 
 describe('EvaluationView', () => {
   describe('source navigation', () => {
-    it('opens a read-only archive and returns focus to the proposal without losing decisions', () => {
+    it('navigates to a hidden source pane and back without losing focus or decisions', async () => {
       render(<Review politician={politicianWithDifferentSources} />)
+      const url = window.location.href
+      const pane = screen.getByRole('region', { name: 'Source' })
+      pane.checkVisibility = () => false
       const header = within(screen.getByRole('banner'))
       const initial = screen.getByTitle('Source')
       const position = within(screen.getByRole('group', { name: /Proposed addition/ }))
@@ -112,15 +115,23 @@ describe('EvaluationView', () => {
       expect(header.queryByRole('button', { name: /Back/ })).not.toBeInTheDocument()
 
       fireEvent.click(view)
-      const panel = within(screen.getByRole('region', { name: 'Source' }))
+      expect(window.location.href).toBe(url)
+      const panel = within(pane)
       const back = header.getByRole('button', { name: /Back/ })
       expect(back).toHaveFocus()
       expect(header.getByText(source1.url)).toBeInTheDocument()
       const archive = panel.getByTitle('Source')
       expect(archive).toHaveAttribute('sandbox', 'allow-same-origin')
       expect(panel.queryByRole('button')).not.toBeInTheDocument()
-      fireEvent.click(back)
-      expect(view).toHaveFocus()
+      window.history.back()
+      await waitFor(() => expect(view).toHaveFocus())
+      expect(back).not.toBeInTheDocument()
+      window.history.forward()
+      const reopened = await header.findByRole('button', { name: /Back/ })
+      expect(reopened).toHaveFocus()
+      expect(screen.getByTitle('Source')).toBe(archive)
+      fireEvent.click(reopened)
+      await waitFor(() => expect(view).toHaveFocus())
       expect(screen.getByTitle('Source')).toBe(archive)
       expect(
         position.getByRole('button', { name: '✓ Accepted', pressed: true }),
@@ -148,7 +159,8 @@ describe('EvaluationView', () => {
       expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${source2.id}/html`)
     })
 
-    it('switches the source and highlights only its selected passage', () => {
+    it('switches passages in a visible pane without adding history entries', () => {
+      const push = vi.spyOn(window.history, 'pushState')
       render(<Review politician={politicianWithDifferentSources} />)
       for (const [source, quote] of [
         [source2, 'elected governor'],
@@ -164,6 +176,8 @@ describe('EvaluationView', () => {
         ).toHaveAccessibleDescription(source.url)
         expect(screen.getByRole('mark')).toHaveTextContent(quote)
       }
+      expect(push).not.toHaveBeenCalled()
+      expect(screen.queryByRole('button', { name: /Back/ })).not.toBeInTheDocument()
     })
 
     it('opens a source directly without keeping proposal highlights', () => {

@@ -5,6 +5,9 @@ import { loadEnvConfig } from '@next/env'
 
 loadEnvConfig(process.cwd())
 
+// jsdom doesn't lay out elements. Tests can override visibility on individual panes.
+if (typeof Element !== 'undefined') Element.prototype.checkVisibility = () => true
+
 // Mock next-auth/react — defaults to authenticated.
 // restoreMocks only affects vi.spyOn(), not vi.fn() (https://vitest.dev/api/vi.html),
 // so we use beforeEach to reset the default after each test.

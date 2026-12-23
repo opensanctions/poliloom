@@ -52,11 +52,15 @@ describe('Tutorial', () => {
     decide(/Proposed start date January 2020/, 'Accept')
     decide(/Minister of Education/, 'Discard')
     expect(screen.getByRole('button', { name: 'Check answers' })).toBeDisabled()
-    fireEvent.click(
-      screen.getByRole('button', { name: 'View passage', description: /history.springfield/ }),
-    )
+    screen.getByRole('region', { name: 'Source' }).checkVisibility = () => false
+    const view = screen.getByRole('button', {
+      name: 'View passage',
+      description: /history.springfield/,
+    })
+    fireEvent.click(view)
     expect(screen.getByTitle('Source')).toHaveAttribute('src', '/tutorial/biography.html')
     click('← Back')
+    await waitFor(() => expect(view).toHaveFocus())
     decide(/Proposed reference/, 'Accept')
     click('Check answers')
     expect(screen.getByRole('heading', { name: 'Nicely done!' })).toBeInTheDocument()
