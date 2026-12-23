@@ -15,7 +15,6 @@ export const mockUseSearchParams = vi.fn()
 export const mockUseFilters = vi.fn()
 export const mockUseLabelLanguages = vi.fn()
 
-export const mockSetLanguages = vi.fn()
 export const mockSetCountries = vi.fn()
 
 // Re-export the fetch mock created in test/setup.ts
@@ -24,6 +23,9 @@ export const mockFetch = vi.mocked(fetch)
 // --- vi.mock calls ---
 
 vi.mock('next/navigation', () => ({
+  redirect: vi.fn((path: string) => {
+    throw new Error(`Redirect to ${path}`)
+  }),
   useRouter: () => ({
     push: mockRouterPush,
     replace: mockRouterReplace,
@@ -56,9 +58,8 @@ vi.mock('@/contexts/LabelLanguageContext', async (importOriginal) => {
 // --- Default return values ---
 
 export const defaultFiltersContext = {
-  languageQids: [] as string[],
+  languageQids: ['Q1860'],
   countryQids: [] as string[],
-  setLanguages: mockSetLanguages,
   setCountries: mockSetCountries,
 }
 
@@ -70,6 +71,5 @@ beforeEach(() => {
   mockUseParams.mockReturnValue({})
   mockUsePathname.mockReturnValue('/')
   mockUseSearchParams.mockReturnValue(new URLSearchParams())
-  mockSetLanguages.mockClear()
   mockSetCountries.mockClear()
 })

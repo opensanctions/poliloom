@@ -14,7 +14,7 @@ export function parseAcceptLanguage(header: string | null): string[] {
       }
     }
     const code = tag.trim().toLowerCase().split('-')[0]
-    if (!code || code === '*') continue
+    if (!code || code === '*' || q <= 0) continue
     items.push({ code, q })
   }
   items.sort((a, b) => b.q - a.q)

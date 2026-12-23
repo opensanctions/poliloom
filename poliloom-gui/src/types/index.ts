@@ -70,6 +70,7 @@ export interface PatchActionsResponse {
 
 export interface UserSettings {
   tutorial_completed: boolean
+  reading_language_qids: string[] | null
 }
 
 export interface DecisionTimeseriesPoint {

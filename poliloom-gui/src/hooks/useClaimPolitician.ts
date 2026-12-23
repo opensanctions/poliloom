@@ -22,12 +22,15 @@ export function useClaimPolitician() {
       router.push(redirectTo)
       return
     }
+    if (!languageQids) {
+      router.push('/')
+      return
+    }
     const searchParams = new URLSearchParams()
     for (const qid of languageQids) searchParams.append('languages', qid)
     for (const qid of countryQids) searchParams.append('countries', qid)
-    const query = searchParams.toString()
 
-    const response = await fetchPolitician(`claim${query ? `?${query}` : ''}`, {
+    const response = await fetchPolitician(`claim?${searchParams}`, {
       method: 'POST',
     })
     if (!response) return

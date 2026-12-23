@@ -16,7 +16,7 @@ vi.mock('@/lib/api-auth', () => ({
   getCountries: () => mockGetCountries(),
 }))
 
-import { resolveLanguageQids, getFilterCountryQids } from './filters'
+import { suggestLanguageQids, getFilterCountryQids } from './filters'
 
 beforeEach(() => {
   mockCookiesGet.mockReset()
@@ -25,7 +25,7 @@ beforeEach(() => {
   mockGetCountries.mockReset()
 })
 
-describe('resolveLanguageQids', () => {
+describe('suggestLanguageQids', () => {
   const languages = [
     language(),
     language({ wikidata_id: 'Q7411', terms: labelTerms({ en: 'Dutch' }), iso_639_1: 'nl' }),
@@ -35,7 +35,7 @@ describe('resolveLanguageQids', () => {
     mockCookiesGet.mockReturnValue({ value: 'Q1860%2CQ999999' })
     mockGetLanguages.mockResolvedValue(languages)
 
-    await expect(resolveLanguageQids()).resolves.toEqual(['Q1860'])
+    await expect(suggestLanguageQids()).resolves.toEqual(['Q1860'])
     expect(mockHeadersGet).not.toHaveBeenCalled()
   })
 
@@ -44,15 +44,15 @@ describe('resolveLanguageQids', () => {
     mockHeadersGet.mockReturnValue('nl-NL,en;q=0.5')
     mockGetLanguages.mockResolvedValue(languages)
 
-    await expect(resolveLanguageQids()).resolves.toEqual(['Q7411', 'Q1860'])
+    await expect(suggestLanguageQids()).resolves.toEqual(['Q7411', 'Q1860'])
   })
 
-  it('falls back to English when no language can be detected', async () => {
+  it('makes no suggestion when no language can be detected', async () => {
     mockCookiesGet.mockReturnValue(undefined)
     mockHeadersGet.mockReturnValue('xx-XX')
     mockGetLanguages.mockResolvedValue(languages)
 
-    await expect(resolveLanguageQids()).resolves.toEqual(['Q1860'])
+    await expect(suggestLanguageQids()).resolves.toEqual([])
   })
 })
 

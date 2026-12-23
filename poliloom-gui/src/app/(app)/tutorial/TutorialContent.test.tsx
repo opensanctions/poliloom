@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSession } from 'next-auth/react'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
-import { mockFetch, mockRouterPush } from '@/test/mocks'
+import { mockFetch, mockRouterPush, mockUseFilters, defaultFiltersContext } from '@/test/mocks'
 import { passageRanges, sourceTextNodes } from '@/lib/passageRanges'
 import { TutorialContent } from './TutorialContent'
 import { exercises } from './tutorialData'
@@ -140,11 +140,21 @@ describe('Tutorial', () => {
     expect(mockFetch).toHaveBeenCalledTimes(1)
   })
 
+  it('returns to language setup rather than claiming work without confirmation', async () => {
+    mockUseFilters.mockReturnValue({ ...defaultFiltersContext, languageQids: null })
+    render(<TutorialContent tutorialCompleted />)
+    click('Skip Tutorial')
+    await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith('/'))
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
   it('does not rewrite an existing completion', async () => {
     render(<TutorialContent tutorialCompleted />)
     click('Skip Tutorial')
     await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345'))
-    expect(mockFetch).toHaveBeenCalledExactlyOnceWith('/api/politicians/claim', { method: 'POST' })
+    expect(mockFetch).toHaveBeenCalledExactlyOnceWith('/api/politicians/claim?languages=Q1860', {
+      method: 'POST',
+    })
   })
 
   it('uses quotes that can be highlighted in the corresponding practice page', () => {

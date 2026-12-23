@@ -55,6 +55,10 @@ describe('detectAcceptLanguage', () => {
     expect(detectAcceptLanguage('fin-FI', catalog)).toEqual(['Q33'])
   })
 
+  it('does not suggest languages explicitly declined by the browser', () => {
+    expect(detectAcceptLanguage('en,nl;q=0', CATALOG)).toEqual(['Q1860'])
+  })
+
   it('dedupes when multiple header entries map to the same QID', () => {
     expect(detectAcceptLanguage('en-US,en-GB,en', CATALOG)).toEqual(['Q1860'])
   })

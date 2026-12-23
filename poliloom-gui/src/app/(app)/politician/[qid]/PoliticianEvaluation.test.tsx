@@ -21,13 +21,15 @@ import {
 } from '@/test/mocks'
 import { EventStreamProvider } from '@/contexts/EventStreamContext'
 import { mockEventSource } from '@/test/setup'
-import { fetchWithAuth } from '@/lib/api-auth'
+import { fetchWithAuth, getSettings } from '@/lib/api-auth'
 import { PoliticianEvaluation } from './PoliticianEvaluation'
 import PoliticianPage from './page'
 import type { Politician, SourceResponse, SourceStatus, SourceStatusEvent } from '@/types'
 
-vi.mock('@/lib/api-auth', () => ({ fetchWithAuth: vi.fn() }))
-vi.mock('@/lib/filters', () => ({ resolveLanguageQids: async () => [] }))
+vi.mock('@/lib/api-auth', () => ({
+  fetchWithAuth: vi.fn(),
+  getSettings: vi.fn(async () => ({ reading_language_qids: ['Q1860'] })),
+}))
 
 // --- Fixtures ---
 
@@ -218,7 +220,9 @@ describe('PoliticianEvaluation', () => {
       skips: ['action-3'],
     })
 
-    expect(mockFetch).toHaveBeenCalledWith('/api/politicians/claim', { method: 'POST' })
+    expect(mockFetch).toHaveBeenCalledWith('/api/politicians/claim?languages=Q1860', {
+      method: 'POST',
+    })
     expect(mockFetch.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1)
     expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
@@ -306,7 +310,9 @@ describe('PoliticianEvaluation', () => {
           }),
         }),
       )
-      expect(mockFetch).toHaveBeenCalledWith('/api/politicians/claim', { method: 'POST' })
+      expect(mockFetch).toHaveBeenCalledWith('/api/politicians/claim?languages=Q1860', {
+        method: 'POST',
+      })
       expect(mockFetch.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(
         1,
       )
@@ -318,7 +324,6 @@ describe('PoliticianEvaluation', () => {
     mockUseFilters.mockReturnValue({
       languageQids: ['Q1860', 'Q188'],
       countryQids: ['Q30'],
-      setLanguages: vi.fn(),
       setCountries: vi.fn(),
     })
 
@@ -396,9 +401,22 @@ describe('PoliticianEvaluation', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Next Politician' }))
     await waitFor(() => {
-      expect(mockFetch).toHaveBeenCalledWith('/api/politicians/claim', { method: 'POST' })
+      expect(mockFetch).toHaveBeenCalledWith('/api/politicians/claim?languages=Q1860', {
+        method: 'POST',
+      })
       expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345')
     })
+  })
+
+  it('requires confirmed reading languages before a direct link claims work', async () => {
+    vi.mocked(getSettings).mockResolvedValueOnce({
+      tutorial_completed: true,
+      reading_language_qids: null,
+    })
+    await expect(PoliticianPage({ params: Promise.resolve({ qid: 'Q123' }) })).rejects.toThrow(
+      'Redirect to /',
+    )
+    expect(fetchWithAuth).not.toHaveBeenCalled()
   })
 
   it('keeps the review on a same-QID refresh and resets it on QID navigation', async () => {

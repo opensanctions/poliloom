@@ -193,9 +193,10 @@ class EntitySearchResponse(BaseModel):
 
 
 class UserSettingsResponse(BaseModel):
-    """User settings (typed booleans) for GET /settings."""
+    """Reading languages are null until the reviewer confirms them."""
 
     tutorial_completed: bool = False
+    reading_language_qids: list[str] | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -204,3 +205,4 @@ class UserSettingsPatch(BaseModel):
     """Partial settings update body for PATCH /settings."""
 
     tutorial_completed: bool = False
+    reading_language_qids: list[str] = Field(default_factory=list, min_length=1)

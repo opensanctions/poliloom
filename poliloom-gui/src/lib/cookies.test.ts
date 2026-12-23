@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import {
-  FILTER_LANGUAGES_COOKIE,
+  FILTER_COUNTRIES_COOKIE,
   deserializeFilterCookieValue,
   getCookie,
   writeFilterCookie,
@@ -46,17 +46,17 @@ describe('filter cookie I/O', () => {
   beforeEach(() => clearCookies())
 
   it('round-trips QIDs', () => {
-    writeFilterCookie(FILTER_LANGUAGES_COOKIE, ['Q1860', 'Q7411'])
-    expect(deserializeFilterCookieValue(getCookie(FILTER_LANGUAGES_COOKIE) ?? undefined)).toEqual([
+    writeFilterCookie(FILTER_COUNTRIES_COOKIE, ['Q1860', 'Q7411'])
+    expect(deserializeFilterCookieValue(getCookie(FILTER_COUNTRIES_COOKIE) ?? undefined)).toEqual([
       'Q1860',
       'Q7411',
     ])
   })
 
   it('round-trips an empty array (cookie is actually present)', () => {
-    writeFilterCookie(FILTER_LANGUAGES_COOKIE, [])
-    expect(document.cookie).toContain(FILTER_LANGUAGES_COOKIE)
-    expect(deserializeFilterCookieValue(getCookie(FILTER_LANGUAGES_COOKIE) ?? undefined)).toEqual(
+    writeFilterCookie(FILTER_COUNTRIES_COOKIE, [])
+    expect(document.cookie).toContain(FILTER_COUNTRIES_COOKIE)
+    expect(deserializeFilterCookieValue(getCookie(FILTER_COUNTRIES_COOKIE) ?? undefined)).toEqual(
       [],
     )
   })

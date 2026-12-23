@@ -1,11 +1,12 @@
 """API endpoint for the authenticated user's settings."""
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from ..database import get_db_session
-from ..models import UserSettings
+from ..models import Language, UserSettings
 from .auth import User, get_current_user
 from .schemas import UserSettingsPatch, UserSettingsResponse
 
@@ -33,6 +34,14 @@ async def patch_settings(
     """Apply a partial update to the user's settings, creating the row if needed."""
     user_id = str(current_user.user_id)
     patch = body.model_dump(exclude_unset=True)
+
+    if qids := body.reading_language_qids:
+        known = db.scalars(
+            select(Language.wikidata_id).where(Language.wikidata_id.in_(qids))
+        )
+        if set(qids).difference(known):
+            raise HTTPException(status_code=422, detail="Unknown reading language")
+        patch["reading_language_qids"] = list(dict.fromkeys(qids))
 
     stmt = insert(UserSettings).values(user_id=user_id, **patch)
     if not patch:

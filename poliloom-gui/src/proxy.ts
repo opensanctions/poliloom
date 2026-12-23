@@ -1,46 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { auth } from '@/auth'
 import { reviewRestriction } from '@/lib/wikidata/review'
-import {
-  FILTER_LANGUAGES_COOKIE,
-  FILTER_COUNTRIES_COOKIE,
-  serializeFilterCookieValue,
-} from './lib/cookies'
+import { FILTER_COUNTRIES_COOKIE, serializeFilterCookieValue } from './lib/cookies'
 
 const ONE_YEAR_SECONDS = 60 * 60 * 24 * 365
 const ACCESS_TOKEN_HEADER = 'x-access-token'
 
-function getQidsFromParam(request: NextRequest, key: string): string[] | null {
-  if (!request.nextUrl.searchParams.has(key)) {
-    return null
-  }
-  const values = request.nextUrl.searchParams.getAll(key)
-  if (values.length === 1 && values[0] === '') {
-    return []
-  }
-  return values.filter((v) => v !== '')
-}
-
-const FILTER_PARAMS = ['languages', 'countries']
-
-export function applyFilterCookies(request: NextRequest, response: NextResponse) {
-  const languages = getQidsFromParam(request, 'languages')
-  if (languages !== null) {
-    response.cookies.set(FILTER_LANGUAGES_COOKIE, serializeFilterCookieValue(languages), {
-      path: '/',
-      sameSite: 'lax',
-      maxAge: ONE_YEAR_SECONDS,
-    })
-  }
-
-  const countries = getQidsFromParam(request, 'countries')
-  if (countries !== null) {
+function applyCountryFilter(request: NextRequest, response: NextResponse) {
+  const params = request.nextUrl.searchParams
+  if (params.has('countries')) {
+    const countries = [...new Set(params.getAll('countries').filter(Boolean))]
     response.cookies.set(FILTER_COUNTRIES_COOKIE, serializeFilterCookieValue(countries), {
       path: '/',
       sameSite: 'lax',
       maxAge: ONE_YEAR_SECONDS,
     })
   }
+  return response
 }
 
 export default auth((req) => {
@@ -56,9 +32,7 @@ export default auth((req) => {
     }
     const loginUrl = new URL('/login', req.nextUrl.origin)
     loginUrl.searchParams.set('redirect', req.nextUrl.pathname + req.nextUrl.search)
-    const response = NextResponse.redirect(loginUrl)
-    applyFilterCookies(req, response)
-    return response
+    return applyCountryFilter(req, NextResponse.redirect(loginUrl))
   }
 
   // Authenticated user hitting /login → bounce them home.
@@ -91,21 +65,14 @@ export default auth((req) => {
         ? NextResponse.json({ message: 'Wikidata account required' }, { status: 403 })
         : NextResponse.json({ message: 'Wikidata verification unavailable' }, { status: 503 })
     }
-    const response = NextResponse.redirect(new URL('/setup', req.nextUrl.origin))
-    applyFilterCookies(req, response)
-    return response
+    return applyCountryFilter(req, NextResponse.redirect(new URL('/setup', req.nextUrl.origin)))
   }
 
-  // Strip filter query params from the URL after persisting them to cookies.
-  // Only for page navigations — API routes pass filter params through to handlers.
-  if (!isApi && FILTER_PARAMS.some((key) => req.nextUrl.searchParams.has(key))) {
+  // Only page links can set a country filter. API queries never change preferences.
+  if (!isApi && req.nextUrl.searchParams.has('countries')) {
     const cleaned = new URL(req.nextUrl.toString())
-    for (const key of FILTER_PARAMS) {
-      cleaned.searchParams.delete(key)
-    }
-    const response = NextResponse.redirect(cleaned)
-    applyFilterCookies(req, response)
-    return response
+    cleaned.searchParams.delete('countries')
+    return applyCountryFilter(req, NextResponse.redirect(cleaned))
   }
 
   // Strip any client-supplied access token header, then inject the one from the
@@ -116,9 +83,7 @@ export default auth((req) => {
   if (isAuthenticated && req.auth?.accessToken) {
     headers.set(ACCESS_TOKEN_HEADER, req.auth.accessToken)
   }
-  const response = NextResponse.next({ request: { headers } })
-  applyFilterCookies(req, response)
-  return response
+  return NextResponse.next({ request: { headers } })
 })
 
 export const config = {

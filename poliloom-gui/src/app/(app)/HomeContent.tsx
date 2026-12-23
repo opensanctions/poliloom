@@ -1,107 +1,125 @@
 'use client'
 
-import { useTransition } from 'react'
+import { useState, useTransition } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Box } from '@/components/ui/Box'
 import { Button } from '@/components/ui/Button'
 import { ContentPage } from '@/components/layout/Page'
-import { MultiSelect, MultiSelectOption } from '@/components/entity/MultiSelect'
 import { useFilters } from '@/contexts/FilterContext'
 import { useClaimPolitician } from '@/hooks/useClaimPolitician'
-import { CountryResponse, LanguageResponse } from '@/types'
-import { best_label } from '@/lib/labels'
-import { useLabelLanguages } from '@/contexts/LabelLanguageContext'
+import { CountryFilter, LanguageEditor, type Option } from './ReviewPreferences'
 
 interface HomeContentProps {
-  languages: LanguageResponse[]
-  countries: CountryResponse[]
+  languages: Option[]
+  suggestions: string[]
+  countries: Option[]
   tutorialCompleted: boolean
 }
 
-export function HomeContent({ languages, countries, tutorialCompleted }: HomeContentProps) {
+export function HomeContent({
+  languages,
+  suggestions,
+  countries,
+  tutorialCompleted,
+}: HomeContentProps) {
   const router = useRouter()
   const emptyResult = useSearchParams().get('empty') === '1'
-  const { languageQids, countryQids, setLanguages, setCountries } = useFilters()
+  const { languageQids, countryQids, setCountries } = useFilters()
   const { claimAndNavigate } = useClaimPolitician()
   const [isClaiming, startTransition] = useTransition()
-  const labelLanguages = useLabelLanguages()
+  const [editing, setEditing] = useState(false)
+  const choosingLanguages = !languageQids || editing
 
-  const changeFilters = (setFilters: (qids: string[]) => void) => (qids: string[]) => {
+  function clearEmptyResult() {
     if (emptyResult) router.replace('/')
-    setFilters(qids)
   }
 
-  const languageOptions: MultiSelectOption[] = languages.map((lang) => ({
-    value: lang.wikidata_id,
-    label: best_label(lang.terms, labelLanguages, lang.wikidata_id),
-    count: lang.sources_count,
-  }))
-
-  const countryOptions: MultiSelectOption[] = countries.map((country) => ({
-    value: country.wikidata_id,
-    label: best_label(country.terms, labelLanguages, country.wikidata_id),
-    count: country.citizenships_count,
-  }))
+  function changeCountries(qids: string[]) {
+    setCountries(qids)
+    clearEmptyResult()
+  }
 
   return (
     <ContentPage>
-      <div className="mb-8">
-        <h1 className="text-3xl font-bold text-foreground mb-4">Configure Your Session</h1>
-        <p className="text-lg text-foreground-tertiary">
-          Pick your focus, then work through politicians at your own pace.
-        </p>
-      </div>
+      <div className="mx-auto max-w-xl space-y-6 sm:pt-6">
+        <header>
+          <h1 className="text-3xl font-bold tracking-tight text-foreground">
+            {tutorialCompleted ? 'Review sources' : 'Get started'}
+          </h1>
+          <p className="mt-2 text-foreground-tertiary">
+            Check facts about politicians before they go on Wikidata.
+          </p>
+        </header>
 
-      <div className="space-y-6">
-        <MultiSelect
-          title="Which countries are you interested in?"
-          description="We'll show you politicians with citizenship from these countries"
-          icon="🌍"
-          options={countryOptions}
-          selected={countryQids}
-          onChange={changeFilters(setCountries)}
-        />
+        <Box className="divide-y divide-border">
+          <section className="p-4 sm:p-6">
+            {choosingLanguages ? (
+              <LanguageEditor
+                languages={languages}
+                initial={languageQids ?? suggestions}
+                onCancel={languageQids ? () => setEditing(false) : undefined}
+                onSaved={() => {
+                  setEditing(false)
+                  clearEmptyResult()
+                  router.refresh()
+                }}
+              />
+            ) : (
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <h2 className="font-semibold text-foreground">Languages you can read</h2>
+                  <p className="mt-1 wrap-anywhere text-foreground-secondary">
+                    {languageQids
+                      .map((qid) => languages.find((l) => l.qid === qid)?.label ?? qid)
+                      .join(', ')}
+                  </p>
+                </div>
+                <Button
+                  variant="info"
+                  size="small"
+                  aria-label="Edit languages"
+                  onClick={() => setEditing(true)}
+                >
+                  Edit
+                </Button>
+              </div>
+            )}
+          </section>
+          <CountryFilter countries={countries} selected={countryQids} onChange={changeCountries} />
+        </Box>
 
-        <MultiSelect
-          title="What languages can you read?"
-          description="We'll show you politicians with source documents in these languages"
-          icon="🌐"
-          options={languageOptions}
-          selected={languageQids}
-          onChange={changeFilters(setLanguages)}
-          minimumSelections={1}
-        />
-      </div>
-
-      {/* CTA Section */}
-      <Box className="mt-6 p-4 sm:mt-12 sm:p-8">
-        <div className="flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 className="text-lg font-semibold text-foreground mb-2">
-              {emptyResult ? 'No politicians found' : 'Ready to start?'}
-            </h3>
-            <p className="text-foreground-tertiary">
-              {emptyResult
-                ? 'No politicians found for your current filters. Try different filters to continue contributing.'
-                : 'Your filters are set. Begin reviewing politicians that match your criteria.'}
-            </p>
-          </div>
-          {!tutorialCompleted ? (
-            <Button href="/tutorial" size="xlarge" className="shrink-0">
-              Start Tutorial
+        {!choosingLanguages &&
+          (!tutorialCompleted ? (
+            <Button href="/tutorial" size="large" fullWidth>
+              Start tutorial
             </Button>
+          ) : emptyResult ? (
+            <p role="status" className="text-center text-foreground-secondary">
+              {countryQids.length > 0 ? (
+                <>
+                  No reviews available for the selected countries right now.{' '}
+                  <button
+                    className="cursor-pointer text-accent-foreground underline"
+                    onClick={() => changeCountries([])}
+                  >
+                    Show all countries
+                  </button>
+                </>
+              ) : (
+                'You’re all caught up! No reviews are available in your languages right now.'
+              )}
+            </p>
           ) : (
             <Button
               onClick={() => startTransition(claimAndNavigate)}
-              disabled={emptyResult || isClaiming}
-              size="xlarge"
-              className="shrink-0"
+              disabled={isClaiming}
+              size="large"
+              fullWidth
             >
-              Start Your Session
+              {isClaiming ? 'Finding a review…' : 'Start reviewing'}
             </Button>
-          )}
-        </div>
-      </Box>
+          ))}
+      </div>
     </ContentPage>
   )
 }

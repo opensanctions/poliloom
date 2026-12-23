@@ -15,14 +15,9 @@ vi.mock('@/auth', () => ({
   },
 }))
 
-import { applyFilterCookies } from './proxy'
 import middleware, { config } from './proxy'
 
 const ONE_YEAR_SECONDS = 60 * 60 * 24 * 365
-
-function createRequest(url: string, headers?: Record<string, string>) {
-  return new NextRequest(url, headers ? { headers } : undefined)
-}
 
 function callMiddleware(url: string, headers?: Record<string, string>, method = 'GET') {
   const request = new NextRequest(url, { headers, method })
@@ -36,87 +31,30 @@ beforeEach(() => {
   }
 })
 
-describe('filter cookies', () => {
-  it('sets language cookie from URL query param', () => {
-    const request = createRequest('http://localhost:3000/?languages=Q1860')
-    const response = NextResponse.next()
-    applyFilterCookies(request, response)
-
-    expect(response.cookies.get('poliloom_filter_languages')?.value).toBe('Q1860')
+describe('shared filters', () => {
+  it('ignores language parameters on page links', () => {
+    const response = callMiddleware('http://localhost:3000/?languages=Q1860')
+    expect(response.status).not.toBe(307)
+    expect(response.headers.has('set-cookie')).toBe(false)
   })
 
-  it('sets country cookie from URL query param', () => {
-    const request = createRequest('http://localhost:3000/?countries=Q30')
-    const response = NextResponse.next()
-    applyFilterCookies(request, response)
-
-    expect(response.cookies.get('poliloom_filter_countries')?.value).toBe('Q30')
-  })
-
-  it('sets both cookies when both params present', () => {
-    const request = createRequest('http://localhost:3000/?languages=Q1860&countries=Q30')
-    const response = NextResponse.next()
-    applyFilterCookies(request, response)
-
-    expect(response.cookies.get('poliloom_filter_languages')?.value).toBe('Q1860')
-    expect(response.cookies.get('poliloom_filter_countries')?.value).toBe('Q30')
-  })
-
-  it('handles repeated keys', () => {
-    const request = createRequest('http://localhost:3000/?languages=Q1860&languages=Q7411')
-    const response = NextResponse.next()
-    applyFilterCookies(request, response)
-
-    expect(response.cookies.get('poliloom_filter_languages')?.value).toBe('Q1860%2CQ7411')
-  })
-
-  it('writes empty array for empty param', () => {
-    const request = createRequest('http://localhost:3000/?languages=')
-    const response = NextResponse.next()
-    applyFilterCookies(request, response)
-
-    expect(response.cookies.get('poliloom_filter_languages')?.value).toBe('')
-  })
-
-  it('does not touch absent cookie', () => {
-    const request = createRequest('http://localhost:3000/?languages=Q1860')
-    const response = NextResponse.next()
-    applyFilterCookies(request, response)
-
-    expect(response.cookies.get('poliloom_filter_countries')).toBeUndefined()
-  })
-
-  it('works on non-root routes', () => {
-    const request = createRequest('http://localhost:3000/politician/Q123?languages=Q1860')
-    const response = NextResponse.next()
-    applyFilterCookies(request, response)
-
-    expect(response.cookies.get('poliloom_filter_languages')?.value).toBe('Q1860')
-  })
-
-  it('no-ops when no filter params present', () => {
-    const request = createRequest('http://localhost:3000/')
-    const response = NextResponse.next()
-    applyFilterCookies(request, response)
-
+  it('remembers multiple countries but not languages', () => {
+    const response = callMiddleware(
+      'http://localhost:3000/?languages=Q1860&countries=Q30&countries=Q183',
+    )
     expect(response.cookies.get('poliloom_filter_languages')).toBeUndefined()
-    expect(response.cookies.get('poliloom_filter_countries')).toBeUndefined()
-  })
-
-  it('sets response cookie with correct attributes', () => {
-    const request = createRequest('http://localhost:3000/?languages=Q1860')
-    const response = NextResponse.next()
-    applyFilterCookies(request, response)
-
+    expect(response.cookies.get('poliloom_filter_countries')?.value).toBe('Q30%2CQ183')
     const setCookie = response.headers.get('set-cookie')
     expect(setCookie).toContain('Path=/')
     expect(setCookie).toContain('SameSite=lax')
     expect(setCookie).toContain(`Max-Age=${ONE_YEAR_SECONDS}`)
-    expect(setCookie).toContain(encodeURIComponent('Q1860'))
   })
-})
 
-describe('middleware filter param stripping', () => {
+  it('clears the country filter with an empty parameter', () => {
+    const response = callMiddleware('http://localhost:3000/?countries=')
+    expect(response.cookies.get('poliloom_filter_countries')?.value).toBe('')
+  })
+
   it('redirects to clean URL when filter params present', () => {
     const response = callMiddleware('http://localhost:3000/?countries=Q30')
     expect(response.status).toBe(307)
@@ -129,7 +67,7 @@ describe('middleware filter param stripping', () => {
   })
 
   it('redirects on non-root routes', () => {
-    const response = callMiddleware('http://localhost:3000/politician/Q123?languages=Q1860')
+    const response = callMiddleware('http://localhost:3000/politician/Q123?countries=Q30')
     expect(response.headers.get('location')).toBe('http://localhost:3000/politician/Q123')
   })
 
@@ -143,6 +81,7 @@ describe('middleware filter param stripping', () => {
       'http://localhost:3000/api/politicians/claim?languages=Q1860&countries=Q30',
     )
     expect(response.status).not.toBe(307)
+    expect(response.headers.has('set-cookie')).toBe(false)
   })
 })
 
@@ -265,9 +204,9 @@ describe('live review permissions', () => {
         },
       }
       for (const path of ['/', '/politician/Q123']) {
-        const response = callMiddleware(`http://localhost:3000${path}?languages=Q1860`)
+        const response = callMiddleware(`http://localhost:3000${path}?countries=Q30`)
         expect(response.headers.get('location')).toBe('http://localhost:3000/setup')
-        expect(response.cookies.get('poliloom_filter_languages')?.value).toBe('Q1860')
+        expect(response.cookies.get('poliloom_filter_countries')?.value).toBe('Q30')
       }
       for (const [method, path] of liveRoutes) {
         const response = callMiddleware(

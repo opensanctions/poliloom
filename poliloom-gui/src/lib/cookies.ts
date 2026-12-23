@@ -19,7 +19,7 @@ export function getCookie(name: string): string | null {
 
 // === Filter cookies ===
 
-export const FILTER_LANGUAGES_COOKIE = 'poliloom_filter_languages'
+export const LEGACY_LANGUAGES_COOKIE = 'poliloom_filter_languages'
 export const FILTER_COUNTRIES_COOKIE = 'poliloom_filter_countries'
 
 export function serializeFilterCookieValue(qids: string[]): string {
