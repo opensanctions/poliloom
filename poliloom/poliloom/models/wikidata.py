@@ -10,6 +10,7 @@ from sqlalchemy import (
     Index,
     String,
     and_,
+    cast,
     delete,
     func,
     literal,
@@ -21,7 +22,7 @@ from sqlalchemy import (
 from sqlalchemy import (
     Enum as SQLEnum,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import JSONB, JSONPATH, UUID, aggregate_order_by
 from sqlalchemy.orm import Session, declared_attr, relationship
 from sqlalchemy.sql import ColumnElement
 from sqlalchemy.sql.selectable import CTE
@@ -319,80 +320,44 @@ class WikidataEntity(Base, TimestampMixin, UpsertMixin):
 
     @classmethod
     def search_index_query(cls):
-        """Build query for search index documents.
-
-        Creates a query that returns all searchable entities with their
-        aggregated types and search terms. Label and alias values from the
-        JSONB term maps both feed search (aliases are never display names).
-
-        Returns:
-            SQLAlchemy select query with columns: wikidata_id, types, labels
-        """
-        models = [m for m in WikidataEntityMixin.__subclasses__() if m._search_indexed]
-
-        # Build UNION of all model tables with their type names
-        entity_unions = union_all(
-            *[
-                select(
-                    model.wikidata_id.label("wikidata_id"),
-                    literal(model.__name__).label("type"),
-                )
-                for model in models
-            ]
-        ).subquery("entity_types")
-
-        # One row per label value across languages
-        label_terms = (
-            func.jsonb_each_text(cls.labels).table_valued("key", "value").lateral()
-        )
-        label_values = (
-            select(
-                cls.wikidata_id.label("wikidata_id"),
-                label_terms.c.value.label("value"),
+        """Return one document per classified QID with at least one search term."""
+        memberships = union_all(
+            *(
+                select(model.wikidata_id, literal(model.__name__).label("type"))
+                for model in WikidataEntityMixin.__subclasses__()
+                if model._search_indexed
             )
-            .select_from(cls)
-            .join(label_terms, true())
+        ).subquery()
+        # Each type table has one row per QID. Group these narrow rows before
+        # joining the term maps so multiple types never multiply the terms.
+        kind = memberships.c.type
+        types = (
+            select(
+                memberships.c.wikidata_id,
+                func.array_agg(aggregate_order_by(kind, kind)).label("types"),
+            )
+            .group_by(memberships.c.wikidata_id)
+            .subquery()
         )
 
-        # One row per alias value across languages
-        alias_lang_terms = (
-            func.jsonb_each(cls.aliases).table_valued("key", "value").lateral()
+        # Flatten the two maps independently: labels are strings per language,
+        # aliases are lists. Deduplicate within this entity, not across the dump.
+        labels = func.jsonb_path_query_array(
+            cls.labels, cast("$.*", JSONPATH), type_=JSONB
         )
-        alias_terms = (
-            func.jsonb_array_elements_text(alias_lang_terms.c.value)
-            .table_valued("value")
+        aliases = func.jsonb_path_query_array(
+            cls.aliases, cast("$.*[*]", JSONPATH), type_=JSONB
+        )
+        term = func.jsonb_array_elements_text(labels + aliases).column_valued("term")
+        terms = (
+            select(func.array_agg(term.distinct()).label("labels"))
+            .having(func.count() > 0)
             .lateral()
         )
-        alias_values = (
-            select(
-                cls.wikidata_id.label("wikidata_id"),
-                alias_terms.c.value.label("value"),
-            )
-            .select_from(cls)
-            .join(alias_lang_terms, true())
-            .join(alias_terms, true())
-        )
-
-        # Combined search terms per entity
-        term_values = label_values.union_all(alias_values).subquery("term_values")
-
-        # Main query: aggregate types and terms per entity
         return (
-            select(
-                entity_unions.c.wikidata_id,
-                func.array_agg(func.distinct(entity_unions.c.type)).label("types"),
-                func.array_agg(func.distinct(term_values.c.value)).label("labels"),
-            )
-            .select_from(entity_unions)
-            .join(
-                cls,
-                entity_unions.c.wikidata_id == cls.wikidata_id,
-            )
-            .join(
-                term_values,
-                term_values.c.wikidata_id == entity_unions.c.wikidata_id,
-            )
-            .group_by(entity_unions.c.wikidata_id)
+            select(cls.wikidata_id, types.c.types, terms.c.labels)
+            .join(types, types.c.wikidata_id == cls.wikidata_id)
+            .join(terms, true())
         )
 
 

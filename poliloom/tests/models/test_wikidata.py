@@ -961,15 +961,19 @@ class TestSearchIndexQuery:
 
     def test_deduplicates_values_across_labels_and_aliases(self, db_session):
         """Test a value appearing as both label and alias is indexed once."""
-        self._create_location(
-            db_session, "Q60", labels=["New York"], aliases=["New York"]
+        from poliloom.models import Location
+
+        db_session.add(
+            Location(
+                wikidata_entity=WikidataEntity(
+                    wikidata_id="Q60",
+                    labels={"en": "New York", "de": "New York"},
+                    aliases={"en": ["New York", "NYC", "Big Apple"], "de": []},
+                )
+            )
         )
-
-        query = WikidataEntity.search_index_query()
-        results = db_session.execute(query).fetchall()
-
-        assert len(results) == 1
-        assert set(results[0].labels) == {"New York"}
+        row = db_session.execute(WikidataEntity.search_index_query()).one()
+        assert sorted(row.labels) == ["Big Apple", "NYC", "New York"]
 
     def test_returns_entity_with_multiple_types(self, db_session):
         """Test query aggregates multiple types for same entity."""
@@ -996,9 +1000,8 @@ class TestSearchIndexQuery:
         assert len(results) == 1
         row = results[0]
         assert row.wikidata_id == "Q183"
-        assert "Location" in row.types
-        assert "Country" in row.types
-        assert set(row.labels) == {"Germany", "Deutschland"}
+        assert row.types == ["Country", "Location"]
+        assert sorted(row.labels) == ["Deutschland", "Germany"]
 
     def test_returns_multiple_entities(self, db_session):
         """Test query returns multiple entities."""
