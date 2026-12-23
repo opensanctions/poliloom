@@ -1,12 +1,4 @@
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Proposal } from '@/lib/actions'
 import type { SourceResponse } from '@/types'
 import { Page } from '@/components/layout/Page'
@@ -59,8 +51,6 @@ export function SourceWorkspace({
     if (initial) setSelection(initial)
   }
 
-  const workspaceId = useId()
-  const sourcePane = useRef<HTMLElement>(null)
   const [viewingSource, setViewingSource] = useState(false)
   const opener = useRef<HTMLButtonElement | null>(null)
   const activeSourceId = selection?.sourceId ?? null
@@ -79,21 +69,8 @@ export function SourceWorkspace({
   function viewSource(next: SourceSelection, button: HTMLButtonElement) {
     opener.current = button
     setSelection(next)
-
-    // Only replacing the review pane is navigation. CSS owns the split layout.
-    if (!sourcePane.current?.checkVisibility()) {
-      window.history.pushState({ sourceWorkspace: workspaceId }, '')
-      setViewingSource(true)
-    }
+    setViewingSource(true)
   }
-
-  useEffect(() => {
-    function onPopState(event: PopStateEvent) {
-      setViewingSource(event.state?.sourceWorkspace === workspaceId)
-    }
-    window.addEventListener('popstate', onPopState)
-    return () => window.removeEventListener('popstate', onPopState)
-  }, [workspaceId])
 
   useEffect(() => {
     if (!viewingSource) opener.current?.focus({ preventScroll: true })
@@ -104,7 +81,7 @@ export function SourceWorkspace({
       <button
         className="button button-quiet shrink-0"
         autoFocus
-        onClick={() => window.history.back()}
+        onClick={() => setViewingSource(false)}
       >
         ← Back
       </button>
@@ -123,7 +100,6 @@ export function SourceWorkspace({
           </SourceNavigation>
         </div>
         <section
-          ref={sourcePane}
           aria-label="Source"
           className={`flex flex-col min-w-0 lg:border-l lg:border-border ${viewingSource ? '' : 'max-lg:hidden'}`}
         >
