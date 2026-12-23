@@ -10,158 +10,60 @@
   font-display: swap;
 }
 
-@font-face {
-  font-family: 'MonaspaceArgon';
-  src: url('https://assets.opensanctions.org/fonts/MonaspaceArgon.var.woff2') format('woff2');
-  font-weight: 200 800;
-  font-style: normal;
-  font-display: swap;
+@theme {
+  --font-sans: 'Mona Sans', system-ui, sans-serif;
+
+  --color-background: light-dark(var(--color-gray-50), var(--color-zinc-950));
+  --color-surface: light-dark(white, var(--color-zinc-900));
+  --color-surface-hover: light-dark(var(--color-gray-100), var(--color-zinc-800));
+  --color-border: light-dark(var(--color-gray-200), var(--color-zinc-700));
+  --color-border-strong: light-dark(var(--color-gray-400), var(--color-zinc-500));
+
+  --color-foreground: light-dark(var(--color-neutral-900), var(--color-zinc-200));
+  --color-foreground-secondary: light-dark(var(--color-gray-700), var(--color-zinc-300));
+  --color-foreground-muted: light-dark(var(--color-gray-600), var(--color-zinc-400));
+
+  --color-accent: light-dark(var(--color-blue-700), var(--color-blue-600));
+  --color-accent-hover: light-dark(var(--color-blue-800), var(--color-blue-700));
+  --color-accent-foreground: light-dark(var(--color-blue-700), var(--color-blue-400));
+  --color-accent-muted: light-dark(var(--color-blue-100), var(--color-blue-950));
+  --color-accent-muted-hover: light-dark(var(--color-blue-200), var(--color-blue-900));
+  --color-accent-on-muted: light-dark(var(--color-blue-900), var(--color-blue-200));
+  --color-accent-light: light-dark(var(--color-blue-400), var(--color-blue-800));
+
+  --color-success: light-dark(var(--color-green-800), var(--color-green-400));
+  --color-success-bright: light-dark(var(--color-green-500), var(--color-green-400));
+  --color-danger: light-dark(var(--color-red-700), var(--color-red-400));
+  --color-danger-bright: var(--color-red-400);
 }
 
 :root {
-  /* Backgrounds */
-  --background: var(--color-gray-50);
-  --surface: var(--color-white);
-  --surface-muted: var(--color-gray-50);
-  --surface-hover: var(--color-gray-100);
-
-  /* Text */
-  --foreground: var(--color-neutral-900);
-  --foreground-secondary: var(--color-gray-700);
-  --foreground-tertiary: var(--color-gray-600);
-  --foreground-muted: var(--color-gray-500);
-  --foreground-subtle: var(--color-gray-400);
-
-  /* Borders */
-  --border-muted: var(--color-gray-100);
-  --border: var(--color-gray-200);
-  --border-strong: var(--color-gray-300);
-
-  /* Primary/Accent (Blue) */
-  --accent: var(--color-blue-700);
-  --accent-hover: var(--color-blue-800);
-  --accent-foreground: var(--color-blue-600);
-  --accent-foreground-hover: var(--color-blue-700);
-  --accent-muted: var(--color-blue-100);
-  --accent-muted-hover: var(--color-blue-200);
-  --accent-light: var(--color-blue-400);
-  --accent-border-hover: var(--color-blue-300);
-  --accent-on-muted: var(--color-blue-900);
-  --accent-on-solid: var(--color-white);
-  --accent-on-solid-muted: var(--color-blue-200);
-
-  /* Success (Green) */
-  --success-bright: var(--color-green-500);
-  --success-muted: var(--color-green-100);
-  --success-muted-hover: var(--color-green-200);
-  --success-foreground: var(--color-green-800);
-
-  /* Danger (Red) */
-  --danger-bright: var(--color-red-400);
-  --danger-muted: var(--color-red-100);
-  --danger-muted-hover: var(--color-red-200);
-  --danger-foreground: var(--color-red-700);
-  --danger-foreground-hover: var(--color-red-800);
-  --danger-subtle: var(--color-red-500);
-
-  /* Fonts */
-  --font-mona-sans: 'Mona Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-monaspace:
-    'MonaspaceArgon', ui-monospace, 'Cascadia Code', 'Source Code Pro', Menlo, Consolas, monospace;
+  color-scheme: light;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-surface: var(--surface);
-  --color-surface-muted: var(--surface-muted);
-  --color-surface-hover: var(--surface-hover);
-  --color-foreground-secondary: var(--foreground-secondary);
-  --color-foreground-tertiary: var(--foreground-tertiary);
-  --color-foreground-muted: var(--foreground-muted);
-  --color-foreground-subtle: var(--foreground-subtle);
-  --color-border-muted: var(--border-muted);
-  --color-border: var(--border);
-  --color-border-strong: var(--border-strong);
-
-  /* Accent colors */
-  --color-accent: var(--accent);
-  --color-accent-hover: var(--accent-hover);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-accent-foreground-hover: var(--accent-foreground-hover);
-  --color-accent-muted: var(--accent-muted);
-  --color-accent-muted-hover: var(--accent-muted-hover);
-  --color-accent-light: var(--accent-light);
-  --color-accent-border-hover: var(--accent-border-hover);
-  --color-accent-on-muted: var(--accent-on-muted);
-  --color-accent-on-solid: var(--accent-on-solid);
-  --color-accent-on-solid-muted: var(--accent-on-solid-muted);
-
-  --color-success-bright: var(--success-bright);
-  --color-success-muted: var(--success-muted);
-  --color-success-muted-hover: var(--success-muted-hover);
-  --color-success-foreground: var(--success-foreground);
-
-  --color-danger-bright: var(--danger-bright);
-  --color-danger-muted: var(--danger-muted);
-  --color-danger-muted-hover: var(--danger-muted-hover);
-  --color-danger-foreground: var(--danger-foreground);
-  --color-danger-foreground-hover: var(--danger-foreground-hover);
-  --color-danger-subtle: var(--danger-subtle);
-
-  --font-sans: var(--font-mona-sans);
-  --font-mono: var(--font-monaspace);
-}
-
-/* Dark mode */
 :root.dark {
-  /* Backgrounds */
-  --background: var(--color-zinc-950);
-  --surface: var(--color-zinc-900);
-  --surface-muted: var(--color-zinc-800);
-  --surface-hover: var(--color-zinc-800);
-
-  /* Text - softer contrast for reduced eye strain */
-  --foreground: var(--color-zinc-200);
-  --foreground-secondary: var(--color-zinc-300);
-  --foreground-tertiary: var(--color-zinc-400);
-  --foreground-muted: var(--color-zinc-500);
-  --foreground-subtle: var(--color-zinc-600);
-
-  /* Borders */
-  --border-muted: var(--color-zinc-800);
-  --border: var(--color-zinc-700);
-  --border-strong: var(--color-zinc-600);
-
-  /* Primary/Accent (Blue) - brighter for better pop */
-  --accent: var(--color-blue-600);
-  --accent-hover: var(--color-blue-500);
-  --accent-foreground: var(--color-blue-500);
-  --accent-foreground-hover: var(--color-blue-400);
-  --accent-muted: color-mix(in srgb, var(--color-blue-500) 15%, transparent);
-  --accent-muted-hover: color-mix(in srgb, var(--color-blue-500) 25%, transparent);
-  --accent-light: var(--color-blue-800);
-  --accent-border-hover: var(--color-blue-400);
-  --accent-on-muted: var(--color-blue-200);
-  --accent-on-solid: var(--color-white);
-  --accent-on-solid-muted: var(--color-blue-200);
-
-  /* Success (Green) - slightly brighter */
-  --success-bright: var(--color-green-400);
-  --success-muted: color-mix(in srgb, var(--color-green-500) 15%, transparent);
-  --success-muted-hover: color-mix(in srgb, var(--color-green-500) 25%, transparent);
-  --success-foreground: var(--color-green-400);
-
-  /* Danger (Red) - slightly softer to not scream */
-  --danger-bright: var(--color-red-400);
-  --danger-muted: color-mix(in srgb, var(--color-red-500) 15%, transparent);
-  --danger-muted-hover: color-mix(in srgb, var(--color-red-500) 25%, transparent);
-  --danger-foreground: var(--color-red-400);
-  --danger-foreground-hover: var(--color-red-300);
-  --danger-subtle: var(--color-red-400);
+  color-scheme: dark;
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
+@layer base {
+  body {
+    @apply bg-background text-foreground;
+  }
+}
+
+@layer components {
+  .control {
+    @apply min-w-0 rounded-md border border-border-strong bg-surface px-3 py-2 text-foreground placeholder:text-foreground-muted;
+    @apply focus:border-transparent focus:ring-2 focus:ring-accent focus:outline-none;
+    @apply disabled:cursor-not-allowed disabled:bg-surface-hover disabled:text-foreground-muted;
+    @apply aria-invalid:border-danger aria-invalid:focus:ring-danger;
+  }
+
+  .button {
+    @apply inline-flex cursor-pointer items-center justify-center rounded-md font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .button-small {
+    @apply px-3 py-1.5 text-sm max-lg:min-h-11;
+  }
 }

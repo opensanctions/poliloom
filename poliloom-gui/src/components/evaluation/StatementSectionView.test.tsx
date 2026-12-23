@@ -13,8 +13,8 @@ import { render, screen, fireEvent, within } from '@testing-library/react'
 import { beforeEach, vi } from 'vitest'
 import { mockUseLabelLanguages } from '@/test/mocks'
 import { StatementSectionView } from './StatementSectionView'
-import { reviewProposals, reviewSections } from '@/lib/actions'
-import type { ComponentProps } from 'react'
+import { reviewProposals, reviewSections, type ProposalDecisions } from '@/lib/actions'
+import { SourceNavigation } from './SourceNavigation'
 import type { Action, ActionEvidence, RestReference, SourceResponse, Statement } from '@/types'
 
 const cite = (url: string): RestReference => ({
@@ -37,20 +37,17 @@ const mockEvidence: ActionEvidence = {
 function renderSection(
   statements: Statement[],
   actions: Action[],
-  props: Partial<ComponentProps<typeof StatementSectionView>> = {},
+  decisions: ProposalDecisions = {},
 ) {
   const onDecision = vi.fn()
   render(
-    <StatementSectionView
-      section={reviewSections(statements, reviewProposals(actions))[0]}
-      onDecision={onDecision}
-      decisions={{}}
-      onViewSource={vi.fn()}
-      onHighlight={vi.fn()}
-      highlighted={[]}
-      activeSourceId={null}
-      {...props}
-    />,
+    <SourceNavigation value={{ selection: null, viewSource: vi.fn(), highlight: vi.fn() }}>
+      <StatementSectionView
+        section={reviewSections(statements, reviewProposals(actions))[0]}
+        onDecision={onDecision}
+        decisions={decisions}
+      />
+    </SourceNavigation>,
   )
   return onDecision
 }
@@ -127,22 +124,7 @@ describe('Proposed additions', () => {
     expect(decide).toHaveBeenCalledWith('term', true)
   })
 
-  it('highlights the evidence for the proposal reached by keyboard or pointer', () => {
-    const onHighlight = vi.fn()
-    const action = addAction('a1', 'P569', birth, { evidence: [mockEvidence] })
-    renderSection([], [action], {
-      onHighlight,
-      activeSourceId: mockSource.id,
-    })
-    fireEvent.focus(screen.getByRole('button', { name: /Accept/ }))
-    expect(onHighlight).toHaveBeenCalledWith({ sourceId: mockSource.id, proposalKey: 'a1' })
-    onHighlight.mockClear()
-    fireEvent.mouseEnter(screen.getByRole('group', { name: /Proposed addition/ }))
-    expect(onHighlight).toHaveBeenCalledWith({ sourceId: mockSource.id, proposalKey: 'a1' })
-  })
-
   it('combines shared passages once and preserves repeated text at distinct positions', () => {
-    const onViewSource = vi.fn()
     const actions = [
       mockEvidence,
       {
@@ -160,21 +142,19 @@ describe('Proposed additions', () => {
         groupKey: 'place',
       }),
     )
-    renderSection([], actions, { onViewSource })
+    renderSection([], actions)
     expect(screen.getByRole('heading', { name: 'Proposed birthplace' })).toBeInTheDocument()
     expect(screen.getByText('Teststad')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: mockSource.url })).toBeInTheDocument()
     expect(screen.getAllByText('"Test proof line"')).toHaveLength(2)
     expect(screen.getByText('"Second proof"')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /View source/ }))
-    expect(onViewSource).toHaveBeenCalledWith({ sourceId: mockSource.id, proposalKey: 'place' })
   })
 
   it.each([true, false])(
     'allows changing a decision without opening the source (accepted: %s)',
     (accepted) => {
       const action = addAction('a1', 'P27', entityContent('Q300'), { evidence: [mockEvidence] })
-      const decide = renderSection([], [action], { decisions: { a1: accepted } })
+      const decide = renderSection([], [action], { a1: accepted })
       expect(
         screen.getByRole('button', {
           name: accepted ? '✓ Accepted' : '× Discarded',

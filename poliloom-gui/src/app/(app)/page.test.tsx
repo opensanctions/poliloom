@@ -64,6 +64,16 @@ describe('Reading languages', () => {
     )
   })
 
+  it('pins saved choices on opening without reordering rows as they are toggled', () => {
+    render(<HomeContent {...options} tutorialCompleted />)
+    click('Edit languages')
+    const first = () => screen.getAllByRole('checkbox')[0]
+    expect(first()).toHaveAccessibleName('English')
+    fireEvent.click(first())
+    expect(first()).toHaveAccessibleName('English')
+    expect(first()).not.toBeChecked()
+  })
+
   it('keeps unsaved changes on failure and discards them on cancel', async () => {
     render(<HomeContent {...options} tutorialCompleted />)
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
@@ -117,16 +127,30 @@ describe('Home page', () => {
     expect(mockRouterReplace).toHaveBeenCalledWith('/')
   })
 
-  it('searches and adds countries inline, without suggestions', () => {
-    render(<HomeContent {...options} tutorialCompleted />)
+  it('filters countries without losing choices and applies changes before Done', () => {
+    const view = (countryQids: string[]) => {
+      mockUseFilters.mockReturnValue({ ...defaultFiltersContext, countryQids })
+      return <HomeContent {...options} tutorialCompleted />
+    }
+    const { rerender } = render(view([]))
     expect(screen.getByText('Worldwide')).toBeVisible()
-    click('Filter by country')
+    click('Edit countries')
     const search = screen.getByRole('searchbox', { name: 'Search countries' })
-    expect(screen.queryByRole('button', { name: /Ivoire/ })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('checkbox')).toHaveLength(2)
     fireEvent.change(search, { target: { value: 'cote' } })
-    click('Côte d’Ivoire')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Côte d’Ivoire' }))
     expect(mockSetCountries).toHaveBeenCalledWith(['Q1008'])
-    expect(search).toHaveValue('')
+    rerender(view(['Q1008']))
+    fireEvent.change(search, { target: { value: 'United' } })
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(mockSetCountries).toHaveBeenLastCalledWith(['Q1008', 'Q30'])
+    rerender(view(['Q1008', 'Q30']))
+    expect(screen.getByRole('checkbox', { name: 'Côte d’Ivoire' })).toBeChecked()
+    click('Clear all')
+    expect(mockSetCountries).toHaveBeenLastCalledWith([])
+    rerender(view([]))
+    click('Done')
+    expect(screen.getByText('Worldwide')).toBeVisible()
     expect(mockFetch).not.toHaveBeenCalled()
   })
 })

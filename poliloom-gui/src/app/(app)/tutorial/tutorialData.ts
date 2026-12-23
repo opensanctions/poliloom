@@ -133,7 +133,7 @@ const birthplace = statement('birthplace', 'P19', 'Q6490542', 'Springfield')
 export const exercises: Exercise[] = [
   {
     emoji: '🎯',
-    title: 'Give It a Try',
+    title: 'Give it a try',
     intro: 'Meet Jane Doe, a fictional politician. We’ve found two possible birth dates for her.',
     instruction:
       'Each suggestion comes with a quotation taken directly from the source. Which date belongs to Jane? Accept one and discard the other.',
@@ -163,10 +163,10 @@ export const exercises: Exercise[] = [
   },
   {
     emoji: '🔍',
-    title: 'Look a Little Closer',
+    title: 'Look a little closer',
     intro: 'Well spotted! The 1952 birth date belongs to Jane’s mother, Mary.',
     instruction:
-      'Sometimes the quotation tells you enough. If you need more context, choose “View source” to read the surrounding text. Which changes would you make?',
+      'Sometimes the quotation tells you enough. If you need more context, choose “View passage” to read the surrounding text. Which changes would you make?',
     politician: {
       sources: [profile, biography],
       statements: [member, birthplace],

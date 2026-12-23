@@ -3,9 +3,8 @@
 import { useState, useTransition } from 'react'
 import { Page } from '@/components/layout/Page'
 import { Button } from '@/components/ui/Button'
-import { CenteredCard } from '@/components/ui/CenteredCard'
+import { CenteredMessage } from '@/components/layout/CenteredMessage'
 import { EvaluationView } from '@/components/evaluation/EvaluationView'
-import { PoliticianHeader } from '@/components/evaluation/PoliticianHeader'
 import { useClaimPolitician } from '@/hooks/useClaimPolitician'
 import { TutorialActions } from './_components/TutorialActions'
 import { exercises, type Exercise } from './tutorialData'
@@ -27,16 +26,16 @@ function ReviewExercise({
   return (
     <EvaluationView
       politician={politician}
-      header={<PoliticianHeader name="Jane Doe" />}
+      title="Jane Doe"
       sourceUrl={(id) => `/tutorial/${id}.html`}
       footer={(decisions) => (
         <div className="flex flex-wrap justify-between items-center max-sm:text-sm max-sm:[&_button]:px-2">
-          <Button variant="secondary" onClick={onSkip} disabled={!onSkip}>
-            Skip Tutorial
+          <Button variant="quiet" onClick={onSkip} disabled={!onSkip}>
+            Skip tutorial
           </Button>
           <div className="flex sm:gap-3 ms-auto">
-            <Button onClick={onBack} variant="secondary" size="large">
-              Go Back
+            <Button onClick={onBack} variant="quiet" size="large">
+              Go back
             </Button>
             <Button
               onClick={() =>
@@ -45,7 +44,7 @@ function ReviewExercise({
               disabled={actions.some(({ group_key }) => decisions[group_key] === undefined)}
               size="large"
             >
-              Check Answers
+              Check answers
             </Button>
           </div>
         </div>
@@ -100,20 +99,23 @@ export function TutorialContent({ tutorialCompleted }: { tutorialCompleted: bool
   if (step === 'welcome') {
     return (
       <Page>
-        <CenteredCard emoji="👋" title="Welcome to PoliLoom!">
-          <div className="mb-8 space-y-4">
-            <p>
-              PoliLoom uses AI to find information about politicians in online sources and suggest
-              improvements to Wikidata.
-            </p>
-            <p>AI can make mistakes. That&apos;s where you come in.</p>
-            <p>For each suggestion, ask yourself:</p>
-            <p>
-              <strong>Would I make this change on Wikidata?</strong>
-            </p>
-          </div>
-          <TutorialActions onSkip={onSkip} buttonText="Let's Go" onNext={() => setStep(0)} />
-        </CenteredCard>
+        <CenteredMessage
+          emoji="👋"
+          title="Welcome to PoliLoom!"
+          actions={
+            <TutorialActions onSkip={onSkip} buttonText="Let's go" onNext={() => setStep(0)} />
+          }
+        >
+          <p>
+            PoliLoom uses AI to find information about politicians in online sources and suggest
+            improvements to Wikidata.
+          </p>
+          <p>AI can make mistakes. That&apos;s where you come in.</p>
+          <p>For each suggestion, ask yourself:</p>
+          <p>
+            <strong>Would I make this change on Wikidata?</strong>
+          </p>
+        </CenteredMessage>
       </Page>
     )
   }
@@ -124,58 +126,65 @@ export function TutorialContent({ tutorialCompleted }: { tutorialCompleted: bool
     if (phase === 'intro') {
       return (
         <Page>
-          <CenteredCard emoji={exercise.emoji} title={exercise.title}>
-            <div className="mb-8 space-y-4">
-              <p>{exercise.intro}</p>
-              <p>{exercise.instruction}</p>
-              {step === 0 && <p>Nothing you do in this tutorial will be submitted to Wikidata.</p>}
-            </div>
-            <TutorialActions onSkip={onSkip} buttonText="Let's do it" onNext={review} />
-          </CenteredCard>
+          <CenteredMessage
+            emoji={exercise.emoji}
+            title={exercise.title}
+            actions={<TutorialActions onSkip={onSkip} buttonText="Let's do it" onNext={review} />}
+          >
+            <p>{exercise.intro}</p>
+            <p>{exercise.instruction}</p>
+            {step === 0 && <p>Nothing you do in this tutorial will be submitted to Wikidata.</p>}
+          </CenteredMessage>
         </Page>
       )
     }
     return (
       <Page>
-        <CenteredCard emoji="🤔" title="Not Quite Right">
-          <p className="mb-4">{exercise.instruction}</p>
-          <p className="mb-8 text-accent-foreground font-medium">{exercise.hint}</p>
-          <TutorialActions buttonText="Try Again" onNext={review} onSkip={onSkip} />
-        </CenteredCard>
+        <CenteredMessage
+          emoji="🤔"
+          title="Not quite right"
+          actions={<TutorialActions buttonText="Try again" onNext={review} onSkip={onSkip} />}
+        >
+          <p>{exercise.instruction}</p>
+          <p className="text-accent-foreground font-medium">{exercise.hint}</p>
+        </CenteredMessage>
       </Page>
     )
   }
 
   return (
     <Page>
-      <CenteredCard emoji="💡" title="A Few Things to Remember">
-        <div className="mb-8 space-y-4">
+      <CenteredMessage
+        emoji="💡"
+        title="A few things to remember"
+        actions={
+          <Button onClick={finishTutorial} size="large" disabled={pending}>
+            {redirectTo === '/setup' ? 'Check Wikidata access' : 'Start reviewing'}
+          </Button>
+        }
+      >
+        <p>
+          Well done! Jane’s biography confirms her birthplace. Serving on the Education Committee
+          doesn’t make her the Minister of Education.
+        </p>
+        <p>
+          <strong>Accept</strong> a change if you’re confident you’d make it on Wikidata. Accepted
+          changes are submitted using your Wikidata account.
+        </p>
+        <p>
+          <strong>Discard</strong> a change if you’re confident it shouldn’t be made. This removes
+          the suggestion from review for everyone.
+        </p>
+        <p>
+          <strong>Not sure?</strong> Leave it undecided so someone else can review it later.
+        </p>
+        {redirectTo === '/setup' && (
           <p>
-            Well done! Jane’s biography confirms her birthplace. Serving on the Education Committee
-            doesn’t make her the Minister of Education.
+            Before you start reviewing, check whether PoliLoom can publish edits through your
+            Wikidata account.
           </p>
-          <p>
-            <strong>Accept</strong> a change if you’re confident you’d make it on Wikidata. Accepted
-            changes are submitted using your Wikidata account.
-          </p>
-          <p>
-            <strong>Discard</strong> a change if you’re confident it shouldn’t be made. This removes
-            the suggestion from review for everyone.
-          </p>
-          <p>
-            <strong>Not sure?</strong> Leave it undecided so someone else can review it later.
-          </p>
-          {redirectTo === '/setup' && (
-            <p>
-              Before you start reviewing, check whether PoliLoom can publish edits through your
-              Wikidata account.
-            </p>
-          )}
-        </div>
-        <Button onClick={finishTutorial} size="large" fullWidth disabled={pending}>
-          {redirectTo === '/setup' ? 'Check Wikidata access' : 'Start Reviewing'}
-        </Button>
-      </CenteredCard>
+        )}
+      </CenteredMessage>
     </Page>
   )
 }

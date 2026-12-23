@@ -23,3 +23,11 @@ export function best_description(
 ): string | undefined {
   return terms ? best_term(terms.descriptions, languages) : undefined
 }
+
+export function normalizeSearch(text: string) {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+}

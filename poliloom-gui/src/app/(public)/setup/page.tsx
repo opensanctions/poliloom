@@ -3,7 +3,7 @@
 import { useEffect } from 'react'
 import { useSession } from 'next-auth/react'
 import { Button } from '@/components/ui/Button'
-import { CenteredCard } from '@/components/ui/CenteredCard'
+import { CenteredMessage } from '@/components/layout/CenteredMessage'
 import { useRouter } from 'next/navigation'
 import { reviewRestriction } from '@/lib/wikidata/review'
 
@@ -46,7 +46,7 @@ export default function SetupPage() {
   }, [status, needsLogin, reason, router])
 
   if (status === 'loading') {
-    return <CenteredCard emoji="⏳" title="Checking your Wikidata account" />
+    return <CenteredMessage emoji="⏳" title="Checking your Wikidata account" />
   }
 
   if (needsLogin || !reason) return null
@@ -54,33 +54,37 @@ export default function SetupPage() {
   const canVisit = reason !== 'unavailable'
 
   return (
-    <CenteredCard emoji={reason === 'missing' ? '👋' : '⏸️'} title={title}>
-      <p className="mb-6">{description}</p>
-      <div className="flex flex-col gap-3">
-        {canVisit && (
-          <Button href="https://www.wikidata.org/" size="large" fullWidth>
-            Go to Wikidata
+    <CenteredMessage
+      emoji={reason === 'missing' ? '👋' : '⏸️'}
+      title={title}
+      actions={
+        <>
+          {canVisit && (
+            <Button href="https://www.wikidata.org/" size="large">
+              Go to Wikidata
+            </Button>
+          )}
+          <Button
+            onClick={() => update({ recheckWikidata: true })}
+            variant={canVisit ? 'quiet' : 'primary'}
+            size="large"
+          >
+            Check again
           </Button>
-        )}
-        <Button
-          onClick={() => update({ recheckWikidata: true })}
-          variant={canVisit ? 'secondary' : 'primary'}
-          size="large"
-          fullWidth
-        >
-          Check again
-        </Button>
-        {session?.wikidata?.status === 'linked' && (
-          <div className="flex flex-wrap justify-center gap-2">
-            <Button href="/tutorial" variant="secondary">
-              Try the tutorial
-            </Button>
-            <Button href="/stats" variant="secondary">
-              View statistics
-            </Button>
-          </div>
-        )}
-      </div>
-    </CenteredCard>
+          {session?.wikidata?.status === 'linked' && (
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button href="/tutorial" variant="quiet">
+                Try the tutorial
+              </Button>
+              <Button href="/stats" variant="quiet">
+                View statistics
+              </Button>
+            </div>
+          )}
+        </>
+      }
+    >
+      <p>{description}</p>
+    </CenteredMessage>
   )
 }

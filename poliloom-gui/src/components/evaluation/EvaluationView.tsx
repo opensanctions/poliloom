@@ -11,7 +11,7 @@ import {
 } from '@/lib/actions'
 import { Page } from '@/components/layout/Page'
 import { Button } from '@/components/ui/Button'
-import { CenteredCard } from '@/components/ui/CenteredCard'
+import { SourceNavigation } from './SourceNavigation'
 import { StatementSectionView } from './StatementSectionView'
 import { SourceViewer } from './SourceViewer'
 import { SourcesSection } from './SourcesSection'
@@ -32,7 +32,7 @@ function firstSelection(
 
 interface EvaluationViewProps {
   politician: ReviewData
-  header: ReactNode
+  title: ReactNode
   footer: (decisions: ProposalDecisions) => ReactNode
   sourceUrl?: (id: string) => string
   onAddSource?: (url: string) => Promise<void>
@@ -40,7 +40,7 @@ interface EvaluationViewProps {
 
 export function EvaluationView({
   politician,
-  header,
+  title,
   footer,
   sourceUrl = (id) => `/api/sources/${id}/html`,
   onAddSource,
@@ -65,8 +65,13 @@ export function EvaluationView({
   const evidence = proposals
     .find((p) => p.group_key === selection?.proposalKey)
     ?.evidence.find(({ source }) => source.id === activeSourceId)
-  const highlighted = evidence?.passages ?? []
   const source = evidence?.source ?? sources.find((s) => s.id === activeSourceId)
+
+  function highlight(proposal: Proposal) {
+    if (activeSourceId && proposal.evidence.some(({ source }) => source.id === activeSourceId)) {
+      setSelection({ sourceId: activeSourceId, proposalKey: proposal.group_key })
+    }
+  }
 
   function viewSource(next: SourceSelection) {
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -94,7 +99,7 @@ export function EvaluationView({
     <>
       <Button
         autoFocus
-        variant="secondary"
+        variant="quiet"
         className="shrink-0"
         onClick={() => setViewingSource(false)}
       >
@@ -111,27 +116,19 @@ export function EvaluationView({
       <div className="grid flex-1 min-h-0 grid-cols-1 grid-rows-1 lg:grid-cols-[min(50%,46rem)_1fr] wrap-anywhere">
         <div className={`flex flex-col min-w-0 ${viewingSource ? 'max-lg:hidden' : ''}`}>
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6 sm:space-y-8">
-            {header}
+            <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
+            <SourceNavigation value={{ selection, viewSource, highlight }}>
+              <SourcesSection sources={sources} onAddSource={onAddSource} />
 
-            <SourcesSection
-              sources={sources}
-              activeSourceId={activeSourceId}
-              onViewSource={(source) => viewSource({ sourceId: source.id, proposalKey: null })}
-              onAddSource={onAddSource}
-            />
-
-            {sections.map((section) => (
-              <StatementSectionView
-                key={section.property}
-                section={section}
-                decisions={decisions}
-                onDecision={handleDecision}
-                onViewSource={viewSource}
-                activeSourceId={activeSourceId}
-                onHighlight={setSelection}
-                highlighted={highlighted}
-              />
-            ))}
+              {sections.map((section) => (
+                <StatementSectionView
+                  key={section.property}
+                  section={section}
+                  decisions={decisions}
+                  onDecision={handleDecision}
+                />
+              ))}
+            </SourceNavigation>
           </div>
 
           <footer className="p-3 sm:p-6 border-t border-border space-y-3 max-h-[45dvh] overflow-y-auto">
@@ -146,12 +143,12 @@ export function EvaluationView({
             <SourceViewer
               key={selection.sourceId}
               src={sourceUrl(selection.sourceId)}
-              passages={highlighted}
+              passages={evidence?.passages ?? []}
             />
           ) : (
-            <CenteredCard emoji="📄" title="Select a Source">
-              <p>Choose a source to read it alongside the proposals.</p>
-            </CenteredCard>
+            <p className="m-auto max-w-sm p-6 text-center text-foreground-muted">
+              Choose a source to read it alongside the proposals.
+            </p>
           )}
         </section>
       </div>

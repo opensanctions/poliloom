@@ -18,7 +18,7 @@ import { EvaluationView, type ReviewData } from './EvaluationView'
 import type { Action, ActionEvidence, RestSnak, SourceResponse } from '@/types'
 
 function Review(props: Pick<ComponentProps<typeof EvaluationView>, 'politician' | 'onAddSource'>) {
-  return <EvaluationView {...props} header={null} footer={() => null} />
+  return <EvaluationView {...props} title="Jane Doe" footer={() => null} />
 }
 
 const endTimeQualifier = (time: string, precision = 11): RestSnak => ({
@@ -105,7 +105,7 @@ describe('EvaluationView', () => {
       const header = within(screen.getByRole('banner'))
       const initial = screen.getByTitle('Source')
       const position = within(screen.getByRole('group', { name: /Proposed addition/ }))
-      const view = position.getByRole('button', { name: 'View source' })
+      const view = position.getByRole('button', { name: 'View passage' })
       fireEvent.click(position.getByRole('button', { name: '✓ Accept' }))
       act(() => view.focus())
       expect(screen.getByTitle('Source')).toBe(initial)
@@ -156,11 +156,11 @@ describe('EvaluationView', () => {
         [source1, 'born June 15'],
       ] as const) {
         fireEvent.click(
-          screen.getByRole('button', { name: 'View source', description: source.url }),
+          screen.getByRole('button', { name: 'View passage', description: source.url }),
         )
         expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${source.id}/html`)
         expect(
-          screen.getByRole('button', { name: 'View source', current: true }),
+          screen.getByRole('button', { name: 'View passage', current: true }),
         ).toHaveAccessibleDescription(source.url)
         expect(screen.getByRole('mark')).toHaveTextContent(quote)
       }
@@ -168,18 +168,52 @@ describe('EvaluationView', () => {
 
     it('opens a source directly without keeping proposal highlights', () => {
       render(<Review politician={politicianWithDifferentSources} />)
-      fireEvent.click(screen.getByRole('button', { name: 'View source', description: source1.url }))
+      fireEvent.click(
+        screen.getByRole('button', { name: 'View passage', description: source1.url }),
+      )
       expect(screen.getByRole('mark')).toHaveTextContent('born June 15')
-      fireEvent.click(screen.getByRole('button', { name: 'View', current: true }))
+      fireEvent.click(screen.getByRole('button', { name: 'View source', current: true }))
       expect(screen.queryByRole('mark')).not.toBeInTheDocument()
       expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${source1.id}/html`)
+    })
+
+    it('highlights the evidence reached by keyboard or pointer without opening the mobile viewer', () => {
+      const politician = politicianWithDifferentSources
+      const actions = politician.actions.slice(0, 2).map((action, i) => ({
+        ...action,
+        evidence: [evidence(`passage-${i}`, source1, `Quotation ${i}`)],
+      }))
+      render(<Review politician={{ ...politician, actions }} />)
+      const [first, second] = screen.getAllByRole('group')
+      fireEvent.focus(within(second).getByRole('button', { name: /Accept/ }))
+      expect(
+        within(second).getByRole('button', { name: 'View passage', current: true }),
+      ).toBeVisible()
+      expect(screen.getByRole('mark')).toHaveTextContent('Quotation 1')
+      fireEvent.mouseEnter(first)
+      expect(screen.getByRole('mark')).toHaveTextContent('Quotation 0')
+      expect(screen.queryByRole('button', { name: /Back/ })).not.toBeInTheDocument()
+    })
+
+    it('offers the original link and archived source even without quotations', () => {
+      const action = {
+        ...politicianWithDifferentSources.actions[0],
+        evidence: [{ source: source1, passages: [] }],
+      }
+      render(<Review politician={{ ...politicianWithDifferentSources, actions: [action] }} />)
+      const proposal = within(screen.getByRole('group'))
+      expect(proposal.getByRole('link', { name: source1.url })).toHaveAttribute('href', source1.url)
+      expect(
+        proposal.getByRole('button', { name: 'View source', description: source1.url }),
+      ).toBeEnabled()
+      expect(proposal.queryByRole('blockquote')).not.toBeInTheDocument()
     })
 
     it('shows no source section for statements without actions', () => {
       render(<Review politician={politicianWithStatements} />)
 
       // Only the edit action has evidence; statements render no View buttons of their own.
-      const viewButtons = screen.getAllByRole('button', { name: 'View source' })
+      const viewButtons = screen.getAllByRole('button', { name: 'View passage' })
       expect(viewButtons.length).toBe(1)
     })
   })
@@ -360,10 +394,10 @@ describe('EvaluationView', () => {
   it('keeps the URL and reports the error when adding a source fails', async () => {
     const onAddSource = vi.fn().mockRejectedValue(new Error('Source unavailable'))
     render(<Review politician={politicianWithDifferentSources} onAddSource={onAddSource} />)
-    fireEvent.click(screen.getByRole('button', { name: '+ Add Source' }))
+    fireEvent.click(screen.getByRole('button', { name: '+ Add source' }))
     const input = screen.getByRole('textbox', { name: 'Source URL' })
     fireEvent.change(input, { target: { value: 'https://example.com' } })
-    fireEvent.click(screen.getByRole('button', { name: '+ Add' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Source unavailable')
     expect(input).toHaveValue('https://example.com')
     expect(input).toBeInvalid()

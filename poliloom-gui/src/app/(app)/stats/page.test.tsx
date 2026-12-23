@@ -11,8 +11,8 @@ const STATS: StatsResponse = {
   ],
   country_coverage: [
     {
-      wikidata_id: 'Q34',
-      terms: terms({ sv: 'Sverige', en: 'Sweden' }),
+      wikidata_id: 'Q40',
+      terms: terms({ sv: 'Österrike', en: 'Austria' }),
       decided_count: 4,
       enriched_count: 6,
       total_count: 10,
@@ -48,19 +48,19 @@ describe('StatsContent', () => {
     render(<StatsContent stats={STATS} />)
 
     const rows = screen.getAllByRole('listitem')
-    expect(rows[0]).toHaveTextContent('Sverige')
+    expect(rows[0]).toHaveTextContent('Österrike')
     expect(rows[1]).toHaveTextContent('日本')
     expect(rows[2]).toHaveTextContent('No citizenship')
 
-    fireEvent.change(screen.getByPlaceholderText('Search countries...'), {
-      target: { value: 'sver' },
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search countries' }), {
+      target: { value: 'ost' },
     })
-    expect(screen.getByRole('listitem')).toHaveTextContent('Sverige')
+    expect(screen.getByRole('listitem')).toHaveTextContent('Österrike')
   })
 
   it('sorts by total politicians by default and by decisions when selected', () => {
     render(<StatsContent stats={STATS} />)
-    expect(screen.getAllByRole('listitem')[0]).toHaveTextContent('Sweden')
+    expect(screen.getAllByRole('listitem')[0]).toHaveTextContent('Austria')
     fireEvent.change(screen.getByRole('combobox', { name: 'Sort countries' }), {
       target: { value: 'decided' },
     })

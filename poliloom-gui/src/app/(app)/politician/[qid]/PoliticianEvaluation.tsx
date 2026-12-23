@@ -4,12 +4,10 @@ import { useEffect, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { fetchPolitician } from '@/lib/politicians'
 import type { PatchActionsResponse, Politician, ReviewSubmitPayload } from '@/types'
-import { useLabelLanguages } from '@/contexts/LabelLanguageContext'
-import { best_label } from '@/lib/labels'
 import { useClaimPolitician } from '@/hooks/useClaimPolitician'
 import { useEventStream } from '@/contexts/EventStreamContext'
 import { buildSubmission } from '@/lib/actions'
-import { PoliticianHeader } from '@/components/evaluation/PoliticianHeader'
+import { EntityLink } from '@/components/evaluation/EntityLink'
 import { Button } from '@/components/ui/Button'
 import { EvaluationView } from '@/components/evaluation/EvaluationView'
 
@@ -19,7 +17,6 @@ interface PoliticianEvaluationProps {
 
 export function PoliticianEvaluation({ politician }: PoliticianEvaluationProps) {
   const router = useRouter()
-  const labelLanguages = useLabelLanguages()
   const { claimAndNavigate, redirectTo } = useClaimPolitician()
 
   useEffect(() => {
@@ -66,23 +63,18 @@ export function PoliticianEvaluation({ politician }: PoliticianEvaluationProps) 
   return (
     <EvaluationView
       politician={politician}
-      header={
-        <PoliticianHeader
-          name={best_label(politician.terms, labelLanguages, politician.wikidata_id)}
-          wikidataId={politician.wikidata_id}
-        />
-      }
+      title={<EntityLink terms={politician.terms} qid={politician.wikidata_id} />}
       footer={(decisions) => {
         const payload = buildSubmission(politician.actions, decisions)
         const label = submitted
-          ? 'Next Politician'
+          ? 'Next politician'
           : payload.actions.length
-            ? 'Submit Decisions & Next'
-            : 'Skip Politician'
+            ? 'Submit decisions & next'
+            : 'Skip politician'
         return (
           <>
             {errors.length > 0 && (
-              <ul role="alert" className="space-y-1 text-sm text-danger-foreground">
+              <ul role="alert" className="space-y-1 text-sm text-danger">
                 {errors.map((error, index) => (
                   <li key={index}>{error}</li>
                 ))}
@@ -94,7 +86,7 @@ export function PoliticianEvaluation({ politician }: PoliticianEvaluationProps) 
                 disabled={pending}
                 size="large"
               >
-                {pending ? 'Loading...' : label}
+                {pending ? 'Loading…' : label}
               </Button>
             </div>
           </>

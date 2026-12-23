@@ -16,14 +16,14 @@ function decide(proposal: RegExp, decision: 'Accept' | 'Discard') {
 }
 
 function startPractice() {
-  click("Let's Go")
+  click("Let's go")
   click("Let's do it")
 }
 
 function checkCorrectBirthDates() {
   decide(/June 8, 1952/, 'Discard')
   decide(/March 15, 1975/, 'Accept')
-  click('Check Answers')
+  click('Check answers')
 }
 
 describe('Tutorial', () => {
@@ -39,27 +39,27 @@ describe('Tutorial', () => {
     startPractice()
     const heading = screen.getByRole('heading', { name: 'Jane Doe' })
     expect(within(heading).queryByRole('link')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '+ Add Source' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '+ Add source' })).not.toBeInTheDocument()
     expect(screen.getByTitle('Source')).toHaveAttribute('src', '/tutorial/profile.html')
     checkCorrectBirthDates()
-    expect(screen.getByRole('heading', { name: 'Look a Little Closer' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Look a little closer' })).toBeInTheDocument()
 
     click("Let's do it")
     expect(screen.getByText(/She was born in Springfield/)).toBeInTheDocument()
     decide(/Proposed start date January 2020/, 'Accept')
     decide(/Minister of Education/, 'Discard')
-    expect(screen.getByRole('button', { name: 'Check Answers' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Check answers' })).toBeDisabled()
     fireEvent.click(
-      screen.getByRole('button', { name: 'View source', description: /history.springfield/ }),
+      screen.getByRole('button', { name: 'View passage', description: /history.springfield/ }),
     )
     expect(screen.getByTitle('Source')).toHaveAttribute('src', '/tutorial/biography.html')
     click('← Back')
     decide(/Proposed reference/, 'Accept')
-    click('Check Answers')
-    expect(screen.getByRole('heading', { name: 'A Few Things to Remember' })).toBeInTheDocument()
+    click('Check answers')
+    expect(screen.getByRole('heading', { name: 'A few things to remember' })).toBeInTheDocument()
 
     expect(mockFetch).not.toHaveBeenCalled()
-    click('Start Reviewing')
+    click('Start reviewing')
     expect(mockFetch).toHaveBeenNthCalledWith(1, '/api/settings', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -73,27 +73,27 @@ describe('Tutorial', () => {
     startPractice()
     decide(/June 8, 1952/, 'Accept')
     decide(/March 15, 1975/, 'Accept')
-    click('Check Answers')
-    expect(screen.getByRole('heading', { name: 'Not Quite Right' })).toBeInTheDocument()
+    click('Check answers')
+    expect(screen.getByRole('heading', { name: 'Not quite right' })).toBeInTheDocument()
     expect(screen.getByText(/Whose name comes just before/)).toBeInTheDocument()
     expect(screen.queryByTitle('Source')).not.toBeInTheDocument()
-    click('Try Again')
-    expect(screen.getByRole('button', { name: 'Check Answers' })).toBeDisabled()
+    click('Try again')
+    expect(screen.getByRole('button', { name: 'Check answers' })).toBeDisabled()
     checkCorrectBirthDates()
-    expect(screen.getByRole('heading', { name: 'Look a Little Closer' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Look a little closer' })).toBeInTheDocument()
   })
 
-  it('returns to the exercise instructions with Go Back', () => {
+  it('returns to the exercise instructions with Go back', () => {
     render(<TutorialContent tutorialCompleted={false} />)
     startPractice()
-    click('Go Back')
-    expect(screen.getByRole('heading', { name: 'Give It a Try' })).toBeInTheDocument()
+    click('Go back')
+    expect(screen.getByRole('heading', { name: 'Give it a try' })).toBeInTheDocument()
     expect(mockFetch).not.toHaveBeenCalled()
   })
 
   it('saves completion and starts live review when skipping from the welcome screen', async () => {
     render(<TutorialContent tutorialCompleted={false} />)
-    click('Skip Tutorial')
+    click('Skip tutorial')
     await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345'))
     expect(mockFetch).toHaveBeenCalledWith(
       '/api/settings',
@@ -106,8 +106,8 @@ describe('Tutorial', () => {
     mockFetch.mockReturnValueOnce(save.promise)
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     render(<TutorialContent tutorialCompleted={false} />)
-    click('Skip Tutorial')
-    expect(screen.getByRole('button', { name: 'Skip Tutorial' })).toBeDisabled()
+    click('Skip tutorial')
+    expect(screen.getByRole('button', { name: 'Skip tutorial' })).toBeDisabled()
     expect(mockFetch).toHaveBeenCalledTimes(1)
     save.resolve(new Response(null, { status: 503 }))
     await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345'))
@@ -130,7 +130,7 @@ describe('Tutorial', () => {
     decide(/Proposed start date January 2020/, 'Accept')
     decide(/Minister of Education/, 'Discard')
     decide(/Proposed reference/, 'Accept')
-    click('Check Answers')
+    click('Check answers')
     click('Check Wikidata access')
     expect(mockFetch).toHaveBeenCalledWith(
       '/api/settings',
@@ -143,14 +143,14 @@ describe('Tutorial', () => {
   it('returns to language setup rather than claiming work without confirmation', async () => {
     mockUseFilters.mockReturnValue({ ...defaultFiltersContext, languageQids: null })
     render(<TutorialContent tutorialCompleted />)
-    click('Skip Tutorial')
+    click('Skip tutorial')
     await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith('/'))
     expect(mockFetch).not.toHaveBeenCalled()
   })
 
   it('does not rewrite an existing completion', async () => {
     render(<TutorialContent tutorialCompleted />)
-    click('Skip Tutorial')
+    click('Skip tutorial')
     await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345'))
     expect(mockFetch).toHaveBeenCalledExactlyOnceWith('/api/politicians/claim?languages=Q1860', {
       method: 'POST',

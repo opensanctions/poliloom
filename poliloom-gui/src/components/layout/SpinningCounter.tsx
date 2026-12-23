@@ -4,7 +4,7 @@ const DIGIT_HEIGHT_EM = 1.8
 function DigitWheel({ digit }: { digit: number }) {
   return (
     <div
-      className="relative overflow-hidden bg-surface-muted border-x border-border-muted first:border-l-0 first:rounded-l last:border-r-0 last:rounded-r"
+      className="relative overflow-hidden bg-surface-hover border-x border-border first:border-l-0 first:rounded-l last:border-r-0 last:rounded-r"
       style={{ height: `${DIGIT_HEIGHT_EM}em`, width: '1.1em' }}
     >
       <div

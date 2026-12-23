@@ -3,7 +3,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { useRouter } from 'next/navigation'
-import { Input } from '@/components/ui/Input'
 import { Spinner } from '@/components/ui/Spinner'
 import { useLabelLanguages } from '@/contexts/LabelLanguageContext'
 import { best_description, best_label } from '@/lib/labels'
@@ -107,9 +106,10 @@ export function SearchBox() {
 
   return (
     <div ref={containerRef} className="relative flex-1 max-w-96 min-w-0">
-      <Input
+      <input
+        className="control w-full aria-busy:pe-11"
         type="text"
-        placeholder="Search politicians..."
+        placeholder="Search politicians…"
         aria-label="Search politicians"
         value={query}
         onChange={(event) => changeQuery(event.target.value)}

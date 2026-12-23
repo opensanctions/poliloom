@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/Button'
-import { SpinningCounter } from '@/components/ui/SpinningCounter'
+import { SpinningCounter } from './SpinningCounter'
 import { useEventStream } from '@/contexts/EventStreamContext'
 
 const DecisionCount = createContext(0)
@@ -25,7 +25,7 @@ export function DecisionCountButton() {
   return (
     <Button
       href="/stats"
-      variant="secondary"
+      variant="quiet"
       size="small"
       title="Total accepted and rejected statements"
       aria-label={`Community stats: ${count} decisions`}

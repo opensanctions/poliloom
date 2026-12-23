@@ -1,11 +1,10 @@
 'use client'
 
 import { useState, useMemo } from 'react'
-import { HeaderedBox } from '@/components/ui/HeaderedBox'
-import { Input } from '@/components/ui/Input'
+import { Card } from '@/components/ui/Card'
 import { ContentPage } from '@/components/layout/Page'
 import { StatsResponse, DecisionTimeseriesPoint, CountryCoverage } from '@/types'
-import { best_label } from '@/lib/labels'
+import { best_label, normalizeSearch } from '@/lib/labels'
 import { useLabelLanguages } from '@/contexts/LabelLanguageContext'
 
 function formatDateRange(startDateStr: string): string {
@@ -61,7 +60,7 @@ function DecisionsChart({ data }: { data: DecisionTimeseriesPoint[] }) {
           .slice()
           .reverse()
           .map((val) => (
-            <div key={val} className="text-sm text-foreground-subtle text-right">
+            <div key={val} className="text-sm text-foreground-muted text-right">
               {val}
             </div>
           ))}
@@ -97,11 +96,11 @@ function DecisionsChart({ data }: { data: DecisionTimeseriesPoint[] }) {
               <div className="font-semibold text-foreground mb-1.5">
                 {formatDateRange(point.date)}
               </div>
-              <div className="flex items-center gap-2 text-foreground-tertiary">
+              <div className="flex items-center gap-2 text-foreground-muted">
                 <span className="w-2.5 h-2.5 bg-success-bright rounded-sm" />
                 <span>{point.accepted} accepted</span>
               </div>
-              <div className="flex items-center gap-2 text-foreground-tertiary">
+              <div className="flex items-center gap-2 text-foreground-muted">
                 <span className="w-2.5 h-2.5 bg-danger-bright rounded-sm" />
                 <span>{point.discarded} discarded</span>
               </div>
@@ -125,7 +124,7 @@ function DecisionsChart({ data }: { data: DecisionTimeseriesPoint[] }) {
           style={{ gridColumn: index + 2, gridRow: 2 }}
         >
           <div className="w-px h-2 bg-border" />
-          <span className="text-xs sm:text-sm text-foreground-subtle whitespace-nowrap">
+          <span className="text-xs sm:text-sm text-foreground-muted whitespace-nowrap">
             {new Date(data[index].date).toLocaleDateString('en-US', {
               month: 'short',
               day: 'numeric',
@@ -156,7 +155,7 @@ function CoverageBar({ item, label }: { item: CountryCoverage; label: string }) 
         />
         <div className="absolute inset-y-0 bg-accent" style={{ width: `${decidedPercent}%` }} />
       </div>
-      <p className="text-xs text-foreground-tertiary">
+      <p className="text-xs text-foreground-muted">
         {item.decided_count} decided ({Math.round(decidedPercent)}%), {item.enriched_count} enriched
         ({Math.round(enrichedPercent)}%)
       </p>
@@ -176,10 +175,9 @@ function CountryCoverageList({ data }: { data: CountryCoverage[] }) {
   const labelLanguages = useLabelLanguages()
 
   const filteredAndSortedData = useMemo(() => {
-    const filtered = searchQuery
-      ? data.filter((item) =>
-          coverageLabel(item, labelLanguages).toLowerCase().includes(searchQuery.toLowerCase()),
-        )
+    const term = normalizeSearch(searchQuery)
+    const filtered = term
+      ? data.filter((item) => normalizeSearch(coverageLabel(item, labelLanguages)).includes(term))
       : data
 
     return [...filtered].sort((a, b) => {
@@ -204,17 +202,18 @@ function CountryCoverageList({ data }: { data: CountryCoverage[] }) {
   return (
     <div>
       <div className="flex flex-col sm:flex-row gap-3 mb-4">
-        <Input
-          type="text"
-          placeholder="Search countries..."
+        <input
+          type="search"
+          aria-label="Search countries"
+          placeholder="Search countries…"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          className="sm:flex-1 min-w-0"
+          className="control sm:flex-1"
           autoComplete="off"
         />
         <select
           aria-label="Sort countries"
-          className="px-3 py-2 border border-border-strong rounded-md focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent text-foreground bg-surface dark:scheme-dark"
+          className="control"
           value={sortOrder}
           onChange={(event) => setSortOrder(event.target.value as SortOrder)}
         >
@@ -242,41 +241,60 @@ function CountryCoverageList({ data }: { data: CountryCoverage[] }) {
   )
 }
 
+function ChartHeader({
+  title,
+  description,
+  legend,
+}: {
+  title: string
+  description: string
+  legend: Record<string, string>
+}) {
+  return (
+    <header className="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h2 className="text-lg font-semibold">{title}</h2>
+        <p className="mt-1 text-sm text-foreground-muted">{description}</p>
+      </div>
+      <div className="flex gap-4 text-sm text-foreground-secondary">
+        {Object.entries(legend).map(([label, color]) => (
+          <span key={label} className="flex items-center gap-1.5">
+            <span className={`size-3 rounded-sm ${color}`} />
+            {label}
+          </span>
+        ))}
+      </div>
+    </header>
+  )
+}
+
 export function StatsContent({ stats }: { stats: StatsResponse }) {
   return (
-    <ContentPage>
-      <div className="mb-8">
-        <h1 className="text-3xl font-bold text-foreground mb-4">Community Stats</h1>
-        <p className="text-lg text-foreground-tertiary">
-          Track decision progress and coverage across countries.
-        </p>
-      </div>
-
-      <div className="space-y-6">
-        <HeaderedBox
-          title="Decisions Over Time"
+    <ContentPage
+      wide
+      title="Community statistics"
+      description="Track decision progress and coverage across countries."
+    >
+      <Card>
+        <ChartHeader
+          title="Decisions over time"
           description="Community decisions by week"
-          icon="⏱️"
-          legend={[
-            { color: 'bg-success-bright', label: 'Accepted' },
-            { color: 'bg-danger-bright', label: 'Discarded' },
-          ]}
-        >
+          legend={{ Accepted: 'bg-success-bright', Discarded: 'bg-danger-bright' }}
+        />
+        <div>
           <DecisionsChart data={stats.decisions_timeseries} />
-        </HeaderedBox>
-
-        <HeaderedBox
-          title="Coverage by Country"
+        </div>
+      </Card>
+      <Card>
+        <ChartHeader
+          title="Coverage by country"
           description={`Politicians with decisions in the last ${stats.cooldown_days} days`}
-          icon="🌍"
-          legend={[
-            { color: 'bg-accent', label: 'Decided' },
-            { color: 'bg-accent-light', label: 'Enriched' },
-          ]}
-        >
+          legend={{ Decided: 'bg-accent', Enriched: 'bg-accent-light' }}
+        />
+        <div>
           <CountryCoverageList data={stats.country_coverage} />
-        </HeaderedBox>
-      </div>
+        </div>
+      </Card>
     </ContentPage>
   )
 }

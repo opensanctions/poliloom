@@ -8,13 +8,13 @@ interface TutorialActionsProps {
 
 export function TutorialActions({ buttonText, onNext, onSkip }: TutorialActionsProps) {
   return (
-    <div className="flex flex-col gap-4">
-      <Button onClick={onNext} size="large" fullWidth>
+    <>
+      <Button onClick={onNext} size="large">
         {buttonText}
       </Button>
-      <Button onClick={onSkip} disabled={!onSkip} variant="secondary" size="large" fullWidth>
-        Skip Tutorial
+      <Button onClick={onSkip} disabled={!onSkip} variant="quiet" size="large">
+        Skip tutorial
       </Button>
-    </div>
+    </>
   )
 }

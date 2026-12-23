@@ -29,7 +29,7 @@ export function ThemeToggle() {
   return (
     <Button
       onClick={toggleTheme}
-      variant="secondary"
+      variant="quiet"
       size="small"
       title="Toggle theme"
       aria-label="Toggle theme"

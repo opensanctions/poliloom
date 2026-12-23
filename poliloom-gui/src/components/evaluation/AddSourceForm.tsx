@@ -1,75 +1,72 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import { Button } from '@/components/ui/Button'
-import { Input } from '@/components/ui/Input'
 
-interface AddSourceFormProps {
-  onSubmit: (url: string) => Promise<void>
-}
-
-export function AddSourceForm({ onSubmit }: AddSourceFormProps) {
-  const [isOpen, setIsOpen] = useState(false)
-  const [url, setUrl] = useState('')
-  const [isSubmitting, setIsSubmitting] = useState(false)
+export function AddSourceForm({ onSubmit }: { onSubmit: (url: string) => Promise<void> }) {
+  const [open, setOpen] = useState(false)
+  const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const isValidUrl = URL.canParse(url)
 
-  const handleSubmit = async () => {
-    if (!isValidUrl) return
-
-    setIsSubmitting(true)
+  async function submit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const data = new FormData(event.currentTarget)
+    setPending(true)
     setError(null)
-
     try {
-      await onSubmit(url)
-      setUrl('')
-      setIsOpen(false)
+      await onSubmit(String(data.get('url')))
+      setOpen(false)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to add source')
     } finally {
-      setIsSubmitting(false)
+      setPending(false)
     }
   }
 
-  if (!isOpen) {
+  if (!open) {
     return (
-      <Button variant="secondary" size="small" onClick={() => setIsOpen(true)}>
-        + Add Source
+      <Button variant="quiet" size="small" onClick={() => setOpen(true)}>
+        + Add source
       </Button>
     )
   }
 
   return (
-    <div className="border border-border rounded-lg px-6 py-5 space-y-3">
-      <div>
-        <Input
+    <form onSubmit={submit}>
+      <fieldset disabled={pending} className="min-w-0 space-y-3">
+        <input
+          autoFocus
+          className="control w-full"
+          type="url"
+          name="url"
+          required
           aria-label="Source URL"
-          placeholder="https://..."
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          disabled={isSubmitting}
+          placeholder="https://…"
           aria-invalid={Boolean(error)}
+          onChange={() => setError(null)}
         />
         {error && (
-          <p role="alert" className="mt-1 text-sm text-danger-foreground">
+          <p role="alert" className="text-sm text-danger">
             {error}
           </p>
         )}
-      </div>
-      <div className="flex gap-2">
-        <Button size="small" onClick={handleSubmit} disabled={!isValidUrl || isSubmitting}>
-          {isSubmitting ? 'Adding...' : '+ Add'}
-        </Button>
-        <Button
-          size="small"
-          variant="secondary"
-          onClick={() => setIsOpen(false)}
-          disabled={isSubmitting}
-        >
-          Cancel
-        </Button>
-      </div>
-    </div>
+        <div className="flex gap-2">
+          <Button type="submit" size="small">
+            {pending ? 'Adding…' : 'Add'}
+          </Button>
+          <Button
+            type="button"
+            size="small"
+            variant="quiet"
+            onClick={() => {
+              setError(null)
+              setOpen(false)
+            }}
+          >
+            Cancel
+          </Button>
+        </div>
+      </fieldset>
+    </form>
   )
 }

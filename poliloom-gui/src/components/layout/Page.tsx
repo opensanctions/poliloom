@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Footer } from '@/components/ui/Footer'
+import { Footer } from './Footer'
 import { Header } from './Header'
 
 interface PageProps {
@@ -17,10 +17,25 @@ export function Page({ children, toolbar, publicPage }: PageProps) {
   )
 }
 
-export function ContentPage({ children }: { children: ReactNode }) {
+interface ContentPageProps {
+  title: string
+  description: string
+  wide?: boolean
+  children: ReactNode
+}
+
+export function ContentPage({ title, description, wide, children }: ContentPageProps) {
   return (
     <Page>
-      <div className="flex-1 max-w-6xl mx-auto px-4 pt-6 sm:px-6 sm:pt-12 w-full">{children}</div>
+      <div className="flex-1 px-4 pt-6 sm:px-6 sm:pt-12">
+        <div className={`mx-auto flex flex-col gap-6 ${wide ? 'max-w-6xl' : 'max-w-xl'}`}>
+          <header>
+            <h1 className="text-3xl font-bold tracking-tight">{title}</h1>
+            <p className="mt-2 text-foreground-muted">{description}</p>
+          </header>
+          {children}
+        </div>
+      </div>
       <Footer />
     </Page>
   )

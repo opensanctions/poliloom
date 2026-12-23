@@ -51,7 +51,7 @@ export interface StatementSection {
 }
 
 /** A cached statement with its proposals, or a standalone proposal. */
-interface StatementItem {
+export interface StatementItem {
   statement: Statement | null
   proposals: Proposal[]
   /** Another term of a proposed position, not the target of an edit. */

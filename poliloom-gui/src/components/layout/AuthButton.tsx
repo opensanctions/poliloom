@@ -8,7 +8,7 @@ export function AuthButton() {
 
   if (status === 'authenticated') {
     return (
-      <Button onClick={() => signOut({ callbackUrl: '/login' })} variant="secondary" size="small">
+      <Button onClick={() => signOut({ callbackUrl: '/login' })} variant="quiet" size="small">
         Sign out
       </Button>
     )
@@ -18,7 +18,7 @@ export function AuthButton() {
     return (
       <Button
         onClick={() => signIn('wikimedia', { callbackUrl: '/' })}
-        variant="secondary"
+        variant="quiet"
         size="small"
       >
         Sign in

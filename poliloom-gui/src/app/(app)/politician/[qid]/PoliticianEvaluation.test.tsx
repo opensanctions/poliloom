@@ -172,16 +172,16 @@ describe('PoliticianEvaluation', () => {
     expect(acceptButton).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('shows "Skip Politician" when no decisions and "Submit Decisions & Next" when decisions exist', () => {
+  it('shows "Skip politician" when no decisions and "Submit decisions & next" when decisions exist', () => {
     render(<PoliticianEvaluation politician={politician} />)
 
-    expect(screen.getByText('Skip Politician')).toBeInTheDocument()
-    expect(screen.queryByText('Submit Decisions & Next')).not.toBeInTheDocument()
+    expect(screen.getByText('Skip politician')).toBeInTheDocument()
+    expect(screen.queryByText('Submit decisions & next')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getAllByText('✓ Accept')[0])
 
-    expect(screen.getByText('Submit Decisions & Next')).toBeInTheDocument()
-    expect(screen.queryByText('Skip Politician')).not.toBeInTheDocument()
+    expect(screen.getByText('Submit decisions & next')).toBeInTheDocument()
+    expect(screen.queryByText('Skip politician')).not.toBeInTheDocument()
   })
 
   it('submits decisions via the actions endpoint and navigates to the next politician', async () => {
@@ -198,7 +198,7 @@ describe('PoliticianEvaluation', () => {
       }),
     )
 
-    fireEvent.click(screen.getByText('Submit Decisions & Next'))
+    fireEvent.click(screen.getByText('Submit decisions & next'))
 
     await waitFor(() => {
       expect(mockFetch).toHaveBeenCalledWith(
@@ -262,7 +262,7 @@ describe('PoliticianEvaluation', () => {
       mockFetch.mockResolvedValueOnce(new Response(null, { status: 401 }))
       render(<PoliticianEvaluation politician={politician} />)
       fireEvent.click(screen.getAllByText('✓ Accept')[0])
-      fireEvent.click(screen.getByText('Submit Decisions & Next'))
+      fireEvent.click(screen.getByText('Submit decisions & next'))
       await waitFor(() => expect(replace).toHaveBeenCalledWith('/login'))
       expect(mockFetch).toHaveBeenCalledTimes(1)
     })
@@ -275,7 +275,7 @@ describe('PoliticianEvaluation', () => {
         ),
       )
       render(<PoliticianEvaluation politician={politician} />)
-      fireEvent.click(screen.getByText('Skip Politician'))
+      fireEvent.click(screen.getByText('Skip politician'))
       expect(await screen.findByRole('alert')).toHaveTextContent('Service Unavailable')
       expect(replace).not.toHaveBeenCalled()
     })
@@ -286,7 +286,7 @@ describe('PoliticianEvaluation', () => {
         .mockResolvedValueOnce(Response.json({ code: 'review-paused' }, { status: 403 }))
       render(<PoliticianEvaluation politician={politician} />)
       fireEvent.click(screen.getAllByText('✓ Accept')[0])
-      fireEvent.click(screen.getByText('Submit Decisions & Next'))
+      fireEvent.click(screen.getByText('Submit decisions & next'))
       await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith('/setup'))
       expect(mockFetch).toHaveBeenCalledTimes(2)
       expect(mockRouterRefresh).not.toHaveBeenCalled()
@@ -297,7 +297,7 @@ describe('PoliticianEvaluation', () => {
   it('skips all undecided actions when skipping the politician', async () => {
     render(<PoliticianEvaluation politician={politician} />)
 
-    fireEvent.click(screen.getByText('Skip Politician'))
+    fireEvent.click(screen.getByText('Skip politician'))
 
     await waitFor(() => {
       expect(mockFetch).toHaveBeenCalledWith(
@@ -329,7 +329,7 @@ describe('PoliticianEvaluation', () => {
 
     render(<PoliticianEvaluation politician={politician} />)
     fireEvent.click(screen.getAllByText('✓ Accept')[0])
-    fireEvent.click(screen.getByText('Submit Decisions & Next'))
+    fireEvent.click(screen.getByText('Submit decisions & next'))
 
     await waitFor(() => {
       expect(mockFetch).toHaveBeenCalledWith(
@@ -348,7 +348,7 @@ describe('PoliticianEvaluation', () => {
         politician={{ ...politician, actions: [...politician.actions, citation] }}
       />,
     )
-    fireEvent.click(screen.getByText('Submit Decisions & Next'))
+    fireEvent.click(screen.getByText('Submit decisions & next'))
     await waitFor(() => expect(mockRouterPush).toHaveBeenCalled())
     expect(mockFetch).toHaveBeenCalledWith(
       '/api/politicians/Q987654',
@@ -370,9 +370,9 @@ describe('PoliticianEvaluation', () => {
       .mockResolvedValueOnce(Response.json({ success: true, errors: [], message: 'OK' }))
       .mockResolvedValueOnce(new Response(null, { status: 503, statusText: 'Unavailable' }))
     render(<PoliticianEvaluation politician={politician} />)
-    fireEvent.click(screen.getByText('Skip Politician'))
+    fireEvent.click(screen.getByText('Skip politician'))
     expect(await screen.findByRole('alert')).toHaveTextContent('Unavailable')
-    fireEvent.click(await screen.findByRole('button', { name: 'Next Politician' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Next politician' }))
     await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345'))
     expect(mockFetch.mock.calls.map(([, options]) => options?.method)).toEqual([
       'PATCH',
@@ -391,15 +391,15 @@ describe('PoliticianEvaluation', () => {
 
     render(<PoliticianEvaluation politician={politician} />)
     fireEvent.click(screen.getAllByText('✓ Accept')[0])
-    fireEvent.click(screen.getByText('Submit Decisions & Next'))
+    fireEvent.click(screen.getByText('Submit decisions & next'))
 
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent(result.errors[0])
     })
     expect(mockRouterPush).not.toHaveBeenCalled()
-    expect(screen.queryByText('Submit Decisions & Next')).not.toBeInTheDocument()
+    expect(screen.queryByText('Submit decisions & next')).not.toBeInTheDocument()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Next Politician' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Next politician' }))
     await waitFor(() => {
       expect(mockFetch).toHaveBeenCalledWith('/api/politicians/claim?languages=Q1860', {
         method: 'POST',
@@ -428,10 +428,10 @@ describe('PoliticianEvaluation', () => {
     fireEvent.click(screen.getAllByRole('button', { name: '✓ Accept' })[0])
 
     rerender(await loadPage(politician))
-    expect(screen.getByRole('button', { name: 'Submit Decisions & Next' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Submit decisions & next' })).toBeVisible()
 
     rerender(await loadPage({ ...politician, wikidata_id: 'Q111111' }))
-    expect(screen.getByRole('button', { name: 'Skip Politician' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Skip politician' })).toBeVisible()
     unmount()
 
     expect(mockFetch).not.toHaveBeenCalled()
@@ -451,7 +451,7 @@ describe('PoliticianEvaluation', () => {
         'Source ingestion is in progress. Review items will appear automatically.',
       ),
     ).not.toBeInTheDocument()
-    const skip = screen.getByRole('button', { name: 'Skip Politician' })
+    const skip = screen.getByRole('button', { name: 'Skip politician' })
     expect(skip).not.toBeDisabled()
     fireEvent.click(skip)
 
@@ -481,10 +481,12 @@ describe('PoliticianEvaluation', () => {
     render(<PoliticianEvaluation politician={{ ...politician, sources: [testSource, failed] }} />)
 
     expect(screen.getByText(label)).toBeVisible()
-    expect(screen.getByRole('button', { name: 'View', description: failed.url })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Skip Politician' })).toBeEnabled()
+    expect(
+      screen.getByRole('button', { name: 'View source', description: failed.url }),
+    ).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Skip politician' })).toBeEnabled()
     fireEvent.click(screen.getAllByRole('button', { name: '✓ Accept' })[0])
-    expect(screen.getByRole('button', { name: 'Submit Decisions & Next' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Submit decisions & next' })).toBeEnabled()
   })
 
   it('lets the user open an archive after enrichment fails', () => {
@@ -493,7 +495,7 @@ describe('PoliticianEvaluation', () => {
 
     expect(screen.getByText('Enrichment failed')).toBeVisible()
     expect(screen.queryByTitle('Source')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'View' }))
+    fireEvent.click(screen.getByRole('button', { name: 'View source' }))
     expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${failed.id}/html`)
   })
 
@@ -502,11 +504,11 @@ describe('PoliticianEvaluation', () => {
     const processing: SourceResponse = { ...added, status: 'processing' }
     mockFetch.mockResolvedValueOnce(Response.json(processing, { status: 202 }))
     const { rerender } = render(<PoliticianEvaluation politician={politician} />)
-    fireEvent.click(screen.getByRole('button', { name: '+ Add Source' }))
+    fireEvent.click(screen.getByRole('button', { name: '+ Add source' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Source URL' }), {
       target: { value: added.url },
     })
-    fireEvent.click(screen.getByRole('button', { name: '+ Add' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     await waitFor(() => expect(mockRouterRefresh).toHaveBeenCalledOnce())
     expect(mockFetch).toHaveBeenCalledExactlyOnceWith(
       '/api/politicians/Q987654',
@@ -517,7 +519,7 @@ describe('PoliticianEvaluation', () => {
     )
     expect(screen.getByText('Processing')).toBeVisible()
     const proposal = within(screen.getByRole('group', { name: /Proposed citizenship/ }))
-    fireEvent.click(proposal.getByRole('button', { name: 'View source' }))
+    fireEvent.click(proposal.getByRole('button', { name: 'View passage' }))
     const archive = screen.getByTitle('Source')
     rerender(<PoliticianEvaluation politician={{ ...politician, sources: [testSource, added] }} />)
     expect(screen.queryByText('Processing')).not.toBeInTheDocument()
@@ -532,7 +534,7 @@ describe('PoliticianEvaluation', () => {
       url: 'https://example.org/',
     }
     const { rerender } = render(<PoliticianEvaluation politician={politician} />)
-    fireEvent.click(screen.getByRole('button', { name: 'View' }))
+    fireEvent.click(screen.getByRole('button', { name: 'View source' }))
     fireEvent.mouseEnter(screen.getByRole('group', { name: /Proposed citizenship/ }))
     expect(screen.getByRole('mark')).toHaveTextContent('French politician')
     const added = {
@@ -572,7 +574,7 @@ describe('PoliticianEvaluation - no next politician', () => {
     render(<PoliticianEvaluation politician={politician} />)
 
     fireEvent.click(screen.getAllByText('✓ Accept')[0])
-    fireEvent.click(screen.getByText('Submit Decisions & Next'))
+    fireEvent.click(screen.getByText('Submit decisions & next'))
 
     await waitFor(() => {
       expect(mockRouterPush).toHaveBeenCalledWith('/?empty=1')
@@ -582,7 +584,7 @@ describe('PoliticianEvaluation - no next politician', () => {
   it('skips all pending actions when skipping with no next politician', async () => {
     render(<PoliticianEvaluation politician={politician} />)
 
-    fireEvent.click(screen.getByText('Skip Politician'))
+    fireEvent.click(screen.getByText('Skip politician'))
 
     await waitFor(() => {
       expect(mockFetch).toHaveBeenCalledWith(
