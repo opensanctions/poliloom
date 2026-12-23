@@ -19,16 +19,14 @@ export function SourcesSection({
     <div>
       <h2 className="text-xl font-semibold text-foreground mb-4">Sources</h2>
       <div className="space-y-2">
-        {sources
-          .toSorted((a, b) => a.url.localeCompare(b.url))
-          .map((page) => (
-            <SourceItem
-              key={page.id}
-              page={page}
-              isActive={activeSourceId === page.id}
-              onView={() => onViewSource(page)}
-            />
-          ))}
+        {sources.map((page) => (
+          <SourceItem
+            key={page.id}
+            page={page}
+            isActive={activeSourceId === page.id}
+            onView={() => onViewSource(page)}
+          />
+        ))}
       </div>
       {onAddSource && (
         <div className="mt-4">

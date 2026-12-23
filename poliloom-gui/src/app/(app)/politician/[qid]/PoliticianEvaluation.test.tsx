@@ -80,7 +80,7 @@ describe('PoliticianEvaluation', () => {
 
   it('refreshes the route only for source events affecting this politician', () => {
     const { rerender } = render(
-      <PoliticianEvaluation politician={{ ...politician, actions: [] }} />,
+      <PoliticianEvaluation politician={{ ...politician, sources: [], actions: [] }} />,
       {
         wrapper: EventStreamProvider,
       },
@@ -103,9 +103,10 @@ describe('PoliticianEvaluation', () => {
     expect(mockRouterRefresh).toHaveBeenCalledOnce()
     expect(mockFetch).not.toHaveBeenCalled()
 
+    expect(screen.queryByTitle('Source')).not.toBeInTheDocument()
     rerender(<PoliticianEvaluation politician={politician} />)
     expect(screen.getByRole('heading', { name: 'Birthplace' })).toBeVisible()
-    expect(screen.queryByTitle('Source')).not.toBeInTheDocument()
+    expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${testSource.id}/html`)
   })
 
   it('renders the politician name from terms and the wikidata id', () => {
@@ -195,7 +196,6 @@ describe('PoliticianEvaluation', () => {
       }),
     )
 
-    expect(screen.queryByTitle('Source')).not.toBeInTheDocument()
     fireEvent.click(screen.getByText('Submit Decisions & Next'))
 
     await waitFor(() => {

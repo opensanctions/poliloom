@@ -70,7 +70,7 @@ function proposalEvidence(actions: Action[]): ActionEvidence[] {
     const passages = group.flatMap((entry) => entry.passages)
     const distinct = new Map(passages.map((passage) => [passage.id, passage]))
     return { source: group[0].source, passages: Array.from(distinct.values()) }
-  })
+  }).sort((a, b) => a.source.url.localeCompare(b.source.url))
 }
 
 /** One review decision for equivalent actions, including all their citations. */

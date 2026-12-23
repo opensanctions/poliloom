@@ -103,12 +103,12 @@ describe('EvaluationView', () => {
     it('opens a read-only archive and returns focus to the proposal without losing decisions', () => {
       render(<Review politician={politicianWithDifferentSources} />)
       const header = within(screen.getByRole('banner'))
-      expect(screen.queryByTitle('Source')).not.toBeInTheDocument()
+      const initial = screen.getByTitle('Source')
       const position = within(screen.getByRole('group', { name: /Proposed addition/ }))
       const view = position.getByRole('button', { name: 'View source' })
       fireEvent.click(position.getByRole('button', { name: '✓ Accept' }))
       act(() => view.focus())
-      expect(screen.queryByTitle('Source')).not.toBeInTheDocument()
+      expect(screen.getByTitle('Source')).toBe(initial)
       expect(header.queryByRole('button', { name: /Back/ })).not.toBeInTheDocument()
 
       fireEvent.click(view)
@@ -129,6 +129,25 @@ describe('EvaluationView', () => {
   })
 
   describe('source handling', () => {
+    it('starts on the first citation in review order, not the order it arrived in', () => {
+      const { actions, ...rest } = politicianWithDifferentSources
+      const birth = {
+        ...actions[0],
+        evidence: [evidence('other', source3, 'another citation'), ...actions[0].evidence],
+      }
+      render(<Review politician={{ ...rest, actions: [actions[1], birth] }} />)
+
+      expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${source1.id}/html`)
+      expect(screen.getByRole('mark')).toHaveTextContent('born June 15')
+    })
+
+    it('opens the first completed source when there are no proposals', () => {
+      const sources: SourceResponse[] = [source3, { ...source1, status: 'processing' }, source2]
+      render(<Review politician={{ sources, statements: [], actions: [] }} />)
+
+      expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${source2.id}/html`)
+    })
+
     it('switches the source and highlights only its selected passage', () => {
       render(<Review politician={politicianWithDifferentSources} />)
       for (const [source, quote] of [
@@ -302,8 +321,8 @@ describe('EvaluationView', () => {
       }
       return {
         statements: kind === 'add' ? [] : [target],
-        first: proposal('action-1', source1),
-        second: proposal('action-2', source2),
+        first: proposal('action-1', source2),
+        second: proposal('action-2', source1),
         unrelated: addAction('action-3', 'P569', timeContent('+1980-06-15T00:00:00Z'), {
           evidence: [evidence('ev-3', source3, 'born in 1980')],
         }),
@@ -315,13 +334,14 @@ describe('EvaluationView', () => {
       { kind: 'refine', accepted: true },
       { kind: 'reference', accepted: false },
     ] as const)(
-      'keeps one decision for a $kind proposal when equivalent evidence arrives',
+      'keeps the open source and decision for a $kind proposal when equivalent evidence arrives',
       ({ kind, accepted }) => {
         const { statements, first, second, unrelated } = matchingProposals(kind)
         const view = (actions: Action[]) => (
           <Review politician={{ ...politicianWithDifferentSources, statements, actions }} />
         )
         const { rerender } = render(view([first, unrelated]))
+        const archive = screen.getByTitle('Source')
         const button = screen.getByRole('button', {
           name: accepted ? '✓ Accept' : '× Discard',
           description: /June 15, 1975/,
@@ -332,7 +352,7 @@ describe('EvaluationView', () => {
         expect(screen.getByRole('button', { pressed: true })).toBe(button)
         fireEvent.click(button)
         expect(button).toHaveAttribute('aria-pressed', 'false')
-        expect(screen.queryByTitle('Source')).not.toBeInTheDocument()
+        expect(screen.getByTitle('Source')).toBe(archive)
       },
     )
   })

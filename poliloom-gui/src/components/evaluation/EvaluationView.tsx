@@ -5,6 +5,7 @@ import type { Politician } from '@/types'
 import {
   reviewProposals,
   reviewSections,
+  type Proposal,
   type SourceSelection,
   type ProposalDecisions,
 } from '@/lib/actions'
@@ -16,6 +17,18 @@ import { SourceViewer } from './SourceViewer'
 import { SourcesSection } from './SourcesSection'
 
 export type ReviewData = Pick<Politician, 'sources' | 'statements' | 'actions'>
+
+function firstSelection(
+  proposals: Proposal[],
+  sources: ReviewData['sources'],
+): SourceSelection | null {
+  for (const proposal of proposals) {
+    const evidence = proposal.evidence.find(({ source }) => source.status === 'done')
+    if (evidence) return { sourceId: evidence.source.id, proposalKey: proposal.group_key }
+  }
+  const source = sources.find((source) => source.status === 'done')
+  return source ? { sourceId: source.id, proposalKey: null } : null
+}
 
 interface EvaluationViewProps {
   politician: ReviewData
@@ -34,11 +47,17 @@ export function EvaluationView({
 }: EvaluationViewProps) {
   const [decisions, setDecisions] = useState<ProposalDecisions>({})
   const [selection, setSelection] = useState<SourceSelection | null>(null)
-  const proposals = useMemo(() => reviewProposals(politician.actions), [politician.actions])
   const sections = useMemo(
-    () => reviewSections(politician.statements, proposals),
-    [politician.statements, proposals],
+    () => reviewSections(politician.statements, reviewProposals(politician.actions)),
+    [politician.statements, politician.actions],
   )
+  const proposals = sections.flatMap(({ items }) => items.flatMap((item) => item.proposals))
+  const sources = politician.sources.toSorted((a, b) => a.url.localeCompare(b.url))
+
+  if (!selection) {
+    const initial = firstSelection(proposals, sources)
+    if (initial) setSelection(initial)
+  }
 
   const [viewingSource, setViewingSource] = useState(false)
   const opener = useRef<HTMLElement | null>(null)
@@ -47,7 +66,7 @@ export function EvaluationView({
     .find((p) => p.group_key === selection?.proposalKey)
     ?.evidence.find(({ source }) => source.id === activeSourceId)
   const highlighted = evidence?.passages ?? []
-  const source = evidence?.source ?? politician.sources.find((s) => s.id === activeSourceId)
+  const source = evidence?.source ?? sources.find((s) => s.id === activeSourceId)
 
   function viewSource(next: SourceSelection) {
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -95,7 +114,7 @@ export function EvaluationView({
             {header}
 
             <SourcesSection
-              sources={politician.sources}
+              sources={sources}
               activeSourceId={activeSourceId}
               onViewSource={(source) => viewSource({ sourceId: source.id, proposalKey: null })}
               onAddSource={onAddSource}
