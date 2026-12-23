@@ -2,27 +2,16 @@
 
 from uuid import uuid4
 
+import pytest
 from sqlalchemy.dialects.postgresql import insert
 
 from poliloom.models import RelationType, WikidataEntity, WikidataRelation
-from poliloom.models.wikidata import WikidataEntityMixin
 from poliloom.proposals import statement_fact
 
 from ..conftest import create_with_entity
 
 
 class TestQueryHierarchyDescendants:
-    """Test query_hierarchy_descendants functionality."""
-
-    def _create_test_class(self, roots, ignore=None):
-        """Create a test class with hierarchy config for testing."""
-
-        class TestHierarchyClass(WikidataEntityMixin):
-            _hierarchy_roots = roots
-            _hierarchy_ignore = ignore
-
-        return TestHierarchyClass
-
     def test_query_hierarchy_descendants(self, db_session):
         """Test querying all descendants in a hierarchy."""
         # Set up test hierarchy in database: Q1 -> Q2 -> Q3, Q1 -> Q4
@@ -62,8 +51,7 @@ class TestQueryHierarchyDescendants:
         db_session.flush()
 
         # Test querying descendants
-        TestClass = self._create_test_class(["Q1"])
-        descendants = TestClass.query_hierarchy_descendants(db_session)
+        descendants = WikidataRelation.query_descendants(db_session, ["Q1"])
 
         # Should include Q1 itself and all its descendants
         assert descendants == {"Q1", "Q2", "Q3", "Q4"}
@@ -78,12 +66,8 @@ class TestQueryHierarchyDescendants:
         db_session.execute(stmt)
         db_session.flush()
 
-        # Test querying descendants
-        TestClass = self._create_test_class(["Q1"])
-        descendants = TestClass.query_hierarchy_descendants(db_session)
-
-        # Should only include Q1 itself
-        assert descendants == {"Q1"}
+        # Roots absent from the stored hierarchy are not included.
+        assert WikidataRelation.query_descendants(db_session, ["Q1", "Q2"]) == {"Q1"}
 
     def test_query_hierarchy_descendants_partial_tree(self, db_session):
         """Test querying descendants for a subtree in a larger hierarchy."""
@@ -129,13 +113,11 @@ class TestQueryHierarchyDescendants:
         db_session.flush()
 
         # Test querying descendants of Q2 (should include Q2, Q4, Q5)
-        TestClass = self._create_test_class(["Q2"])
-        descendants = TestClass.query_hierarchy_descendants(db_session)
+        descendants = WikidataRelation.query_descendants(db_session, ["Q2"])
         assert descendants == {"Q2", "Q4", "Q5"}
 
         # Test querying descendants of Q3 (should only include Q3)
-        TestClass = self._create_test_class(["Q3"])
-        descendants_q3 = TestClass.query_hierarchy_descendants(db_session)
+        descendants_q3 = WikidataRelation.query_descendants(db_session, ["Q3"])
         assert descendants_q3 == {"Q3"}
 
     def test_query_hierarchy_descendants_with_relation_type(self, db_session):
@@ -171,29 +153,19 @@ class TestQueryHierarchyDescendants:
         db_session.execute(stmt)
         db_session.flush()
 
-        TestClass = self._create_test_class(["Q1"])
-
         # Test querying with SUBCLASS_OF relation type (default)
-        descendants_subclass = TestClass.query_hierarchy_descendants(db_session)
+        descendants_subclass = WikidataRelation.query_descendants(db_session, ["Q1"])
         assert descendants_subclass == {"Q1", "Q2"}
 
         # Test querying with INSTANCE_OF relation type
-        descendants_instance = TestClass.query_hierarchy_descendants(
-            db_session, relation_type=RelationType.INSTANCE_OF
+        descendants_instance = WikidataRelation.query_descendants(
+            db_session, ["Q1"], relation_type=RelationType.INSTANCE_OF
         )
         assert descendants_instance == {"Q1", "Q3"}
 
-    def test_query_hierarchy_descendants_no_roots(self, db_session):
-        """Test that empty roots returns empty set."""
-        TestClass = self._create_test_class([])
-        descendants = TestClass.query_hierarchy_descendants(db_session)
-        assert descendants == set()
-
-    def test_query_hierarchy_descendants_none_roots(self, db_session):
-        """Test that None roots returns empty set."""
-        TestClass = self._create_test_class(None)
-        descendants = TestClass.query_hierarchy_descendants(db_session)
-        assert descendants == set()
+    @pytest.mark.parametrize("roots", [[], None])
+    def test_query_hierarchy_descendants_no_roots(self, db_session, roots):
+        assert not WikidataRelation.query_descendants(db_session, roots)
 
     def test_query_hierarchy_descendants_multiple_roots(self, db_session):
         """Test querying descendants from multiple root nodes."""
@@ -234,8 +206,7 @@ class TestQueryHierarchyDescendants:
         db_session.flush()
 
         # Test with multiple roots
-        TestClass = self._create_test_class(["Q1", "Q10"])
-        descendants = TestClass.query_hierarchy_descendants(db_session)
+        descendants = WikidataRelation.query_descendants(db_session, ["Q1", "Q10"])
 
         # Should include both roots and all their descendants
         assert descendants == {"Q1", "Q2", "Q10", "Q11", "Q12"}
@@ -283,8 +254,7 @@ class TestQueryHierarchyDescendants:
         db_session.execute(stmt)
         db_session.flush()
 
-        TestClass = self._create_test_class(["Q1"])
-        descendants = TestClass.query_hierarchy_descendants(db_session)
+        descendants = WikidataRelation.query_descendants(db_session, ["Q1"])
 
         # Q4 should appear only once despite two paths
         assert descendants == {"Q1", "Q2", "Q3", "Q4"}
@@ -327,23 +297,9 @@ class TestQueryHierarchyDescendants:
         db_session.execute(stmt)
         db_session.flush()
 
-        TestClass = self._create_test_class(["Q1"], ignore=["Q10"])
-        ignored = TestClass.query_ignored_hierarchy_descendants(db_session)
-
-        # Should return only the ignored branch
+        # The same traversal can start at the ignored roots.
+        ignored = WikidataRelation.query_descendants(db_session, ["Q10"])
         assert ignored == {"Q10", "Q11"}
-
-    def test_query_ignored_hierarchy_descendants_empty(self, db_session):
-        """Test querying with no ignore config returns empty set."""
-        TestClass = self._create_test_class(["Q1"], ignore=[])
-        ignored = TestClass.query_ignored_hierarchy_descendants(db_session)
-        assert ignored == set()
-
-    def test_query_ignored_hierarchy_descendants_none(self, db_session):
-        """Test querying with None ignore config returns empty set."""
-        TestClass = self._create_test_class(["Q1"], ignore=None)
-        ignored = TestClass.query_ignored_hierarchy_descendants(db_session)
-        assert ignored == set()
 
 
 class TestCleanupOutsideHierarchy:
@@ -569,25 +525,29 @@ class TestCleanupOutsideHierarchy:
         )
         db_session.flush()
 
-        def position_statement(statement_id, entity_id):
+        def statement_document(statement_id, property_id, entity_id):
             return {
                 "id": statement_id,
                 "rank": "normal",
-                "property": {"id": "P39", "data_type": "wikibase-item"},
+                "property": {"id": property_id, "data_type": "wikibase-item"},
                 "value": {"type": "value", "content": entity_id},
                 "qualifiers": [],
             }
 
-        # Create P39 statements referencing both positions
+        # Cleanup only removes P39 statements referencing removed positions.
         stmt_valid = Statement(
             subject_id=politician.wikidata_id,
-            document=position_statement("Q999$p39-valid", "Q200"),
+            document=statement_document("Q999$p39-valid", "P39", "Q200"),
         )
         stmt_orphan = Statement(
             subject_id=politician.wikidata_id,
-            document=position_statement("Q999$p39-orphan", "Q300"),
+            document=statement_document("Q999$p39-orphan", "P39", "Q300"),
         )
-        db_session.add_all([stmt_valid, stmt_orphan])
+        stmt_other = Statement(
+            subject_id=politician.wikidata_id,
+            document=statement_document("Q999$p19", "P19", "Q300"),
+        )
+        db_session.add_all([stmt_valid, stmt_orphan, stmt_other])
         db_session.flush()
 
         # A pending and a decided edit action target the doomed statement
@@ -611,18 +571,22 @@ class TestCleanupOutsideHierarchy:
         db_session.add_all([pending_edit, decided_edit])
         db_session.flush()
 
-        # Run cleanup
+        preview = Position.preview_outside_hierarchy(db_session)
+        assert preview == {
+            "entities_removed": 1,
+            "statements_deleted": 1,
+            "statements_total": 2,
+            "total_entities": 2,
+        }
         stats = Position.cleanup_outside_hierarchy(db_session)
+        assert stats == {key: preview[key] for key in stats}
 
-        # One statement should be deleted
-        assert stats["statements_deleted"] == 1
-
-        # The orphan statement and the pending edit are gone; the decided
-        # edit survives with its target and result
-        remaining = db_session.execute(
-            text("SELECT entity_id FROM statements")
-        ).fetchall()
-        assert remaining == [("Q200",)]
+        # The orphan P39 statement and the pending edit are gone; the decided
+        # edit survives with its target and result.
+        remaining = db_session.scalars(
+            text("SELECT wikidata_statement_id FROM statements")
+        )
+        assert set(remaining) == {"Q999$p39-valid", "Q999$p19"}
 
         # Core-expression cleanup bypasses the identity map
         db_session.expire_all()

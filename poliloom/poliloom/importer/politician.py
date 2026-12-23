@@ -267,26 +267,14 @@ def import_politicians(
     """
     # Load existing entity QIDs from database for filtering
     with Session(get_engine()) as session:
-        position_qids = frozenset(
-            session.scalars(
-                select(Position.wikidata_id).where(Position.wikidata_id.isnot(None))
-            )
-        )
-        location_qids = frozenset(
-            session.scalars(
-                select(Location.wikidata_id).where(Location.wikidata_id.isnot(None))
-            )
-        )
-        country_qids = frozenset(
-            session.scalars(
-                select(Country.wikidata_id).where(Country.wikidata_id.isnot(None))
-            )
-        )
+        position_qids = frozenset(session.scalars(select(Position.wikidata_id)))
+        location_qids = frozenset(session.scalars(select(Location.wikidata_id)))
+        country_qids = frozenset(session.scalars(select(Country.wikidata_id)))
 
         # Load wikipedia projects to map URLs to project IDs
-        wikipedia_project_rows = session.query(
-            WikipediaProject.wikidata_id, WikipediaProject.official_website
-        ).all()
+        wikipedia_project_rows = session.execute(
+            select(WikipediaProject.wikidata_id, WikipediaProject.official_website)
+        )
 
         # Create mapping from URL prefix to wikidata_id
         # e.g., "https://en.wikipedia.org" -> "Q328"

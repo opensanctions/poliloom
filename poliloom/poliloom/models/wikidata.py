@@ -10,13 +10,9 @@ from sqlalchemy import (
     Index,
     String,
     and_,
-    cast,
     delete,
-    exists,
     func,
     literal,
-    literal_column,
-    or_,
     select,
     text,
     true,
@@ -27,6 +23,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Session, declared_attr, relationship
+from sqlalchemy.sql import ColumnElement
+from sqlalchemy.sql.selectable import CTE
 
 from poliloom import search
 
@@ -81,194 +79,38 @@ class WikidataEntityMixin:
     # Default hierarchy configuration - override in subclasses
     _hierarchy_roots = None
     _hierarchy_ignore = None
+    _cleanup_property_type = None
 
     @classmethod
-    def _build_descendants_cte(
-        cls,
-        root_ids: list[str],
-        relation_type: RelationType = RelationType.SUBCLASS_OF,
-        cte_name: str = "descendants",
-    ):
-        """Build a recursive CTE for hierarchy descendants using SQLAlchemy.
-
-        Args:
-            root_ids: List of root entity QIDs to start from
-            relation_type: Type of relation to follow (defaults to SUBCLASS_OF)
-            cte_name: Name for the CTE (must be unique within a query)
-
-        Returns:
-            SQLAlchemy CTE containing all descendant wikidata_ids
-        """
-        # Base case: select root entities
-        base_query = select(
-            cast(WikidataEntity.wikidata_id, String).label("wikidata_id")
-        ).where(WikidataEntity.wikidata_id.in_(root_ids))
-
-        # Create the recursive CTE
-        descendants = base_query.cte(cte_name, recursive=True)
-
-        # Recursive case: join with relations to find children
-        recursive_query = select(
-            WikidataRelation.child_entity_id.label("wikidata_id")
-        ).where(
-            and_(
-                WikidataRelation.parent_entity_id == descendants.c.wikidata_id,
-                WikidataRelation.relation_type == relation_type,
-            )
-        )
-
-        descendants = descendants.union(recursive_query)
-        return descendants
-
-    @classmethod
-    def query_hierarchy_descendants(
-        cls,
-        session: Session,
-        relation_type: RelationType = RelationType.SUBCLASS_OF,
-    ) -> set[str]:
-        """
-        Query all descendants of this class's hierarchy from database using recursive CTE.
-        Uses cls._hierarchy_roots and cls._hierarchy_ignore configuration.
-
-        Args:
-            session: Database session
-            relation_type: Type of relation to follow (defaults to SUBCLASS_OF)
-
-        Returns:
-            Set of all descendant QIDs (including the roots)
-        """
-        root_ids = cls._hierarchy_roots or []
-        ignore_ids = cls._hierarchy_ignore or []
-
-        if not root_ids:
-            return set()
-
-        # Build descendants CTE
-        descendants = cls._build_descendants_cte(
-            root_ids, relation_type, cte_name="descendants"
-        )
-
-        # Build ignored descendants CTE if needed
-        if ignore_ids:
-            ignored_descendants = cls._build_descendants_cte(
-                ignore_ids, relation_type, cte_name="ignored_descendants"
-            )
-
-            # Select descendants not in ignored set
-            query = (
-                select(descendants.c.wikidata_id)
-                .distinct()
-                .where(
-                    ~exists(
-                        select(literal_column("1")).where(
-                            ignored_descendants.c.wikidata_id
-                            == descendants.c.wikidata_id
-                        )
-                    )
-                )
-            )
-        else:
-            query = select(descendants.c.wikidata_id).distinct()
-
-        result = session.execute(query)
-        return {row[0] for row in result.fetchall()}
-
-    @classmethod
-    def query_ignored_hierarchy_descendants(
-        cls,
-        session: Session,
-        relation_type: RelationType = RelationType.SUBCLASS_OF,
-    ) -> set[str]:
-        """
-        Query all descendants of this class's ignored hierarchy branches.
-        Uses cls._hierarchy_ignore configuration.
-
-        Args:
-            session: Database session
-            relation_type: Type of relation to follow (defaults to SUBCLASS_OF)
-
-        Returns:
-            Set of all ignored descendant QIDs (including the ignore roots)
-        """
-        ignore_ids = cls._hierarchy_ignore or []
-
-        if not ignore_ids:
-            return set()
-
-        # Build ignored descendants CTE
-        ignored_descendants = cls._build_descendants_cte(
-            ignore_ids, relation_type, cte_name="ignored_descendants"
-        )
-
-        query = select(ignored_descendants.c.wikidata_id).distinct()
-        result = session.execute(query)
-        return {row[0] for row in result.fetchall()}
-
-    @classmethod
-    def _build_outside_hierarchy_subquery(
-        cls,
-        root_ids: list[str],
-        ignore_ids: list[str] | None = None,
-        relation_type: RelationType = RelationType.SUBCLASS_OF,
-    ):
-        """Build a subquery for entities outside the configured hierarchy.
-
-        Args:
-            root_ids: List of root entity QIDs defining the hierarchy
-            ignore_ids: Optional list of QIDs whose descendants should be excluded
-            relation_type: Type of relation to follow (defaults to SUBCLASS_OF)
-
-        Returns:
-            SQLAlchemy subquery selecting wikidata_ids outside the hierarchy
-        """
-        # Build descendants CTE
-        descendants = cls._build_descendants_cte(
-            root_ids, relation_type, cte_name="descendants"
-        )
-
-        # Check if entity has a relation to any descendant
-        in_hierarchy = exists(
-            select(literal_column("1"))
-            .select_from(WikidataRelation)
+    def _has_parent_in(cls, descendants: CTE):
+        return (
+            select(1)
             .where(
-                and_(
-                    WikidataRelation.child_entity_id == cls.wikidata_id,
-                    WikidataRelation.parent_entity_id == descendants.c.wikidata_id,
-                    WikidataRelation.relation_type.in_(
-                        [RelationType.INSTANCE_OF, RelationType.SUBCLASS_OF]
-                    ),
-                )
+                WikidataRelation.child_entity_id == cls.wikidata_id,
+                WikidataRelation.parent_entity_id == descendants.c.wikidata_id,
+                WikidataRelation.relation_type.in_(
+                    (RelationType.INSTANCE_OF, RelationType.SUBCLASS_OF)
+                ),
             )
+            .correlate(cls)
+            .exists()
         )
 
-        if ignore_ids:
-            # Build ignored descendants CTE
-            ignored_descendants = cls._build_descendants_cte(
-                ignore_ids, relation_type, cte_name="ignored_descendants"
-            )
+    @classmethod
+    def _outside_hierarchy(cls):
+        included = WikidataRelation.descendants_cte(cls._hierarchy_roots)
+        outside = ~cls._has_parent_in(included)
+        if cls._hierarchy_ignore:
+            ignored = WikidataRelation.descendants_cte(cls._hierarchy_ignore)
+            outside = outside | cls._has_parent_in(ignored)
+        return outside
 
-            # Check if entity is in an ignored branch
-            in_ignored = exists(
-                select(literal_column("1"))
-                .select_from(WikidataRelation)
-                .where(
-                    and_(
-                        WikidataRelation.child_entity_id == cls.wikidata_id,
-                        WikidataRelation.parent_entity_id
-                        == ignored_descendants.c.wikidata_id,
-                        WikidataRelation.relation_type.in_(
-                            [RelationType.INSTANCE_OF, RelationType.SUBCLASS_OF]
-                        ),
-                    )
-                )
-            )
-
-            # Entity is outside hierarchy if: not in hierarchy OR in ignored branch
-            outside_condition = or_(~in_hierarchy, in_ignored)
-        else:
-            outside_condition = ~in_hierarchy
-
-        return select(cls.wikidata_id).where(outside_condition).subquery()
+    @classmethod
+    def _statements_referencing_outside_hierarchy(cls, outside: ColumnElement[bool]):
+        return and_(
+            Statement.property_id == cls._cleanup_property_type,
+            Statement.entity_id.in_(select(cls.wikidata_id).where(outside)),
+        )
 
     @classmethod
     def preview_outside_hierarchy(
@@ -284,48 +126,32 @@ class WikidataEntityMixin:
             - 'statements_total': Total statements of this property type
             - 'total_entities': Total entities before cleanup
         """
-        root_ids = cls._hierarchy_roots
-        ignore_ids = cls._hierarchy_ignore or []
-        property_id = getattr(cls, "_cleanup_property_type", None)
-        total = session.execute(select(func.count()).select_from(cls)).scalar()
-
         stats = {
             "entities_removed": 0,
             "statements_deleted": 0,
             "statements_total": 0,
-            "total_entities": total,
+            "total_entities": session.scalar(select(func.count()).select_from(cls)),
         }
 
-        if not root_ids:
+        if not cls._hierarchy_roots:
             return stats
 
-        outside_subquery = cls._build_outside_hierarchy_subquery(
-            root_ids, ignore_ids or None
+        outside = cls._outside_hierarchy()
+        stats["entities_removed"] = session.scalar(
+            select(func.count()).select_from(cls).where(outside)
         )
-        stats["entities_removed"] = session.execute(
-            select(func.count()).select_from(outside_subquery)
-        ).scalar()
 
-        if stats["entities_removed"] == 0:
-            return stats
-
-        if property_id:
-            stats["statements_deleted"] = session.execute(
+        if cls._cleanup_property_type and stats["entities_removed"]:
+            stats["statements_deleted"] = session.scalar(
                 select(func.count())
                 .select_from(Statement)
-                .where(
-                    and_(
-                        Statement.entity_id.in_(select(outside_subquery)),
-                        Statement.property_id == property_id,
-                    )
-                )
-            ).scalar()
-
-            stats["statements_total"] = session.execute(
+                .where(cls._statements_referencing_outside_hierarchy(outside))
+            )
+            stats["statements_total"] = session.scalar(
                 select(func.count())
                 .select_from(Statement)
-                .where(Statement.property_id == property_id)
-            ).scalar()
+                .where(Statement.property_id == cls._cleanup_property_type)
+            )
 
         return stats
 
@@ -345,48 +171,31 @@ class WikidataEntityMixin:
             - 'statements_deleted': Number of statements deleted
             - 'total_entities': Total entities before cleanup
         """
-        root_ids = cls._hierarchy_roots
-        ignore_ids = cls._hierarchy_ignore or []
-        property_id = getattr(cls, "_cleanup_property_type", None)
-        total = session.execute(select(func.count()).select_from(cls)).scalar()
-
         stats = {
             "entities_removed": 0,
             "statements_deleted": 0,
-            "total_entities": total,
+            "total_entities": session.scalar(select(func.count()).select_from(cls)),
         }
 
-        if not root_ids:
+        if not cls._hierarchy_roots:
             return stats
 
-        outside_subquery = cls._build_outside_hierarchy_subquery(
-            root_ids, ignore_ids or None
-        )
-
-        # Hard-delete statements if this entity type has associated statements
-        if property_id:
-            doomed_statements = (
-                Statement.entity_id.in_(select(outside_subquery)),
-                Statement.property_id == property_id,
-            )
+        outside = cls._outside_hierarchy()
+        if cls._cleanup_property_type:
+            doomed_statements = cls._statements_referencing_outside_hierarchy(outside)
             session.execute(
                 delete(Action).where(
                     Action.is_accepted.is_(None),
                     Action.target_wikidata_statement_id.in_(
-                        select(Statement.wikidata_statement_id).where(
-                            *doomed_statements
-                        )
+                        select(Statement.wikidata_statement_id).where(doomed_statements)
                     ),
                 )
             )
-            statements_deleted = session.execute(
-                delete(Statement).where(*doomed_statements)
+            stats["statements_deleted"] = session.execute(
+                delete(Statement).where(doomed_statements)
             ).rowcount
-            stats["statements_deleted"] = statements_deleted
 
-        stats["entities_removed"] = session.execute(
-            delete(cls).where(cls.wikidata_id.in_(select(outside_subquery)))
-        ).rowcount
+        stats["entities_removed"] = session.execute(delete(cls).where(outside)).rowcount
 
         return stats
 
@@ -636,6 +445,39 @@ class WikidataRelation(Base, TimestampMixin, UpsertMixin):
         back_populates="parent_relations",
     )
 
+    @classmethod
+    def descendants_cte(
+        cls,
+        root_ids: list[str],
+        relation_type: RelationType = RelationType.SUBCLASS_OF,
+    ) -> CTE:
+        """Follow one relation type from existing roots, including the roots."""
+        descendants = (
+            select(WikidataEntity.wikidata_id)
+            .where(WikidataEntity.wikidata_id.in_(root_ids))
+            .cte(recursive=True)
+        )
+        # UNION deduplicates paths and terminates traversal even in cycles.
+        return descendants.union(
+            select(cls.child_entity_id).where(
+                cls.parent_entity_id == descendants.c.wikidata_id,
+                cls.relation_type == relation_type,
+            )
+        )
+
+    @classmethod
+    def query_descendants(
+        cls,
+        session: Session,
+        root_ids: list[str] | None,
+        relation_type: RelationType = RelationType.SUBCLASS_OF,
+    ) -> frozenset[str]:
+        """Load a closure without applying any classification policy."""
+        if not root_ids:
+            return frozenset()
+        descendants = cls.descendants_cte(root_ids, relation_type)
+        return frozenset(session.scalars(select(descendants.c.wikidata_id)))
+
 
 class DownloadAlreadyCompleteError(Exception):
     """Raised when attempting to download a dump that's already been downloaded."""
@@ -711,11 +553,10 @@ class WikidataDump(Base, TimestampMixin):
         """
         from datetime import timedelta
 
-        existing_dump = (
-            session.query(cls)
-            .filter(cls.url == url)
-            .filter(cls.last_modified == last_modified)
-            .first()
+        existing_dump = session.scalar(
+            select(cls)
+            .where(cls.url == url, cls.last_modified == last_modified)
+            .limit(1)
         )
 
         if existing_dump and not force:

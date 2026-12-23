@@ -2,15 +2,77 @@
 
 from unittest.mock import Mock
 
+from sqlalchemy import select
+
+from poliloom.importer import entity as entity_importer
 from poliloom.importer.entity import EntityCollection
 from poliloom.models import (
     Country,
     Language,
     Location,
     Position,
+    RelationType,
     WikidataEntity,
+    WikidataRelation,
     WikipediaProject,
 )
+from poliloom.wikidata.entity_processor import WikidataEntityProcessor
+
+
+def test_import_positions_vetoes_ignored_instance_and_subclass_parents(
+    db_session, monkeypatch
+):
+    # The ignored root (occupation) is itself a descendant of the included
+    # root (position). Its descendants therefore appear in both closures.
+    hierarchy = [("Q4164871", "Q100"), ("Q100", "Q12737077"), ("Q12737077", "Q101")]
+    db_session.add_all(
+        WikidataEntity(wikidata_id=qid)
+        for qid in ("Q4164871", "Q100", "Q12737077", "Q101")
+    )
+    db_session.flush()
+    db_session.add_all(
+        WikidataRelation(
+            parent_entity_id=parent,
+            child_entity_id=child,
+            relation_type=RelationType.SUBCLASS_OF,
+            statement_id=f"{child}$subclass-of-{parent}",
+        )
+        for parent, child in hierarchy
+    )
+    db_session.flush()
+
+    def position(qid, **parents):
+        return WikidataEntityProcessor(
+            {
+                "id": qid,
+                "labels": {"en": {"value": "Test position"}},
+                "claims": {
+                    property_id: [
+                        {
+                            "id": f"{qid}${property_id}",
+                            "mainsnak": {"datavalue": {"value": {"id": parent}}},
+                        }
+                    ]
+                    for property_id, parent in parents.items()
+                },
+            }
+        )
+
+    entities = [
+        position("Q200", P31="Q100"),
+        position("Q201", P31="Q101", P279="Q100"),
+        position("Q202", P31="Q100", P279="Q101"),
+    ]
+    connection = db_session.connection()
+    monkeypatch.setattr(entity_importer, "get_engine", lambda: connection)
+    monkeypatch.setattr(entity_importer, "worker_engine", lambda: connection)
+    monkeypatch.setattr(
+        entity_importer, "parallel_scan", lambda _, process: [process(iter(entities))]
+    )
+
+    entity_importer.import_entities("unused.json")
+
+    assert set(db_session.scalars(select(Position.wikidata_id))) == {"Q200"}
 
 
 class TestWikidataEntityImporter:

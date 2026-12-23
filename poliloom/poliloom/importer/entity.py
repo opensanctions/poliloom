@@ -117,14 +117,12 @@ def _process_supporting_entities_chunk(
             subclass_ids = entity.get_subclass_of_ids()
             all_class_ids = instance_ids.union(subclass_ids)
 
+            # Either kind of parent can qualify the entity or veto the match.
             matching_collections = [
                 collection
                 for collection in entity_collections
                 if not all_class_ids.isdisjoint(collection.shared_classes)
-                and (
-                    not collection.ignored_classes
-                    or all_class_ids.isdisjoint(collection.ignored_classes)
-                )
+                and all_class_ids.isdisjoint(collection.ignored_classes)
             ]
             if not matching_collections:
                 continue
@@ -175,8 +173,8 @@ def import_entities(dump_file_path: str, batch_size: int = 1000) -> None:
     with Session(get_engine()) as session:
         classes = {
             model: (
-                frozenset(model.query_hierarchy_descendants(session)),
-                frozenset(model.query_ignored_hierarchy_descendants(session)),
+                WikidataRelation.query_descendants(session, model._hierarchy_roots),
+                WikidataRelation.query_descendants(session, model._hierarchy_ignore),
             )
             for model in (Position, Location, Country, Language)
         }
