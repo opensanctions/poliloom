@@ -93,6 +93,17 @@ describe('Tutorial', () => {
     expect(screen.getByRole('heading', { name: 'Well done!' })).toBeInTheDocument()
   })
 
+  it('shows the quote and hint for the suggestion the reviewer missed', () => {
+    render(<TutorialContent tutorialCompleted={false} />)
+    startPractice()
+    decide(/June 8, 1952/, 'Discard')
+    decide(/March 15, 1975/, 'Discard')
+    click('Check answers')
+    expect(screen.getByText(/Jane Doe was born on March 15/)).toBeInTheDocument()
+    expect(screen.getByText(/Whose birth/)).toBeInTheDocument()
+    expect(screen.queryByText(/Mary Doe/)).not.toBeInTheDocument()
+  })
+
   it('returns to the exercise instructions with Go back', () => {
     render(<TutorialContent tutorialCompleted={false} />)
     startPractice()

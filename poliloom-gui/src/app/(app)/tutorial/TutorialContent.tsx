@@ -4,6 +4,7 @@ import { useState, useTransition, type ReactNode } from 'react'
 import { Page, PageActions, PageContent } from '@/components/layout/Page'
 import { EvaluationView } from '@/components/evaluation/EvaluationView'
 import { useClaimPolitician } from '@/hooks/useClaimPolitician'
+import type { Action } from '@/types'
 import { exercises, type Exercise } from './tutorialData'
 
 function ReviewExercise({
@@ -13,7 +14,7 @@ function ReviewExercise({
   onSkip,
 }: {
   exercise: Exercise
-  onCheck: (correct: boolean) => void
+  onCheck: (mistake: Action | undefined) => void
   onBack: () => void
   onSkip?: () => void
 }) {
@@ -37,7 +38,9 @@ function ReviewExercise({
             <button
               className="button button-primary button-large max-sm:px-2"
               onClick={() =>
-                onCheck(actions.every(({ id, group_key }) => decisions[group_key] === answers[id]))
+                onCheck(
+                  actions.find(({ id, group_key }) => decisions[group_key] !== answers[id].accept),
+                )
               }
               disabled={actions.some(({ group_key }) => decisions[group_key] === undefined)}
             >
@@ -53,10 +56,8 @@ function ReviewExercise({
 type Step =
   | 'welcome'
   | 'takeaways'
-  | {
-      index: number
-      phase: 'intro' | 'review' | 'success' | 'error'
-    }
+  | { index: number; phase: 'intro' | 'review' | 'success' }
+  | { index: number; phase: 'error'; mistake: Action }
 
 export function TutorialContent({ tutorialCompleted }: { tutorialCompleted: boolean }) {
   const { claimAndNavigate, redirectTo } = useClaimPolitician()
@@ -105,13 +106,18 @@ export function TutorialContent({ tutorialCompleted }: { tutorialCompleted: bool
     message = (
       <PageContent emoji="👋" title="Welcome to PoliLoom!">
         <p>
-          PoliLoom uses AI to find information about politicians in online sources and suggest
-          improvements to Wikidata.
+          PoliLoom uses AI to suggest Wikidata edits about politicians. Compare each suggestion with
+          the quoted source.
         </p>
-        <p>AI can make mistakes. That&apos;s where you come in.</p>
-        <p>For each suggestion, ask yourself:</p>
+        <h2>Would I make this change on Wikidata?</h2>
         <p>
-          <strong>Would I make this change on Wikidata?</strong>
+          <strong>✓ Accept</strong> if you would.
+        </p>
+        <p>
+          <strong>× Discard</strong> if you wouldn’t.
+        </p>
+        <p>
+          <strong>Not sure?</strong> Leave it undecided.
         </p>
         {actions("Let's go", () => setStep({ index: 0, phase: 'intro' }))}
       </PageContent>
@@ -120,23 +126,17 @@ export function TutorialContent({ tutorialCompleted }: { tutorialCompleted: bool
     const needsSetup = redirectTo === '/setup'
     message = (
       <PageContent emoji="💡" title="A few things to remember">
+        <p>In a real review, you don’t have to decide on every suggestion.</p>
         <p>
-          <strong>Accept</strong> a change if you’re confident you’d make it on Wikidata. Accepted
-          changes are submitted using your Wikidata account.
+          ✓ <strong>Accept</strong> submits the edit through your Wikidata account.
         </p>
         <p>
-          <strong>Discard</strong> a change if you’re confident it shouldn’t be made. This removes
-          the suggestion from review for everyone.
+          × <strong>Discard</strong> removes the suggestion for everyone.
         </p>
         <p>
-          <strong>Not sure?</strong> Leave it undecided so someone else can review it later.
+          <strong>Not sure?</strong> Leave it for another reviewer.
         </p>
-        {needsSetup && (
-          <p>
-            Before you start reviewing, check whether PoliLoom can publish edits through your
-            Wikidata account.
-          </p>
-        )}
+        {needsSetup && <p>Check that PoliLoom can publish edits through your Wikidata account.</p>}
         {actions(needsSetup ? 'Check Wikidata access' : 'Start reviewing', finishTutorial)}
       </PageContent>
     )
@@ -148,7 +148,9 @@ export function TutorialContent({ tutorialCompleted }: { tutorialCompleted: bool
       return (
         <ReviewExercise
           exercise={exercise}
-          onCheck={(correct) => setStep({ index, phase: correct ? 'success' : 'error' })}
+          onCheck={(mistake) =>
+            setStep(mistake ? { index, phase: 'error', mistake } : { index, phase: 'success' })
+          }
           onBack={() => setStep({ index, phase: 'intro' })}
           onSkip={pending ? undefined : finishTutorial}
         />
@@ -159,27 +161,33 @@ export function TutorialContent({ tutorialCompleted }: { tutorialCompleted: bool
       message = (
         <PageContent emoji={exercise.emoji} title={exercise.title}>
           <p>{exercise.intro}</p>
+          <h2>{exercise.question}</h2>
           <p>{exercise.instruction}</p>
-          {index === 0 && <p>Nothing you do in this tutorial will be submitted to Wikidata.</p>}
+          {index === 0 && <p>Practice edits won’t be submitted to Wikidata.</p>}
           {actions("Let's do it", review)}
         </PageContent>
       )
-    } else if (phase === 'success') {
+    } else if (step.phase === 'error') {
+      const { mistake } = step
+      message = (
+        <PageContent emoji="🤔" title="Not quite right">
+          <blockquote>“{mistake.evidence[0].passages[0].quotation}”</blockquote>
+          <h2>{exercise.answers[mistake.id].hint}</h2>
+          {actions('Try again', review)}
+        </PageContent>
+      )
+    } else {
       const advance = () =>
         setStep(index + 1 < exercises.length ? { index: index + 1, phase: 'intro' } : 'takeaways')
       message = (
         <PageContent emoji="🎉" title={exercise.successTitle}>
-          <p>{exercise.explanation}</p>
           <p>{exercise.lesson}</p>
+          {Object.entries(exercise.answers).map(([id, { accept, feedback }]) => (
+            <p key={id}>
+              <strong>{accept ? '✓ Accepted' : '× Discarded'}</strong> — {feedback}
+            </p>
+          ))}
           {actions('Continue', advance)}
-        </PageContent>
-      )
-    } else {
-      message = (
-        <PageContent emoji="🤔" title="Not quite right">
-          <p>{exercise.instruction}</p>
-          <p className="text-accent-foreground font-medium">{exercise.hint}</p>
-          {actions('Try again', review)}
         </PageContent>
       )
     }

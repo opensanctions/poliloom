@@ -13,12 +13,11 @@ export interface Exercise {
   emoji: string
   title: string
   intro: string
+  question: string
   instruction: string
   politician: ReviewData
-  answers: Record<string, boolean>
-  hint: string
+  answers: Record<string, { accept: boolean; hint: string; feedback: string }>
   successTitle: string
-  explanation: string
   lesson: string
 }
 
@@ -137,9 +136,9 @@ export const exercises: Exercise[] = [
   {
     emoji: '🎯',
     title: 'Give it a try',
-    intro: 'Meet Jane Doe, a fictional politician. We’ve found two possible birth dates for her.',
-    instruction:
-      'Each suggestion comes with a quotation taken directly from the source. Which date belongs to Jane? Accept one and discard the other.',
+    intro: 'Jane Doe is a fictional politician. Her profile mentions two birth dates.',
+    question: 'Was Jane born on June 8, 1952 or March 15, 1975?',
+    instruction: 'Read the quotes. Accept one date and discard the other.',
     politician: {
       sources: [profile],
       statements: [],
@@ -161,20 +160,28 @@ export const exercises: Exercise[] = [
         ),
       ],
     },
-    answers: { mary: false, jane: true },
-    hint: 'Hint: Whose name comes just before the 1952 date?',
+    answers: {
+      jane: {
+        accept: true,
+        hint: 'Whose birth does this sentence describe?',
+        feedback: 'Jane was born on March 15, 1975.',
+      },
+      mary: {
+        accept: false,
+        hint: 'Whose name comes just before the date?',
+        feedback: 'June 8, 1952 belongs to her mother, Mary.',
+      },
+    },
     successTitle: 'Well done!',
-    explanation:
-      'Jane was born on March 15, 1975. The 1952 birth date belongs to her mother, Mary.',
-    lesson:
-      'You caught a common AI mistake: finding the right fact but linking it to the wrong person.',
+    lesson: 'AI can find the right date but match it to the wrong person.',
   },
   {
     emoji: '🔍',
     title: 'Look a little closer',
-    intro: 'Now you have two sources and three suggested changes to Jane’s Wikidata entry.',
+    intro: '“She was born in Springfield.”',
+    question: 'Who is “she”?',
     instruction:
-      'Sometimes the quotation tells you enough. If you need more context, choose “View passage” to read the surrounding text. Which changes would you make?',
+      'Review three suggestions about Jane. Choose “View passage” if you need more context.',
     politician: {
       sources: [profile, biography],
       statements: [member, birthplace],
@@ -208,12 +215,24 @@ export const exercises: Exercise[] = [
         edit(birthplace, biography, passage(9, 7, 35, 'She was born in Springfield.')),
       ],
     },
-    answers: { 'edit-member': true, minister: false, 'edit-birthplace': true },
-    hint: 'Hint: Who does “she” refer to in the biography? And does serving on a committee make someone a minister?',
+    answers: {
+      'edit-member': {
+        accept: true,
+        hint: 'What does “since” tell you about Jane’s start date?',
+        feedback: 'Jane joined parliament in January 2020.',
+      },
+      'edit-birthplace': {
+        accept: true,
+        hint: 'Who does the previous sentence name?',
+        feedback: 'Jane’s biography confirms she was born in Springfield.',
+      },
+      minister: {
+        accept: false,
+        hint: 'Does serving on a committee make Jane a minister?',
+        feedback: 'Serving on the Education Committee doesn’t make Jane a minister.',
+      },
+    },
     successTitle: 'Nicely done!',
-    explanation:
-      'Jane’s profile says she joined parliament in January 2020, and her biography confirms she was born in Springfield.',
-    lesson:
-      'You also spotted what the sources don’t say. Serving on the Education Committee doesn’t make Jane the Minister of Education.',
+    lesson: 'In the biography, the sentence before the quote tells you “she” is Jane.',
   },
 ]
