@@ -9,6 +9,7 @@ PoliLoom extracts politician data from web sources, has people review it, and su
 - Follow the nested `AGENTS.md` in the package you change. For cross-package work, follow both.
 - If you uncover a design decision outside the agreed scope, explain it and ask before acting.
 - Prefer migrating existing data to the new model over maintaining parallel representations.
+- READMEs are introductions to the project, not implementation documentation or changelogs. Do not update them unless explicitly requested.
 
 ## Dependencies
 
