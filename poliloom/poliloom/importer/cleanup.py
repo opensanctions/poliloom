@@ -6,7 +6,19 @@ from datetime import datetime
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from ..models import Action, Statement, WikidataEntity, WikidataRelation, WikipediaLink
+from ..models import (
+    Action,
+    Country,
+    Language,
+    Location,
+    Politician,
+    Position,
+    Statement,
+    WikidataEntity,
+    WikidataRelation,
+    WikipediaLink,
+    WikipediaProject,
+)
 from ..proposals import is_applicable
 
 
@@ -46,18 +58,20 @@ def delete_stale_records(session: Session, cutoff: datetime) -> dict[str, int]:
     Import upserts refresh updated_at even for unchanged data. Using the previous
     dump protects live writes made while the latest snapshot was being published.
     """
+
+    def retire(model):
+        return session.execute(delete(model).where(model.updated_at <= cutoff)).rowcount
+
     return {
-        "entities": session.execute(
-            delete(WikidataEntity).where(WikidataEntity.updated_at <= cutoff)
-        ).rowcount,
-        "statements": session.execute(
-            delete(Statement).where(Statement.updated_at <= cutoff)
-        ).rowcount,
-        "relations": session.execute(
-            delete(WikidataRelation).where(WikidataRelation.updated_at <= cutoff)
-        ).rowcount,
-        "Wikipedia links": session.execute(
-            delete(WikipediaLink).where(WikipediaLink.updated_at <= cutoff)
-        ).rowcount,
+        "entities": retire(WikidataEntity),
+        "positions": retire(Position),
+        "locations": retire(Location),
+        "countries": retire(Country),
+        "languages": retire(Language),
+        "Wikipedia projects": retire(WikipediaProject),
+        "politicians": retire(Politician),
+        "statements": retire(Statement),
+        "relations": retire(WikidataRelation),
+        "Wikipedia links": retire(WikipediaLink),
         "pending actions": _retire_stale_actions(session),
     }

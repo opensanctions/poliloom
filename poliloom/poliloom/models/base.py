@@ -66,19 +66,12 @@ class UpsertMixin:
         if conflict_columns is None:
             conflict_columns = [col.name for col in cls.__table__.primary_key.columns]
 
-        # Do not skip identical updates: dump GC relies on the updated_at trigger
-        # to mark unchanged rows as seen.
-        if cls._upsert_update_columns:
-            update_dict = {
-                col: getattr(stmt.excluded, col) for col in cls._upsert_update_columns
-            }
-            stmt = stmt.on_conflict_do_update(
-                index_elements=conflict_columns, set_=update_dict
-            )
-        else:
-            stmt = stmt.on_conflict_do_nothing(index_elements=conflict_columns)
-
-        session.execute(stmt)
+        # Even a QID-only membership must be marked seen on every import.
+        updates = {col: stmt.excluded[col] for col in cls._upsert_update_columns}
+        updates["updated_at"] = func.now()
+        session.execute(
+            stmt.on_conflict_do_update(index_elements=conflict_columns, set_=updates)
+        )
 
 
 class LanguageCodeMixin:

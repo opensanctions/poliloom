@@ -87,7 +87,6 @@ def test_import_positions_by_hierarchy_priority(db_session, monkeypatch):
         "Q204",
         "Q708492",
     }
-    assert Position.preview_outside_hierarchy(db_session)["entities_removed"] == 0
 
 
 class TestWikidataEntityImporter:
@@ -583,7 +582,7 @@ class TestWikidataEntityImporter:
         assert project2.wikidata_entity.labels == {"en": "Simple English Wikipedia"}
 
     def test_insert_wikipedia_projects_batch_with_duplicates_handling(self, db_session):
-        """Test that Wikipedia projects batch uses ON CONFLICT DO NOTHING."""
+        """A reimport refreshes the project without creating a duplicate."""
         wikipedia_projects = [
             {
                 "wikidata_id": "Q328",
@@ -601,7 +600,6 @@ class TestWikidataEntityImporter:
             collection.add_entity(project)
         collection.insert(db_session)
 
-        # Insert again with same wikidata_id - should skip (do nothing)
         updated_projects = [
             {
                 "wikidata_id": "Q328",

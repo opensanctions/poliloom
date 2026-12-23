@@ -4,6 +4,7 @@ import logging
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import datetime
 from functools import partial
 
 from sqlalchemy.orm import Session
@@ -177,15 +178,17 @@ def _process_supporting_entities_chunk(
     }
 
 
-def import_entities(dump_file_path: str, batch_size: int = 1000) -> None:
-    """Classify supporting entities using the previously imported hierarchy."""
+def import_entities(
+    dump_file_path: str, batch_size: int = 1000, *, since: datetime | None = None
+) -> None:
+    """Classify supporting entities using the current dump's hierarchy."""
     with Session(get_engine()) as session:
         rules = {
             model: tuple(
                 PreparedRule(
                     include,
                     frozenset(direct),
-                    WikidataRelation.query_descendants(session, roots),
+                    WikidataRelation.query_descendants(session, roots, since=since),
                 )
                 for include, roots, direct in model.hierarchy_rules()
             )

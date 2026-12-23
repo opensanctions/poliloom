@@ -24,14 +24,10 @@ from poliloom.importer.politician import import_politicians
 from poliloom.logging import setup_logging
 from poliloom.models import (
     Action,
-    Country,
     DownloadAlreadyCompleteError,
     DownloadInProgressError,
     EntitySource,
-    Language,
-    Location,
     Passage,
-    Position,
     Source,
     WikidataDump,
     WikidataEntity,
@@ -267,14 +263,30 @@ def _track_dump_import(file, stage):
     with Session(get_engine()) as session, session.begin():
         dump = ensure_latest_dump(session, stages[index - 1], allow_none=True)
         dump_id = dump.id if dump is not None else None
-        if dump is not None and getattr(dump, stage):
-            click.echo("⚠️  Reimporting this stage. Subsequent stages must be rerun.")
-            for dependent in stages[index:]:
-                setattr(dump, dependent, None)
+        since = None
+        if dump is not None:
+            if getattr(dump, stage):
+                click.echo(
+                    "⚠️  Reimporting this stage. Subsequent stages must be rerun."
+                )
+                for dependent in stages[index:]:
+                    setattr(dump, dependent, None)
+
+            # Use PostgreSQL's clock, like the worker upserts. A retry gets a
+            # new boundary so partial writes cannot qualify the next pass.
+            if stage == "imported_hierarchy_at":
+                dump.hierarchy_started_at = func.now()
+            elif stage == "imported_entities_at":
+                since = dump.hierarchy_started_at
+                dump.entities_started_at = func.now()
+            else:
+                since = dump.entities_started_at
+            if stage != "imported_hierarchy_at" and since is None:
+                raise click.ClickException("Rerun import-hierarchy after upgrading.")
 
     # Commit the reset before workers start writing in their own transactions.
     click.echo(f"⏳ Importing from dump file: {file}")
-    yield
+    yield since
 
     if dump_id is not None:
         with Session(get_engine()) as session, session.begin():
@@ -341,8 +353,8 @@ def dump_import_entities(file, batch_size):
         click.echo("This may take a while for the full dump...")
         click.echo("Press Ctrl+C to interrupt...")
 
-        with _track_dump_import(file, "imported_entities_at"):
-            import_entities(file, batch_size=batch_size)
+        with _track_dump_import(file, "imported_entities_at") as since:
+            import_entities(file, batch_size=batch_size, since=since)
 
         click.echo("✅ Successfully imported supporting entities from dump")
 
@@ -387,8 +399,8 @@ def dump_import_politicians(file, batch_size):
         click.echo("This may take a while for the full dump...")
         click.echo("Press Ctrl+C to interrupt...")
 
-        with _track_dump_import(file, "imported_politicians_at"):
-            import_politicians(file, batch_size=batch_size)
+        with _track_dump_import(file, "imported_politicians_at") as since:
+            import_politicians(file, batch_size=batch_size, since=since)
 
         click.echo("✅ Successfully imported politicians from dump")
 
@@ -413,12 +425,17 @@ def dump_import_politicians(file, batch_size):
 def garbage_collect():
     """Delete stale PostgreSQL records using two-dump validation.
 
-    Retire pending proposals that no longer apply to the remaining statements.
+    Retire stale classifications and pending proposals that no longer apply.
     Run index-rebuild separately to refresh search.
     """
     try:
         with Session(get_engine()) as session, session.begin():
             latest = ensure_latest_dump(session, "imported_politicians_at")
+            # Earlier versions did not refresh unchanged classifications.
+            if latest.entities_started_at is None:
+                raise click.ClickException(
+                    "Complete a new dump import after upgrading."
+                )
             cutoff = session.scalar(
                 select(func.max(WikidataDump.last_modified)).where(
                     WikidataDump.last_modified < latest.last_modified,
@@ -440,108 +457,6 @@ def garbage_collect():
     for name, count in counts.items():
         click.echo(f"  • Deleted {count} {name}")
     click.echo("✅ Garbage collection completed")
-
-
-# Entity classes to clean, in order
-_ENTITY_CLASSES = [Position, Location, Country, Language]
-
-
-@main.command("clean-entities")
-@click.option(
-    "--dry-run",
-    is_flag=True,
-    help="Preview what would be deleted without making changes",
-)
-def clean_entities(dry_run):
-    """Clean PostgreSQL entities outside the current hierarchy definition.
-
-    Run index-rebuild separately to refresh search.
-
-    This command removes positions, locations, countries, and languages that don't
-    match the hierarchy rules used during import. Position rules are evaluated
-    in order: strong exclusion, strong inclusion, weak exclusion, weak inclusion.
-
-    Steps performed:
-    1. Identify entities outside current hierarchy
-    2. Hard-delete statements referencing removed entities (P39, P19, P27)
-    3. Hard-delete entity records from specialized tables
-    4. Hard-delete wikidata_entities only referenced by removed entities
-    """
-    if dry_run:
-        click.echo("🔍 DRY RUN MODE - No changes will be made")
-    else:
-        click.echo(
-            "⚠️  This will hard-delete statements and entity records outside the current hierarchy"
-        )
-        if not click.confirm("Do you want to continue?"):
-            click.echo("Aborted.")
-            return
-
-    with Session(get_engine()) as session:
-        try:
-            # Process each entity type
-            any_removed = False
-            for entity_cls in _ENTITY_CLASSES:
-                name = entity_cls.__tablename__
-                click.echo(f"⏳ Identifying {name} outside hierarchy...")
-
-                if dry_run:
-                    stats = entity_cls.preview_outside_hierarchy(session)
-                else:
-                    stats = entity_cls.cleanup_outside_hierarchy(session)
-
-                total = stats["total_entities"]
-                removed = stats["entities_removed"]
-                statements = stats["statements_deleted"]
-                pct = (removed / total * 100) if total else 0
-
-                click.echo(f"  • Found {removed}/{total} {name} to remove ({pct:.1f}%)")
-
-                if removed > 0:
-                    any_removed = True
-                    if dry_run:
-                        if statements:
-                            statements_total = stats["statements_total"]
-                            pct_statements = (
-                                (statements / statements_total * 100)
-                                if statements_total
-                                else 0
-                            )
-                            click.echo(
-                                f"  • [DRY RUN] Would delete {statements}/{statements_total} statements ({pct_statements:.1f}%)"
-                            )
-                        click.echo(
-                            f"  • [DRY RUN] Would hard-delete {removed} {name} records"
-                        )
-                    else:
-                        if statements:
-                            click.echo(f"    → Deleted {statements} statements")
-                        click.echo(f"    → Hard-deleted {removed} {name} records")
-
-            # Clean orphaned wikidata_entities
-            if any_removed:
-                click.echo("⏳ Cleaning orphaned wikidata_entities...")
-                if dry_run:
-                    click.echo("  • [DRY RUN] Would clean orphaned wikidata_entities")
-                else:
-                    orphans_deleted = WikidataEntity.cleanup_orphaned(session)
-                    click.echo(f"  • Hard-deleted {orphans_deleted} orphaned entities")
-
-            if not dry_run:
-                session.commit()
-                click.echo("\n✅ Clean-up completed successfully")
-                if any_removed:
-                    click.echo(
-                        "\n⚠️ Run 'poliloom import-hierarchy' to rebuild the hierarchy, "
-                        "then 'poliloom index-rebuild' to refresh search."
-                    )
-            else:
-                click.echo("\n✅ Dry run completed - no changes made")
-
-        except SQLAlchemyError as e:
-            session.rollback()
-            click.echo(f"\n❌ Error during cleanup: {e}")
-            raise SystemExit(1)
 
 
 @main.command("clean-actions")

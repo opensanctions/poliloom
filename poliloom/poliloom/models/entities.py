@@ -29,7 +29,7 @@ class Country(
     # UpsertMixin configuration
     _upsert_update_columns: ClassVar[list[str]] = ["iso_code"]
 
-    # Hierarchy configuration for import filtering and cleanup
+    # Hierarchy configuration for import filtering
     _hierarchy: ClassVar[dict[HierarchyRule, list[str]]] = {
         HierarchyRule.WEAK_INCLUDE: [
             "Q6256",  # country
@@ -40,9 +40,6 @@ class Country(
             "Q1048835",  # political territorial entity
         ]
     }
-
-    # Cleanup configuration: property ID whose statements are deleted when cleaning hierarchy
-    _cleanup_property_type = "P27"
 
     iso_code = Column(String, index=True)  # ISO 3166-1 alpha-2 code
 
@@ -92,13 +89,10 @@ class Language(
         "wikimedia_code",
     ]
 
-    # Hierarchy configuration for import filtering and cleanup
+    # Hierarchy configuration for import filtering
     _hierarchy: ClassVar[dict[HierarchyRule, list[str]]] = {
         HierarchyRule.WEAK_INCLUDE: ["Q34770"],  # language
     }
-
-    # Cleanup configuration: no properties reference languages
-    _cleanup_property_type = None
 
     @classmethod
     def should_import(
@@ -236,16 +230,13 @@ class Location(
 
     _search_indexed = True
 
-    # Hierarchy configuration for import filtering and cleanup
+    # Hierarchy configuration for import filtering
     _hierarchy: ClassVar[dict[HierarchyRule, list[str]]] = {
         HierarchyRule.WEAK_INCLUDE: [
             "Q486972",  # human settlement
             "Q56061",  # administrative territorial entity
         ]
     }
-
-    # Cleanup configuration: property ID whose statements are deleted when cleaning hierarchy
-    _cleanup_property_type = "P19"
 
     @classmethod
     def should_import(
@@ -277,7 +268,7 @@ class Position(
 
     _search_indexed = True
 
-    # Hierarchy configuration for import filtering and cleanup
+    # Hierarchy configuration for import filtering
     _hierarchy: ClassVar[dict[HierarchyRule, list[str]]] = {
         HierarchyRule.STRONG_EXCLUDE: [
             "Q114962596",  # historical position
@@ -305,9 +296,6 @@ class Position(
         ],
         HierarchyRule.WEAK_INCLUDE: ["Q4164871"],  # position
     }
-
-    # Cleanup configuration: property ID whose statements are deleted when cleaning hierarchy
-    _cleanup_property_type = "P39"
 
     @classmethod
     def should_import(

@@ -128,10 +128,20 @@ uv run poliloom import-entities --file ./dump.json
 uv run poliloom import-politicians --file ./dump.json
 ```
 
-After a successful import, `garbage-collect` removes Wikipedia sitelinks last
-refreshed at or before the previous completed dump's publication time. Removing
-a sitelink stops future enrichment from that link without deleting past sources
-or reviews.
+Each tracked pass uses only relationships or classifications refreshed by the
+preceding pass. For example, a former position cannot qualify a politician just
+because the position row is still awaiting garbage collection.
+
+After a successful import, `garbage-collect` removes cache rows and classifications
+last refreshed at or before the previous completed dump's publication time. It
+skips the first import and refuses incomplete imports. After upgrading to
+classification tracking, complete all three passes before running GC.
+
+Losing one classification preserves the Wikidata item, its other roles and review
+history. A later import can restore the role. Statements and Wikipedia sitelinks
+expire independently; removing a sitelink stops future enrichment from that link
+without deleting past sources or reviews. Run `index-rebuild` after GC to update
+search.
 
 It also checks pending proposals against the remaining statements. It retires
 duplicate creations, edits whose target fact changed or disappeared, and

@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Iterator
+from datetime import datetime
 from functools import partial
 from itertools import batched
 
@@ -177,41 +178,18 @@ def _process_politicians_chunk(
                         action_api_statement_to_rest(claim)
                     )
 
-            # Extract positions held - only include positions that exist in our database
-            position_claims = entity.get_truthy_claims(PropertyType.POSITION.value)
-
-            for claim in position_claims:
-                if "mainsnak" in claim and "datavalue" in claim["mainsnak"]:
-                    position_id = claim["mainsnak"]["datavalue"]["value"]["id"]
-
-                    # Only include positions that are in our database
-                    if position_qids and position_id not in position_qids:
-                        continue
-
-                    politician_data["statements"].append(
-                        action_api_statement_to_rest(claim)
-                    )
-
-            # Extract citizenships - only include countries that exist in our database
-            citizenship_claims = entity.get_truthy_claims(
-                PropertyType.CITIZENSHIP.value
-            )
-            for claim in citizenship_claims:
-                if "mainsnak" in claim and "datavalue" in claim["mainsnak"]:
-                    citizenship_id = claim["mainsnak"]["datavalue"]["value"]["id"]
-                    # Only include countries that are in our database
-                    if country_qids and citizenship_id in country_qids:
-                        politician_data["statements"].append(
-                            action_api_statement_to_rest(claim)
-                        )
-
-            # Extract birthplaces - include all locations that exist in our database
-            birthplace_claims = entity.get_truthy_claims(PropertyType.BIRTHPLACE.value)
-            for claim in birthplace_claims:
-                if "mainsnak" in claim and "datavalue" in claim["mainsnak"]:
-                    birthplace_id = claim["mainsnak"]["datavalue"]["value"]["id"]
-                    # Only include locations that are in our database
-                    if location_qids and birthplace_id in location_qids:
+            # A cached value is relevant only if its role qualified this pass.
+            for prop, members in (
+                (PropertyType.POSITION, position_qids),
+                (PropertyType.CITIZENSHIP, country_qids),
+                (PropertyType.BIRTHPLACE, location_qids),
+            ):
+                for claim in entity.get_truthy_claims(prop.value):
+                    snak = claim.get("mainsnak", {})
+                    if (
+                        "datavalue" in snak
+                        and snak["datavalue"]["value"]["id"] in members
+                    ):
                         politician_data["statements"].append(
                             action_api_statement_to_rest(claim)
                         )
@@ -255,25 +233,20 @@ def _process_politicians_chunk(
 
 
 def import_politicians(
-    dump_file_path: str,
-    batch_size: int = 1000,
+    dump_file_path: str, batch_size: int = 1000, *, since: datetime | None = None
 ) -> None:
-    """
-    Import politicians from the Wikidata dump using parallel processing.
+    """Use only supporting memberships renewed by the preceding import pass."""
 
-    Args:
-        dump_file_path: Path to the Wikidata JSON dump file
-        batch_size: Number of entities to process in each database batch
-    """
-    # Load existing entity QIDs from database for filtering
+    def current(model, *columns):
+        query = select(model.wikidata_id, *columns)
+        return query.where(model.updated_at >= since) if since is not None else query
+
     with Session(get_engine()) as session:
-        position_qids = frozenset(session.scalars(select(Position.wikidata_id)))
-        location_qids = frozenset(session.scalars(select(Location.wikidata_id)))
-        country_qids = frozenset(session.scalars(select(Country.wikidata_id)))
-
-        # Load wikipedia projects to map URLs to project IDs
+        position_qids = frozenset(session.scalars(current(Position)))
+        location_qids = frozenset(session.scalars(current(Location)))
+        country_qids = frozenset(session.scalars(current(Country)))
         wikipedia_project_rows = session.execute(
-            select(WikipediaProject.wikidata_id, WikipediaProject.official_website)
+            current(WikipediaProject, WikipediaProject.official_website)
         )
 
         # Create mapping from URL prefix to wikidata_id

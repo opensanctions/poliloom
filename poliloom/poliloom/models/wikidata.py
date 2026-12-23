@@ -10,11 +10,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     String,
-    and_,
     cast,
-    delete,
-    except_,
-    false,
     func,
     literal,
     select,
@@ -27,19 +23,15 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB, JSONPATH, UUID, aggregate_order_by
 from sqlalchemy.orm import Session, declared_attr, relationship
-from sqlalchemy.sql import ColumnElement
-from sqlalchemy.sql.selectable import CTE
 
 from poliloom import search
 
-from .action import Action
 from .base import (
     Base,
     RelationType,
     TimestampMixin,
     UpsertMixin,
 )
-from .statement import Statement
 
 
 class HierarchyRule(Enum):
@@ -95,137 +87,15 @@ class WikidataEntityMixin:
 
     # Default hierarchy configuration - override in subclasses
     _hierarchy: ClassVar[dict[HierarchyRule, list[str]]] = {}
-    _cleanup_property_type = None
 
     @classmethod
     def hierarchy_rules(cls):
-        """Yield the same priority order and root matches for import and cleanup."""
+        """Yield rules in priority order, including roots that match directly."""
         for rule in HierarchyRule:
             if roots := cls._hierarchy.get(rule):
                 # Weak inclusion names categories (e.g. position), not items to import.
                 direct = [] if rule is HierarchyRule.WEAK_INCLUDE else roots
                 yield rule.includes, roots, direct
-
-    @classmethod
-    def _outside_hierarchy(cls):
-        # Apply the lowest priority first so higher rules can add or remove
-        # entire sets of QIDs without scanning each closure for every entity.
-        included = select(WikidataEntity.wikidata_id.label("qid")).where(false())
-        for include, roots, direct in reversed(list(cls.hierarchy_rules())):
-            descendants = WikidataRelation.descendants_cte(roots)
-            matches = select(WikidataRelation.child_entity_id.label("qid")).where(
-                WikidataRelation.parent_entity_id == descendants.c.wikidata_id,
-                WikidataRelation.relation_type.in_(
-                    (RelationType.INSTANCE_OF, RelationType.SUBCLASS_OF)
-                ),
-            )
-            if direct:
-                matches = union_all(
-                    matches,
-                    select(WikidataEntity.wikidata_id).where(
-                        WikidataEntity.wikidata_id.in_(direct)
-                    ),
-                )
-            included = (
-                union_all(included, matches) if include else except_(included, matches)
-            )
-
-        eligible = included.subquery()
-        return ~select(1).where(eligible.c.qid == cls.wikidata_id).exists()
-
-    @classmethod
-    def _statements_referencing_outside_hierarchy(cls, outside: ColumnElement[bool]):
-        return and_(
-            Statement.property_id == cls._cleanup_property_type,
-            Statement.entity_id.in_(select(cls.wikidata_id).where(outside)),
-        )
-
-    @classmethod
-    def preview_outside_hierarchy(
-        cls,
-        session: Session,
-    ) -> dict[str, int]:
-        """Preview what cleanup_outside_hierarchy would do without making changes.
-
-        Returns:
-            Dict with preview statistics:
-            - 'entities_removed': Number of entity records that would be deleted
-            - 'statements_deleted': Number of statements that would be deleted
-            - 'statements_total': Total statements of this property type
-            - 'total_entities': Total entities before cleanup
-        """
-        stats = {
-            "entities_removed": 0,
-            "statements_deleted": 0,
-            "statements_total": 0,
-            "total_entities": session.scalar(select(func.count()).select_from(cls)),
-        }
-
-        if not cls._hierarchy:
-            return stats
-
-        outside = cls._outside_hierarchy()
-        stats["entities_removed"] = session.scalar(
-            select(func.count()).select_from(cls).where(outside)
-        )
-
-        if cls._cleanup_property_type and stats["entities_removed"]:
-            stats["statements_deleted"] = session.scalar(
-                select(func.count())
-                .select_from(Statement)
-                .where(cls._statements_referencing_outside_hierarchy(outside))
-            )
-            stats["statements_total"] = session.scalar(
-                select(func.count())
-                .select_from(Statement)
-                .where(Statement.property_id == cls._cleanup_property_type)
-            )
-
-        return stats
-
-    @classmethod
-    def cleanup_outside_hierarchy(
-        cls,
-        session: Session,
-    ) -> dict[str, int]:
-        """Remove entities outside the configured hierarchy.
-
-        Retires pending proposals targeting removed statements. Decided
-        proposals retain their Wikidata target and result IDs.
-
-        Returns:
-            Dict with cleanup statistics:
-            - 'entities_removed': Number of entity records deleted
-            - 'statements_deleted': Number of statements deleted
-            - 'total_entities': Total entities before cleanup
-        """
-        stats = {
-            "entities_removed": 0,
-            "statements_deleted": 0,
-            "total_entities": session.scalar(select(func.count()).select_from(cls)),
-        }
-
-        if not cls._hierarchy:
-            return stats
-
-        outside = cls._outside_hierarchy()
-        if cls._cleanup_property_type:
-            doomed_statements = cls._statements_referencing_outside_hierarchy(outside)
-            session.execute(
-                delete(Action).where(
-                    Action.is_accepted.is_(None),
-                    Action.target_wikidata_statement_id.in_(
-                        select(Statement.wikidata_statement_id).where(doomed_statements)
-                    ),
-                )
-            )
-            stats["statements_deleted"] = session.execute(
-                delete(Statement).where(doomed_statements)
-            ).rowcount
-
-        stats["entities_removed"] = session.execute(delete(cls).where(outside)).rowcount
-
-        return stats
 
 
 class WikidataEntity(Base, TimestampMixin, UpsertMixin):
@@ -287,63 +157,6 @@ class WikidataEntity(Base, TimestampMixin, UpsertMixin):
         back_populates="subjects",
         passive_deletes=True,
     )
-
-    @classmethod
-    def cleanup_orphaned(cls, session: Session) -> int:
-        """Keep classifications, subject data, referenced values and their parents.
-
-        Unlike dump GC, manual cleanup must not erase a subject's history
-        just because its last classification disappeared.
-        """
-        session.execute(
-            text("""
-            CREATE TEMP TABLE entities_to_keep AS
-            SELECT wikidata_id FROM politicians
-            UNION SELECT wikidata_id FROM locations
-            UNION SELECT wikidata_id FROM positions
-            UNION SELECT wikidata_id FROM countries
-            UNION SELECT wikidata_id FROM languages
-            UNION SELECT wikidata_id FROM wikipedia_projects
-            UNION SELECT language_id FROM source_languages
-            UNION SELECT subject_id FROM statements
-            UNION SELECT entity_id FROM statements WHERE entity_id IS NOT NULL
-            UNION SELECT subject_id FROM actions
-            UNION SELECT entity_id FROM actions WHERE entity_id IS NOT NULL
-            UNION SELECT subject_id FROM passages
-            UNION SELECT subject_id FROM wikipedia_links
-            UNION SELECT subject_id FROM entity_sources
-        """)
-        )
-        session.execute(
-            text("""
-            INSERT INTO entities_to_keep
-            SELECT DISTINCT parent_entity_id FROM wikidata_relations
-            WHERE child_entity_id IN (SELECT wikidata_id FROM entities_to_keep)
-        """)
-        )
-
-        # Create index for efficient lookup
-        session.execute(
-            text(
-                "CREATE INDEX idx_temp_entities_to_keep ON entities_to_keep(wikidata_id)"
-            )
-        )
-
-        # Delete entities not in keep list
-        result = session.execute(
-            text("""
-            DELETE FROM wikidata_entities
-            WHERE NOT EXISTS (
-                SELECT 1 FROM entities_to_keep
-                WHERE entities_to_keep.wikidata_id = wikidata_entities.wikidata_id
-            )
-        """)
-        )
-
-        # Clean up temp table
-        session.execute(text("DROP TABLE entities_to_keep"))
-
-        return result.rowcount
 
     @classmethod
     def search_index_query(cls):
@@ -438,36 +251,30 @@ class WikidataRelation(Base, TimestampMixin, UpsertMixin):
     )
 
     @classmethod
-    def descendants_cte(
-        cls,
-        root_ids: list[str],
-        relation_type: RelationType = RelationType.SUBCLASS_OF,
-    ) -> CTE:
-        """Follow one relation type from existing roots, including the roots."""
-        descendants = (
-            select(WikidataEntity.wikidata_id)
-            .where(WikidataEntity.wikidata_id.in_(root_ids))
-            .cte(recursive=True)
-        )
-        # UNION deduplicates paths and terminates traversal even in cycles.
-        return descendants.union(
-            select(cls.child_entity_id).where(
-                cls.parent_entity_id == descendants.c.wikidata_id,
-                cls.relation_type == relation_type,
-            )
-        )
-
-    @classmethod
     def query_descendants(
         cls,
         session: Session,
         root_ids: list[str] | None,
         relation_type: RelationType = RelationType.SUBCLASS_OF,
+        *,
+        since: datetime | None = None,
     ) -> frozenset[str]:
-        """Load a closure without applying any classification policy."""
+        """Follow refreshed edges from existing roots, including the roots."""
         if not root_ids:
             return frozenset()
-        descendants = cls.descendants_cte(root_ids, relation_type)
+        descendants = (
+            select(WikidataEntity.wikidata_id)
+            .where(WikidataEntity.wikidata_id.in_(root_ids))
+            .cte(recursive=True)
+        )
+        children = select(cls.child_entity_id).where(
+            cls.parent_entity_id == descendants.c.wikidata_id,
+            cls.relation_type == relation_type,
+        )
+        if since is not None:
+            children = children.where(cls.updated_at >= since)
+        # UNION deduplicates paths and terminates traversal even in cycles.
+        descendants = descendants.union(children)
         return frozenset(session.scalars(select(descendants.c.wikidata_id)))
 
 
@@ -507,6 +314,9 @@ class WikidataDump(Base, TimestampMixin):
     extracted_at = Column(
         DateTime(timezone=True), nullable=True
     )  # When extraction completed
+    # The next pass reads only rows refreshed since its prerequisite began.
+    hierarchy_started_at = Column(DateTime(timezone=True))
+    entities_started_at = Column(DateTime(timezone=True))
     imported_hierarchy_at = Column(
         DateTime(timezone=True), nullable=True
     )  # When hierarchy import completed

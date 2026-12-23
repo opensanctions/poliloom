@@ -11,13 +11,18 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from poliloom import USER_AGENT, cli
+from poliloom.importer import entity, hierarchy, politician
 from poliloom.importer.cleanup import delete_stale_records
 from poliloom.models import (
     Action,
+    Country,
     DownloadAlreadyCompleteError,
     DownloadInProgressError,
+    Language,
+    Location,
     Passage,
     Politician,
+    Position,
     RelationType,
     Source,
     Statement,
@@ -25,11 +30,14 @@ from poliloom.models import (
     WikidataEntity,
     WikidataRelation,
     WikipediaLink,
+    WikipediaProject,
 )
 from poliloom.proposals import statement_fact
 from poliloom.wikidata.date import WikidataDate
+from poliloom.wikidata.entity_processor import WikidataEntityProcessor
 
 from .conftest import create_with_entity, make_passage, make_terms
+from .test_politician_importer import _item_claim, _time_claim
 
 
 def _snak(prop, content):
@@ -310,7 +318,43 @@ class TestCleanupFunctionality:
         for model in (WikidataEntity, Statement, WikidataRelation):
             assert min(db_session.scalars(select(model.updated_at))) > cutoff
 
-    def test_stale_politician_loses_reviews_and_shared_passage_not_source(
+    @pytest.mark.parametrize(
+        "model,fields",
+        [
+            (Position, {}),
+            (Location, {}),
+            (Country, {"iso_code": "NL"}),
+            (Language, {"iso_639_1": "nl"}),
+            (WikipediaProject, {"official_website": "https://nl.wikipedia.org"}),
+            (Politician, {}),
+        ],
+    )
+    def test_membership_refresh_retirement_and_return(self, db_session, model, fields):
+        cutoff = datetime.now(UTC) - timedelta(days=2)
+        renewed = {"wikidata_id": "Q1", **fields}
+        stale = {"wikidata_id": "Q2", **fields}
+        db_session.add_all(WikidataEntity(wikidata_id=q) for q in ("Q1", "Q2", "Q3"))
+        db_session.flush()
+        db_session.add_all(
+            [
+                model(**renewed, updated_at=cutoff),
+                model(**stale, updated_at=cutoff),
+                model(
+                    wikidata_id="Q3", **fields, updated_at=cutoff + timedelta(days=1)
+                ),
+            ]
+        )
+        db_session.flush()
+
+        model.upsert_batch(db_session, [renewed])
+        delete_stale_records(db_session, cutoff)
+        assert set(db_session.scalars(select(model.wikidata_id))) == {"Q1", "Q3"}
+        assert db_session.get(WikidataEntity, "Q2") is not None
+
+        model.upsert_batch(db_session, [stale])
+        assert db_session.get(model, "Q2") is not None
+
+    def test_stale_entity_loses_reviews_and_shared_passage_not_source(
         self, db_session: Session, sample_source
     ):
         cutoff = datetime.now(UTC) - timedelta(days=1)
@@ -441,6 +485,8 @@ def _completed_dump(timestamp):
         created_at=timestamp,
         downloaded_at=timestamp,
         extracted_at=timestamp,
+        hierarchy_started_at=timestamp,
+        entities_started_at=timestamp,
         imported_hierarchy_at=timestamp,
         imported_entities_at=timestamp,
         imported_politicians_at=timestamp,
@@ -451,7 +497,8 @@ class TestIntegrationWorkflow:
     """Test full import workflow integration."""
 
     @pytest.mark.parametrize(
-        "missing_stage", ["imported_hierarchy_at", "imported_politicians_at"]
+        "missing_stage",
+        ["imported_hierarchy_at", "imported_entities_at", "imported_politicians_at"],
     )
     def test_incomplete_latest_import_blocks_cleanup(
         self, db_session, monkeypatch, missing_stage
@@ -502,6 +549,97 @@ class TestIntegrationWorkflow:
         assert (
             result.exit_code == 1 and "Politician import not completed" in result.output
         )
+
+    def test_classification_follows_current_dump_not_retained_data(
+        self, db_session, monkeypatch, tmp_path
+    ):
+        previous = datetime.now(UTC) - timedelta(days=7)
+        latest = _completed_dump(previous + timedelta(days=5))
+        # An import from before membership refresh was introduced is not safe for GC.
+        latest.hierarchy_started_at = latest.entities_started_at = None
+        db_session.add_all([_completed_dump(previous), latest])
+        db_session.add_all(
+            WikidataEntity(wikidata_id=q)
+            for q in ("Q4164871", "Q10", "Q11", "Q20", "Q21", "Q22")
+        )
+        db_session.flush()
+        db_session.add_all(
+            [
+                # This relationship is recent enough to survive GC but no longer true.
+                WikidataRelation(
+                    parent_entity_id="Q4164871",
+                    child_entity_id="Q10",
+                    statement_id="Q10$old",
+                    updated_at=previous + timedelta(days=1),
+                ),
+                Position(wikidata_id="Q11", updated_at=previous),
+                *(
+                    Politician(wikidata_id=q, updated_at=previous)
+                    for q in ("Q20", "Q21", "Q22")
+                ),
+            ]
+        )
+        db_session.flush()
+        # A score change does not renew membership. The recent statement survives.
+        _add_statement(db_session, "Q20", "Q20$birth")
+        db_session.flush()
+        assert db_session.get_one(Politician, "Q20").completeness_score == 3
+
+        def item(qid, **claims):
+            return WikidataEntityProcessor(
+                {
+                    "id": qid,
+                    "labels": {"en": {"value": qid}},
+                    "claims": {
+                        prop: [
+                            _item_claim(prop, f"{qid}${prop}", value)
+                            if isinstance(value, str)
+                            else value
+                        ]
+                        for prop, value in claims.items()
+                    },
+                }
+            )
+
+        items = [
+            item("Q10"),
+            item("Q11", P31="Q10", P279="Q486972"),  # now only a location
+            item("Q20", P31="Q5", P39="Q11"),
+            item(
+                "Q21",
+                P31="Q5",
+                P106="Q82955",
+                P570=_time_claim("P570", "Q21$death", "+1990-01-01T00:00:00Z"),
+            ),
+            # Still a politician by occupation. Only the birthplace is relevant.
+            item("Q22", P31="Q5", P106="Q82955", P39="Q11", P19="Q11"),
+        ]
+        for module in (hierarchy, entity, politician):
+            monkeypatch.setattr(module, "get_engine", db_session.connection)
+            monkeypatch.setattr(module, "worker_engine", db_session.connection)
+            monkeypatch.setattr(
+                module, "parallel_scan", lambda _, process: [process(iter(items))]
+            )
+        monkeypatch.setattr(cli, "get_engine", db_session.connection)
+        runner = CliRunner()
+        dump = tmp_path / "dump.json"
+        dump.touch()
+        result = runner.invoke(cli.main, ["garbage-collect"])
+        assert result.exit_code == 1 and "after upgrading" in result.output
+        for stage in ("import-hierarchy", "import-entities", "import-politicians"):
+            result = runner.invoke(cli.main, [stage, "--file", str(dump)])
+            assert result.exit_code == 0, result.output
+
+        result = runner.invoke(cli.main, ["garbage-collect"])
+        assert result.exit_code == 0, result.output
+        assert db_session.scalars(select(Politician.wikidata_id)).all() == ["Q22"]
+        assert db_session.scalar(select(Position.wikidata_id)) is None
+        assert db_session.scalar(select(Location.wikidata_id)) == "Q11"
+        assert set(db_session.scalars(select(Statement.wikidata_statement_id))) == {
+            "Q20$birth",
+            "Q22$P19",
+        }
+        assert db_session.get(WikidataRelation, "Q10$old") is not None
 
     def test_full_import_cleanup_workflow(self, db_session: Session, monkeypatch):
         """Use the previous completed publication, including on repeated runs."""

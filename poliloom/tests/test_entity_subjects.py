@@ -114,36 +114,3 @@ def test_membership_gates_work_not_history(
     assert subject.wikipedia_links == [sample_wikipedia_link]
     assert {a.is_accepted for a in subject.actions} == {None, True}
     assert all(a.passages == [passage] for a in subject.actions)
-
-
-def test_manual_orphan_cleanup_protects_each_independent_reference(
-    db_session,
-    sample_source,
-    sample_wikipedia_project,
-):
-    db = db_session
-    db.add_all(WikidataEntity(wikidata_id=f"Q{i}") for i in range(1, 8))
-    db.flush()
-    db.add_all(
-        [
-            Statement(
-                subject_id="Q1", document={"id": "Q1$birth", **date_fact("1962")}
-            ),
-            Action(
-                subject_id="Q2",
-                action_key="decided",
-                is_accepted=False,
-                after={"property": {"id": "P39"}, "value": {"content": "Q3"}},
-            ),
-            make_passage(subject_id="Q4", source=sample_source, quotation="Born 1962"),
-            WikipediaLink(
-                subject_id="Q5",
-                wikipedia_project=sample_wikipedia_project,
-                url="https://example.org",
-            ),
-            EntitySource(subject_id="Q6", source_id=sample_source.id),
-        ]
-    )
-    db.flush()
-    assert WikidataEntity.cleanup_orphaned(db) == 1
-    assert db.get(WikidataEntity, "Q7") is None
