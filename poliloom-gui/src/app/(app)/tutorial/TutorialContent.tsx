@@ -59,7 +59,7 @@ export function TutorialContent({ tutorialCompleted }: { tutorialCompleted: bool
   const { claimAndNavigate, redirectTo } = useClaimPolitician()
   const [pending, startTransition] = useTransition()
   const [step, setStep] = useState<Step>('welcome')
-  const [phase, setPhase] = useState<'intro' | 'review' | 'error'>('intro')
+  const [phase, setPhase] = useState<'intro' | 'review' | 'success' | 'error'>('intro')
 
   const onSkip = pending ? undefined : finishTutorial
 
@@ -79,21 +79,6 @@ export function TutorialContent({ tutorialCompleted }: { tutorialCompleted: bool
       }
       await claimAndNavigate()
     })
-  }
-
-  if (typeof step === 'number' && phase === 'review') {
-    return (
-      <ReviewExercise
-        exercise={exercises[step]}
-        onCheck={(correct) => {
-          if (!correct) return setPhase('error')
-          setPhase('intro')
-          setStep(step + 1 < exercises.length ? step + 1 : 'takeaways')
-        }}
-        onBack={() => setPhase('intro')}
-        onSkip={onSkip}
-      />
-    )
   }
 
   if (step === 'welcome') {
@@ -138,6 +123,34 @@ export function TutorialContent({ tutorialCompleted }: { tutorialCompleted: bool
         </Page>
       )
     }
+    if (phase === 'review') {
+      return (
+        <ReviewExercise
+          exercise={exercise}
+          onCheck={(correct) => setPhase(correct ? 'success' : 'error')}
+          onBack={() => setPhase('intro')}
+          onSkip={onSkip}
+        />
+      )
+    }
+    if (phase === 'success') {
+      const advance = () => {
+        setPhase('intro')
+        setStep(step + 1 < exercises.length ? step + 1 : 'takeaways')
+      }
+      return (
+        <Page>
+          <CenteredMessage
+            emoji="🎉"
+            title={exercise.successTitle}
+            actions={<TutorialActions buttonText="Continue" onNext={advance} onSkip={onSkip} />}
+          >
+            <p>{exercise.explanation}</p>
+            <p>{exercise.lesson}</p>
+          </CenteredMessage>
+        </Page>
+      )
+    }
     return (
       <Page>
         <CenteredMessage
@@ -163,10 +176,6 @@ export function TutorialContent({ tutorialCompleted }: { tutorialCompleted: bool
           </Button>
         }
       >
-        <p>
-          Well done! Jane’s biography confirms her birthplace. Serving on the Education Committee
-          doesn’t make her the Minister of Education.
-        </p>
         <p>
           <strong>Accept</strong> a change if you’re confident you’d make it on Wikidata. Accepted
           changes are submitted using your Wikidata account.

@@ -17,6 +17,9 @@ export interface Exercise {
   politician: ReviewData
   answers: Record<string, boolean>
   hint: string
+  successTitle: string
+  explanation: string
+  lesson: string
 }
 
 function source(id: string, url: string): SourceResponse {
@@ -160,11 +163,16 @@ export const exercises: Exercise[] = [
     },
     answers: { mary: false, jane: true },
     hint: 'Hint: Whose name comes just before the 1952 date?',
+    successTitle: 'Well done!',
+    explanation:
+      'Jane was born on March 15, 1975. The 1952 birth date belongs to her mother, Mary.',
+    lesson:
+      'You caught a common AI mistake: finding the right fact but linking it to the wrong person.',
   },
   {
     emoji: '🔍',
     title: 'Look a little closer',
-    intro: 'Well spotted! The 1952 birth date belongs to Jane’s mother, Mary.',
+    intro: 'Now you have two sources and three suggested changes to Jane’s Wikidata entry.',
     instruction:
       'Sometimes the quotation tells you enough. If you need more context, choose “View passage” to read the surrounding text. Which changes would you make?',
     politician: {
@@ -202,5 +210,10 @@ export const exercises: Exercise[] = [
     },
     answers: { 'edit-member': true, minister: false, 'edit-birthplace': true },
     hint: 'Hint: Who does “she” refer to in the biography? And does serving on a committee make someone a minister?',
+    successTitle: 'Nicely done!',
+    explanation:
+      'Jane’s profile says she joined parliament in January 2020, and her biography confirms she was born in Springfield.',
+    lesson:
+      'You also spotted what the sources don’t say. Serving on the Education Committee doesn’t make Jane the Minister of Education.',
   },
 ]

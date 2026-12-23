@@ -42,6 +42,9 @@ describe('Tutorial', () => {
     expect(screen.queryByRole('button', { name: '+ Add source' })).not.toBeInTheDocument()
     expect(screen.getByTitle('Source')).toHaveAttribute('src', '/tutorial/profile.html')
     checkCorrectBirthDates()
+    expect(screen.getByRole('heading', { name: 'Well done!' })).toBeInTheDocument()
+    expect(screen.getByText(/belongs to her mother, Mary/)).toBeInTheDocument()
+    click('Continue')
     expect(screen.getByRole('heading', { name: 'Look a little closer' })).toBeInTheDocument()
 
     click("Let's do it")
@@ -56,6 +59,9 @@ describe('Tutorial', () => {
     click('← Back')
     decide(/Proposed reference/, 'Accept')
     click('Check answers')
+    expect(screen.getByRole('heading', { name: 'Nicely done!' })).toBeInTheDocument()
+    expect(screen.getByText(/Serving on the Education Committee/)).toBeInTheDocument()
+    click('Continue')
     expect(screen.getByRole('heading', { name: 'A few things to remember' })).toBeInTheDocument()
 
     expect(mockFetch).not.toHaveBeenCalled()
@@ -80,7 +86,7 @@ describe('Tutorial', () => {
     click('Try again')
     expect(screen.getByRole('button', { name: 'Check answers' })).toBeDisabled()
     checkCorrectBirthDates()
-    expect(screen.getByRole('heading', { name: 'Look a little closer' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Well done!' })).toBeInTheDocument()
   })
 
   it('returns to the exercise instructions with Go back', () => {
@@ -126,11 +132,13 @@ describe('Tutorial', () => {
     render(<TutorialContent tutorialCompleted={false} />)
     startPractice()
     checkCorrectBirthDates()
+    click('Continue')
     click("Let's do it")
     decide(/Proposed start date January 2020/, 'Accept')
     decide(/Minister of Education/, 'Discard')
     decide(/Proposed reference/, 'Accept')
     click('Check answers')
+    click('Continue')
     click('Check Wikidata access')
     expect(mockFetch).toHaveBeenCalledWith(
       '/api/settings',
