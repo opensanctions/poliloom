@@ -32,36 +32,46 @@ export function StatementSectionView({ section, decisions, onDecision }: Stateme
       <ul role="list" className="divide-y divide-border">
         {items.map((item) => {
           const { statement, proposals } = item
+          const position = property === 'P39' ? statement : null
           const targetId = statement ? `${titleId}-${statement.document.id}` : undefined
+          const contextIds = position ? `${targetId} ${targetId}-dates` : targetId
           return (
             <li
               key={statement?.document.id ?? proposals[0].group_key}
-              aria-labelledby={targetId}
-              className="space-y-4 py-3 first:pt-0 last:pb-0"
+              aria-labelledby={contextIds}
+              className="space-y-2 py-3 first:pt-0 last:pb-0"
             >
               {statement && (
                 <CurrentValue id={targetId}>
                   {valueDisplay(statement.document.value, statement.entity_terms)}
-                  {property === 'P39' && (
-                    <div className="text-sm text-foreground-muted">
+                </CurrentValue>
+              )}
+              {(position || proposals.length > 0) && (
+                <div
+                  className={
+                    statement ? 'space-y-4 border-s border-border ps-3 sm:ps-4' : undefined
+                  }
+                >
+                  {position && (
+                    <div id={`${targetId}-dates`} className="text-sm text-foreground-muted">
                       {positionDates(
-                        statement.document,
+                        position.document,
                         proposals.some((proposal) => proposal.change === 'refine'),
                       )}
                     </div>
                   )}
-                </CurrentValue>
+                  {proposals.map((proposal) => (
+                    <ProposalView
+                      key={proposal.group_key}
+                      proposal={proposal}
+                      item={item}
+                      describedBy={contextIds ? `${titleId} ${contextIds}` : titleId}
+                      decision={decisions[proposal.group_key]}
+                      onDecision={(accepted) => onDecision(proposal.group_key, accepted)}
+                    />
+                  ))}
+                </div>
               )}
-              {proposals.map((proposal) => (
-                <ProposalView
-                  key={proposal.group_key}
-                  proposal={proposal}
-                  item={item}
-                  describedBy={targetId ? `${titleId} ${targetId}` : titleId}
-                  decision={decisions[proposal.group_key]}
-                  onDecision={(accepted) => onDecision(proposal.group_key, accepted)}
-                />
-              ))}
             </li>
           )
         })}

@@ -31,7 +31,7 @@ export function ProposalView({
     <div
       role="group"
       aria-labelledby={headingId}
-      className={`space-y-3 sm:ps-7 ${target ? 'sm:ms-5' : ''}`}
+      className="space-y-3 sm:ps-7"
       onMouseEnter={() => highlight(proposal)}
       onFocus={() => highlight(proposal)}
     >

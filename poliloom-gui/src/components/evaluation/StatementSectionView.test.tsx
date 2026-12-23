@@ -206,6 +206,9 @@ describe('Proposed changes', () => {
     expect(
       screen.getByRole('group', { name: 'Proposed start date January 1, 2020' }),
     ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Accept/ })).toHaveAccessibleDescription(
+      'Positions On Wikidata Q400 Start date 2020 End date December 31, 2024 Proposed start date January 1, 2020',
+    )
   })
 
   it('keeps proposed start and end dates independently reviewable', () => {
