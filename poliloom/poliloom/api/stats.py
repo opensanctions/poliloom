@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
-from sqlalchemy import and_, case, exists, func, literal_column, select
+from sqlalchemy import and_, exists, func, select
 from sqlalchemy.orm import Session
 
 from ..database import get_db_session
@@ -14,7 +14,7 @@ from ..enrichment_queue import (
 )
 from ..models import Action, Politician
 from ..models.source import EntitySource, Source, SourceStatus
-from ..models.statement import Statement, active_citizenship_conditions
+from ..models.statement import Statement
 from ..models.wikidata import WikidataEntity
 from .auth import User, get_current_user
 from .schemas import TermMaps
@@ -28,23 +28,20 @@ class DecisionCountResponse(BaseModel):
     total: int
 
 
+def decision_count(db: Session) -> int:
+    """Count all decided actions (accepted or discarded)."""
+    return db.scalars(
+        select(func.count()).select_from(Action).where(Action.is_accepted.is_not(None))
+    ).one()
+
+
 @router.get("/count", response_model=DecisionCountResponse)
 async def get_decision_count(
     db: Session = Depends(get_db_session),
     current_user: User = Depends(get_current_user),
 ):
-    """
-    Get total number of decided actions (accepted or discarded).
-    """
-    total = (
-        db.execute(
-            select(func.count())
-            .select_from(Action)
-            .where(Action.is_accepted.isnot(None))
-        ).scalar()
-        or 0
-    )
-    return DecisionCountResponse(total=total)
+    """Get the total number of decided actions."""
+    return DecisionCountResponse(total=decision_count(db))
 
 
 class DecisionTimeseriesPoint(BaseModel):
@@ -92,56 +89,36 @@ async def get_stats(
     cooldown_cutoff = get_enrichment_cooldown_cutoff()
 
     # 1. Decisions timeseries - weeks within cooldown period
-    # Generate all weeks in the range, then fill with data
+    today = datetime.now(UTC).date()
+    current_week_start = today - timedelta(days=today.weekday())
     num_weeks = cooldown_days // 7
 
-    # Get the start of the current week (Monday)
-    now = datetime.now(UTC)
-    current_week_start = now - timedelta(days=now.weekday())
-    current_week_start = current_week_start.replace(
-        hour=0, minute=0, second=0, microsecond=0
-    )
-
-    # Generate all week starts
-    all_weeks = [
-        current_week_start - timedelta(weeks=i) for i in range(num_weeks - 1, -1, -1)
-    ]
-
-    # Query actual decision data
-    week_column = func.date_trunc("week", Action.decided_at).label("week")
     timeseries_query = (
         select(
-            week_column,
-            func.sum(case((Action.is_accepted == True, 1), else_=0)).label("accepted"),
-            func.sum(case((Action.is_accepted == False, 1), else_=0)).label(
-                "discarded"
-            ),
+            func.date_trunc("week", Action.decided_at).label("week"),
+            func.count().filter(Action.is_accepted.is_(True)).label("accepted"),
+            func.count().filter(Action.is_accepted.is_(False)).label("discarded"),
         )
         .where(
-            Action.is_accepted.isnot(None),
+            Action.is_accepted.is_not(None),
             Action.decided_at >= cooldown_cutoff,
         )
-        .group_by(literal_column("week"))
-        .order_by(literal_column("week"))
+        .group_by("week")
     )
-
-    timeseries_results = db.execute(timeseries_query).all()
-
-    # Build lookup from query results
-    data_by_week: dict[str, tuple] = {
-        row.week.strftime("%Y-%m-%d"): (int(row.accepted or 0), int(row.discarded or 0))
-        for row in timeseries_results
+    data_by_week = {
+        week.date(): (accepted, discarded)
+        for week, accepted, discarded in db.execute(timeseries_query)
     }
 
-    # Fill in all weeks, using 0 for missing data
-    decisions_timeseries = [
-        DecisionTimeseriesPoint(
-            date=week.strftime("%Y-%m-%d"),
-            accepted=data_by_week.get(week.strftime("%Y-%m-%d"), (0, 0))[0],
-            discarded=data_by_week.get(week.strftime("%Y-%m-%d"), (0, 0))[1],
+    decisions_timeseries = []
+    for i in range(num_weeks - 1, -1, -1):
+        week = current_week_start - timedelta(weeks=i)
+        accepted, discarded = data_by_week.get(week, (0, 0))
+        decisions_timeseries.append(
+            DecisionTimeseriesPoint(
+                date=week.isoformat(), accepted=accepted, discarded=discarded
+            )
         )
-        for week in all_weeks
-    ]
 
     # 2. Country coverage - all politicians grouped by live P27 citizenship
     # statements. Shows total, enriched (within cooldown), and decided counts.
@@ -150,7 +127,7 @@ async def get_stats(
     decided_politicians_cte = (
         select(Action.subject_id)
         .where(
-            Action.is_accepted.isnot(None),
+            Action.is_accepted.is_not(None),
             Action.decided_at >= cooldown_cutoff,
         )
         .distinct()
@@ -168,34 +145,23 @@ async def get_stats(
         )
     )
 
-    # Main query: Start from ALL politicians, LEFT JOIN to citizenship statements
-    # Use conditional counting for enriched and decided
+    politicians = func.count(Politician.wikidata_id.distinct())
     coverage_counts = (
         select(
             Statement.entity_id.label("wikidata_id"),
-            func.count(func.distinct(Politician.wikidata_id)).label("total_count"),
-            func.count(
-                func.distinct(case((enriched_recently, Politician.wikidata_id)))
-            ).label("enriched_count"),
-            func.count(
-                func.distinct(
-                    case(
-                        (
-                            decided_politicians_cte.c.subject_id.isnot(None),
-                            Politician.wikidata_id,
-                        )
-                    )
-                )
-            ).label("decided_count"),
+            politicians.label("total_count"),
+            politicians.filter(enriched_recently).label("enriched_count"),
+            func.count(decided_politicians_cte.c.subject_id.distinct()).label(
+                "decided_count"
+            ),
         )
         .select_from(Politician)
         # LEFT JOIN to live Wikidata P27 citizenship statements
         .outerjoin(
             Statement,
             and_(
-                *active_citizenship_conditions(
-                    Statement, subject_id=Politician.wikidata_id
-                ),
+                Statement.subject_id == Politician.wikidata_id,
+                Statement.property_id == "P27",
             ),
         )
         # LEFT JOIN to decided politicians CTE
@@ -242,9 +208,9 @@ async def get_stats(
                 if row.labels is not None
                 else None
             ),
-            decided_count=int(row.decided_count or 0),
-            enriched_count=int(row.enriched_count or 0),
-            total_count=int(row.total_count or 0),
+            decided_count=row.decided_count,
+            enriched_count=row.enriched_count,
+            total_count=row.total_count,
         )
         for row in country_results
     ]

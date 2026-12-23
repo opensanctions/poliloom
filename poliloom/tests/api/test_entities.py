@@ -1,8 +1,10 @@
 """Tests for the entities API endpoints (languages, countries, entity search)."""
 
+from unittest.mock import patch
+
 import pytest
 
-from poliloom.models import Politician, Statement
+from poliloom.models import Politician, Position, Statement
 
 from ..conftest import create_with_entity, make_terms
 
@@ -244,8 +246,6 @@ class TestEntitySearch:
 
     def test_search_returns_term_maps(self, client, mock_auth, db_session):
         """Results should carry language-keyed term maps, not resolved names."""
-        from poliloom.models import Position
-
         position = create_with_entity(
             Position,
             db_session,
@@ -296,8 +296,6 @@ class TestEntitySearch:
 
     def test_respects_limit(self, client, mock_auth, db_session):
         """Should respect limit parameter."""
-        from poliloom.models import Position
-
         for i in range(5):
             create_with_entity(
                 Position, db_session, f"Q{i}", make_terms(f"Test Position {i}")
@@ -311,3 +309,28 @@ class TestEntitySearch:
 
         results = response.json()
         assert len(results) == 3
+
+
+def test_entity_search_preserves_relevance_and_checks_current_type(
+    client, mock_auth, db_session
+):
+    create_with_entity(Position, db_session, "Q1", make_terms("Mayor"))
+    create_with_entity(Position, db_session, "Q2", make_terms("Governor"))
+    create_with_entity(Politician, db_session, "Q3", make_terms("Former position"))
+    db_session.flush()
+
+    with patch("poliloom.search.get_client") as get_client:
+        search_index = get_client.return_value.index.return_value
+        search_index.search.return_value = {
+            "hits": [{"id": qid} for qid in ["Q2", "Q3", "Q4", "Q1"]]
+        }
+        response = client.get(
+            "/entities/search?type=position&q=mayor&limit=4", headers=mock_auth
+        )
+
+    assert response.status_code == 200
+    assert [result["wikidata_id"] for result in response.json()] == ["Q2", "Q1"]
+    search_index.search.assert_called_once_with(
+        "mayor",
+        {"limit": 4, "attributesToRetrieve": ["id"], "filter": "types = 'Position'"},
+    )

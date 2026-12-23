@@ -207,15 +207,17 @@ class TestStatsCountryCoverage:
         )
         db_session.flush()
 
-        # politician1 is a citizen of both countries, politician2 only of the US
+        # Multiple citizenship statements for the same country count only once.
         create_citizenship(db_session, politician1, "Q30", "Q1$P27-1")
         create_citizenship(db_session, politician1, "Q183", "Q1$P27-2")
+        create_citizenship(db_session, politician1, "Q30", "Q1$P27-3")
         create_citizenship(db_session, politician2, "Q30", "Q2$P27-1")
 
-        # politician1 also decided an action within the cooldown
-        create_action(
-            db_session, politician1, is_accepted=True, decided_at=datetime.now(UTC)
-        )
+        # Multiple decisions count only once per politician and country.
+        now = datetime.now(UTC)
+        create_action(db_session, politician1, is_accepted=True, decided_at=now)
+        create_action(db_session, politician1, is_accepted=False, decided_at=now)
+        create_enrichment_source(db_session, politician1, fetch_timestamp=now)
         db_session.commit()
 
         response = client.get("/stats", headers=mock_auth)
@@ -234,6 +236,7 @@ class TestStatsCountryCoverage:
         }
         assert us_entry["total_count"] == 2
         assert us_entry["decided_count"] == 1
+        assert us_entry["enriched_count"] == 1
 
         germany_entry = coverage["Q183"]
         assert germany_entry["terms"]["labels"] == {

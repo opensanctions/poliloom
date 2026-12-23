@@ -31,9 +31,23 @@ class TestPatchSettings:
     def test_updates_existing_settings_without_resetting_omitted_fields(
         self, client, db_session, mock_auth
     ):
-        db_session.add(UserSettings(user_id=USER_ID, tutorial_completed=False))
+        settings = UserSettings(user_id=USER_ID, tutorial_completed=False)
+        db_session.add(settings)
         db_session.commit()
-        client.patch("/settings", headers=mock_auth, json={"tutorial_completed": True})
+        assert settings.tutorial_completed is False
+
+        response = client.patch(
+            "/settings", headers=mock_auth, json={"tutorial_completed": True}
+        )
+        assert response.status_code == 200
+        assert response.json() == {"tutorial_completed": True}
+
         response = client.patch("/settings", headers=mock_auth, json={})
         assert response.status_code == 200
         assert response.json() == {"tutorial_completed": True}
+
+    def test_empty_patch_creates_default_row(self, client, db_session, mock_auth):
+        response = client.patch("/settings", headers=mock_auth, json={})
+        assert response.status_code == 200
+        assert response.json() == {"tutorial_completed": False}
+        assert db_session.get(UserSettings, USER_ID).tutorial_completed is False

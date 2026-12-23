@@ -161,7 +161,7 @@ def search(
         List of document IDs (wikidata_ids) ordered by relevance
     """
     index = get_client().index(INDEX_NAME)
-    search_params: dict = {"limit": limit}
+    search_params: dict = {"limit": limit, "attributesToRetrieve": ["id"]}
     if entity_type:
         search_params["filter"] = f"types = '{entity_type}'"
 

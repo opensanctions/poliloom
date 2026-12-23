@@ -4,6 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import HTMLResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..archiving import archive_storage
@@ -29,14 +30,14 @@ async def get_source_html(
             detail="Invalid source ID format",
         )
 
-    source = db.get(Source, source_uuid)
-    if not source or not source.standalone_html:
+    path = db.scalar(select(Source.standalone_html).where(Source.id == source_uuid))
+    if not path:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Source not found"
         )
 
     try:
-        content = await archive_storage().read_artifact(source.standalone_html)
+        content = await archive_storage().read_artifact(path)
     except FileNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Source not found"

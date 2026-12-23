@@ -3,7 +3,7 @@
 from enum import Enum
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from ..database import get_db_session
@@ -19,7 +19,6 @@ from ..models import (
     WikipediaProject,
 )
 from ..models.base import RelationType
-from ..models.statement import active_citizenship_conditions
 from ..models.wikidata import WikidataRelation
 from .auth import User, get_current_user
 from .schemas import (
@@ -128,7 +127,7 @@ async def get_countries(
             func.count(Statement.id).label("citizenships_count"),
         )
         .join(Politician, Politician.wikidata_id == Statement.subject_id)
-        .where(*active_citizenship_conditions(Statement))
+        .where(Statement.property_id == "P27")
         .group_by(Statement.entity_id)
         .subquery()
     )
@@ -198,19 +197,14 @@ async def search_entities(
     if not entity_ids:
         return []
 
-    ordering = case(
-        {eid: idx for idx, eid in enumerate(entity_ids)},
-        value=model_class.wikidata_id,
-    )
-
     query = (
         select(WikidataEntity)
         .join(model_class, model_class.wikidata_id == WikidataEntity.wikidata_id)
         .where(model_class.wikidata_id.in_(entity_ids))
-        .order_by(ordering)
     )
-
+    ranks = {qid: rank for rank, qid in enumerate(entity_ids)}
+    entities = sorted(db.scalars(query), key=lambda entity: ranks[entity.wikidata_id])
     return [
         EntitySearchResponse(wikidata_id=e.wikidata_id, terms=TermMaps.from_entity(e))
-        for e in db.scalars(query)
+        for e in entities
     ]

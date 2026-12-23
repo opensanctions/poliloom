@@ -35,15 +35,18 @@ async def patch_settings(
     patch = body.model_dump(exclude_unset=True)
 
     stmt = insert(UserSettings).values(user_id=user_id, **patch)
-    if patch:
-        stmt = stmt.on_conflict_do_update(
+    if not patch:
+        db.execute(stmt.on_conflict_do_nothing(index_elements=["user_id"]))
+        db.commit()
+        return UserSettingsResponse.model_validate(db.get(UserSettings, user_id))
+
+    settings = db.scalars(
+        stmt.on_conflict_do_update(
             index_elements=["user_id"],
             set_={col: stmt.excluded[col] for col in patch},
-        )
-    else:
-        stmt = stmt.on_conflict_do_nothing(index_elements=["user_id"])
-    db.execute(stmt)
+        ).returning(UserSettings),
+        execution_options={"populate_existing": True},
+    ).one()
+    response = UserSettingsResponse.model_validate(settings)
     db.commit()
-
-    settings = db.get(UserSettings, user_id)
-    return UserSettingsResponse.model_validate(settings)
+    return response
