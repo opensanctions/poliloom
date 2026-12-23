@@ -137,9 +137,8 @@ export const exercises: Exercise[] = [
     emoji: '🎯',
     title: 'Give It a Try',
     intro:
-      'Meet Jane Doe, a fictional politician. We’ve found two possible birth dates for her. Check the source to see which one is hers.',
-    instruction:
-      'Compare the two proposed additions with the source. Accept Jane’s birth date and discard the other one.',
+      'Meet Jane Doe, a fictional politician. We’ve found two possible birth dates for her. Read the quotations to see which one is hers.',
+    instruction: 'Accept Jane’s birth date and discard the other one.',
     politician: {
       sources: [profile],
       statements: [],
@@ -173,7 +172,7 @@ export const exercises: Exercise[] = [
     intro:
       'Let’s review a few more suggestions about Jane. This time, we’ve found information in several sources.',
     instruction:
-      'Compare each proposal with what’s on Wikidata. Use “View source” to check the evidence. Which changes would you make?',
+      'Compare each proposal with what’s on Wikidata. If you need more context, choose “View source”. Which changes would you make?',
     politician: {
       sources: [profile, biography],
       statements: [member, birthplace],

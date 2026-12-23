@@ -179,16 +179,6 @@ describe('EvaluationView', () => {
       expect(screen.getByText('January 1, 1980')).toBeInTheDocument()
     })
 
-    it('renders create actions as proposals with accept and discard buttons', () => {
-      render(<ControlledEvaluationView politician={politicianWithDifferentSources} />)
-
-      expect(screen.getByText('June 15, 1975')).toBeInTheDocument()
-      // The active source is source1, so only action-1's controls are live.
-      expect(screen.getAllByRole('button', { name: /✓ Accept/ }).length).toBe(1)
-      expect(screen.getAllByRole('button', { name: /× Discard/ }).length).toBe(1)
-      expect(screen.getAllByText('View source to decide').length).toBe(2)
-    })
-
     it('puts the entire new position inside the proposal', () => {
       render(<ControlledEvaluationView politician={politicianWithDifferentSources} />)
 
@@ -323,35 +313,6 @@ describe('EvaluationView', () => {
       }
     }
 
-    it('hides decision buttons until the action source is viewed', () => {
-      const politician: ReviewData = {
-        ...politicianWithDifferentSources,
-        actions: [
-          addAction('action-1', 'P569', timeContent('+1975-06-15T00:00:00Z'), {
-            evidence: [evidence('ev-1', source1, 'born June 15')],
-          }),
-          addAction('action-1b', 'P570', timeContent('+2005-05-05T00:00:00Z'), {
-            evidence: [evidence('ev-1b', source1, 'died May 5')],
-          }),
-          addAction('action-3', 'P19', entityContent('Q300'), {
-            evidence: [evidence('ev-3', source3, 'born in Capital City')],
-          }),
-        ],
-      }
-
-      render(<ControlledEvaluationView politician={politician} />)
-
-      // Source 1 is active; the two source-1 actions are live, the source-3 one is not.
-      expect(screen.getAllByText('View source to decide').length).toBe(1)
-      expect(screen.getAllByRole('button', { name: /✓ Accept/ }).length).toBe(2)
-
-      const viewButtons = screen.getAllByRole('button', { name: /View(ing)? source/ })
-      fireEvent.click(viewButtons[2])
-
-      expect(screen.getAllByText('View source to decide').length).toBe(2)
-      expect(screen.getAllByRole('button', { name: /✓ Accept/ }).length).toBe(1)
-    })
-
     it.each([
       { kind: 'add', accepted: true },
       { kind: 'refine', accepted: true },
@@ -372,8 +333,10 @@ describe('EvaluationView', () => {
           />,
         )
 
-        expect(screen.getAllByText('View source to decide')).toHaveLength(1)
-        const button = screen.getByRole('button', { name: accepted ? '✓ Accept' : '× Discard' })
+        const button = screen.getByRole('button', {
+          name: accepted ? '✓ Accept' : '× Discard',
+          description: /June 15, 1975/,
+        })
         fireEvent.click(button)
         expect(button).toHaveAttribute('aria-pressed', 'true')
         fireEvent.click(button)
@@ -409,8 +372,12 @@ describe('EvaluationView', () => {
           />
         )
         const { rerender } = render(view([first, unrelated]))
-        const decisionButton = { name: accepted ? '✓ Accept' : '× Discard' }
-        fireEvent.click(screen.getByRole('button', decisionButton))
+        fireEvent.click(
+          screen.getByRole('button', {
+            name: accepted ? '✓ Accept' : '× Discard',
+            description: /June 15, 1975/,
+          }),
+        )
 
         rerender(view([second, first, unrelated]))
         expect(screen.getAllByText('"born June 15"')).toHaveLength(2)
@@ -434,7 +401,7 @@ describe('EvaluationView', () => {
       },
     )
 
-    it('submits decisions for decided actions and skips the undecided ones', async () => {
+    it('submits decisions from quotations without switching sources and skips undecided proposals', async () => {
       const onSubmit = vi.fn().mockResolvedValue(undefined)
       render(
         <ControlledEvaluationView
@@ -443,20 +410,20 @@ describe('EvaluationView', () => {
         />,
       )
 
-      fireEvent.click(screen.getAllByRole('button', { name: /✓ Accept/ })[0])
-
-      // Decide action-2 after viewing its source.
-      fireEvent.click(screen.getAllByRole('button', { name: /View(ing)? source/ })[1])
-      fireEvent.click(screen.getAllByRole('button', { name: /× Discard/ })[0])
+      fireEvent.click(screen.getByRole('button', { name: '✓ Accept', description: /Governor/ }))
+      fireEvent.click(
+        screen.getByRole('button', { name: '× Discard', description: /Capital City/ }),
+      )
+      expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${source1.id}/html`)
       fireEvent.click(screen.getByRole('button', { name: /Submit Decisions & Next/ }))
 
       await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
       expect(onSubmit).toHaveBeenCalledWith({
         actions: [
-          { id: 'action-1', is_accepted: true },
-          { id: 'action-2', is_accepted: false },
+          { id: 'action-2', is_accepted: true },
+          { id: 'action-3', is_accepted: false },
         ],
-        skips: ['action-3'],
+        skips: ['action-1'],
       })
     })
   })

@@ -133,12 +133,12 @@ function ProposalView({
   const { before, evidence, group_key } = proposal
   const basedOn = before && snapshot(before)
   const showSnapshot = basedOn && (!target || basedOn !== snapshot(target))
-  const decision = decisions[group_key] ?? null
-  const active = evidence.find(({ source }) => source.id === activeSourceId)
-  const canDecide = evidence.length === 0 || active !== undefined
+  const decision = decisions[group_key]
   const viewSource = (sourceId: string) => onViewSource?.({ sourceId, proposalKey: group_key })
   const highlight = () => {
-    if (active) viewSource(active.source.id)
+    if (activeSourceId && evidence.some(({ source }) => source.id === activeSourceId)) {
+      viewSource(activeSourceId)
+    }
   }
   const description = [titleId, targetId, headingId].filter(Boolean).join(' ')
 
@@ -175,41 +175,29 @@ function ProposalView({
         highlighted={highlighted}
         onViewSource={viewSource}
       />
-      <div className="flex flex-wrap items-center justify-end gap-2 text-sm">
-        {canDecide ? (
-          <>
-            <Button
-              size="small"
-              variant="success"
-              active={decision === true}
-              aria-pressed={decision === true}
-              aria-describedby={description}
-              onClick={() => onDecision(group_key, true)}
-              title="Approve this change for submission to Wikidata"
-            >
-              {decision === true ? '✓ Accepted' : '✓ Accept'}
-            </Button>
-            <Button
-              size="small"
-              variant="danger"
-              active={decision === false}
-              aria-pressed={decision === false}
-              aria-describedby={description}
-              onClick={() => onDecision(group_key, false)}
-              title="On submission, remove this proposal from review for everyone"
-            >
-              {decision === false ? '× Discarded' : '× Discard'}
-            </Button>
-          </>
-        ) : decision === null ? (
-          <span className="text-foreground-tertiary">View source to decide</span>
-        ) : (
-          <span
-            className={`font-medium ${decision ? 'text-success-foreground' : 'text-danger-foreground'}`}
-          >
-            {decision ? '✓ Accepted' : '× Discarded'}
-          </span>
-        )}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button
+          size="small"
+          variant="success"
+          active={decision === true}
+          aria-pressed={decision === true}
+          aria-describedby={description}
+          onClick={() => onDecision(group_key, true)}
+          title="Approve this change for submission to Wikidata"
+        >
+          {decision === true ? '✓ Accepted' : '✓ Accept'}
+        </Button>
+        <Button
+          size="small"
+          variant="danger"
+          active={decision === false}
+          aria-pressed={decision === false}
+          aria-describedby={description}
+          onClick={() => onDecision(group_key, false)}
+          title="On submission, remove this proposal from review for everyone"
+        >
+          {decision === false ? '× Discarded' : '× Discard'}
+        </Button>
       </div>
     </div>
   )

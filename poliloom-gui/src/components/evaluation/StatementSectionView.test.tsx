@@ -112,9 +112,7 @@ describe('Proposed additions', () => {
         groupKey: 'term',
       }),
     )
-    const decide = renderSection([], actions, {
-      activeSourceId: mockSource.id,
-    })
+    const decide = renderSection([], actions)
     expect(screen.queryByText('On Wikidata')).not.toBeInTheDocument()
     const proposal = within(screen.getByRole('group', { name: /Proposed new position/ }))
     expect(proposal.getByRole('link', { name: 'Statsminister (Q400)' })).toBeInTheDocument()
@@ -139,7 +137,7 @@ describe('Proposed additions', () => {
     expect(onViewSource).toHaveBeenCalledWith({ sourceId: mockSource.id, proposalKey: 'a1' })
   })
 
-  it('combines shared passages once, preserves repeated text at distinct positions and requires viewing it before deciding', () => {
+  it('combines shared passages once and preserves repeated text at distinct positions', () => {
     const onViewSource = vi.fn()
     const actions = [
       mockEvidence,
@@ -164,19 +162,23 @@ describe('Proposed additions', () => {
     expect(screen.getByRole('link', { name: mockSource.url })).toBeInTheDocument()
     expect(screen.getAllByText('"Test proof line"')).toHaveLength(2)
     expect(screen.getByText('"Second proof"')).toBeInTheDocument()
-    expect(screen.getByText('View source to decide')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Accept/ })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /View source/ }))
     expect(onViewSource).toHaveBeenCalledWith({ sourceId: mockSource.id, proposalKey: 'place' })
   })
 
   it.each([true, false])(
-    'keeps the decision visible without color when the source is inactive (%s)',
+    'allows changing a decision without opening the source (accepted: %s)',
     (accepted) => {
       const action = addAction('a1', 'P27', entityContent('Q300'), { evidence: [mockEvidence] })
-      renderSection([], [action], { decisions: { a1: accepted } })
-      expect(screen.getByText(accepted ? '✓ Accepted' : '× Discarded')).toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: /Accept/ })).not.toBeInTheDocument()
+      const decide = renderSection([], [action], { decisions: { a1: accepted } })
+      expect(
+        screen.getByRole('button', {
+          name: accepted ? '✓ Accepted' : '× Discarded',
+          pressed: true,
+        }),
+      ).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: accepted ? '× Discard' : '✓ Accept' }))
+      expect(decide).toHaveBeenCalledWith('a1', !accepted)
     },
   )
 })
@@ -261,9 +263,7 @@ describe('Proposed changes', () => {
           groupKey: 'reference',
         }),
       )
-      renderSection([statement('s1', 'P569', birth)], actions, {
-        activeSourceId: mockSource.id,
-      })
+      renderSection([statement('s1', 'P569', birth)], actions)
       expect(screen.getByText('May 15, 1990')).toBeInTheDocument()
       const proposal = within(
         screen.getByRole('group', {
