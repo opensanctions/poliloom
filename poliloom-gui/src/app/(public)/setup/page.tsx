@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react'
 import { useSession } from 'next-auth/react'
-import { Button } from '@/components/ui/Button'
+import Link from 'next/link'
 import { CenteredMessage } from '@/components/layout/CenteredMessage'
 import { useRouter } from 'next/navigation'
 import { reviewRestriction } from '@/lib/wikidata/review'
@@ -60,25 +60,29 @@ export default function SetupPage() {
       actions={
         <>
           {canVisit && (
-            <Button href="https://www.wikidata.org/" size="large">
+            <a
+              className="button button-primary button-large"
+              target="_blank"
+              rel="noopener noreferrer"
+              href="https://www.wikidata.org/"
+            >
               Go to Wikidata
-            </Button>
+            </a>
           )}
-          <Button
+          <button
+            className={`button button-large ${canVisit ? 'button-quiet' : 'button-primary'}`}
             onClick={() => update({ recheckWikidata: true })}
-            variant={canVisit ? 'quiet' : 'primary'}
-            size="large"
           >
             Check again
-          </Button>
+          </button>
           {session?.wikidata?.status === 'linked' && (
             <div className="flex flex-wrap justify-center gap-2">
-              <Button href="/tutorial" variant="quiet">
+              <Link className="button button-quiet" href="/tutorial">
                 Try the tutorial
-              </Button>
-              <Button href="/stats" variant="quiet">
+              </Link>
+              <Link className="button button-quiet" href="/stats">
                 View statistics
-              </Button>
+              </Link>
             </div>
           )}
         </>

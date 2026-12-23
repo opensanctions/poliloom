@@ -1,7 +1,5 @@
 @import 'tailwindcss';
 
-@custom-variant dark (&:where(.dark, .dark *));
-
 @font-face {
   font-family: 'Mona Sans';
   src: url('https://assets.opensanctions.org/fonts/Mona-Sans.woff2') format('woff2');
@@ -38,6 +36,10 @@
 }
 
 :root {
+  color-scheme: light dark;
+}
+
+:root.light {
   color-scheme: light;
 }
 
@@ -52,6 +54,10 @@
 }
 
 @layer components {
+  .card-section {
+    @apply p-4 sm:p-6;
+  }
+
   .control {
     @apply min-w-0 rounded-md border border-border-strong bg-surface px-3 py-2 text-foreground placeholder:text-foreground-muted;
     @apply focus:border-transparent focus:ring-2 focus:ring-accent focus:outline-none;
@@ -60,10 +66,26 @@
   }
 
   .button {
-    @apply inline-flex cursor-pointer items-center justify-center rounded-md font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex cursor-pointer items-center justify-center rounded-md px-4 py-2 font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .button-small {
     @apply px-3 py-1.5 text-sm max-lg:min-h-11;
+  }
+
+  .button-large {
+    @apply px-6 py-3;
+  }
+
+  .button-primary {
+    @apply bg-accent text-white hover:bg-accent-hover;
+  }
+
+  .button-secondary {
+    @apply bg-accent-muted text-accent-on-muted hover:bg-accent-muted-hover;
+  }
+
+  .button-quiet {
+    @apply text-foreground-muted hover:bg-surface-hover hover:text-foreground;
   }
 }

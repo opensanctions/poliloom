@@ -8,7 +8,6 @@ import { useClaimPolitician } from '@/hooks/useClaimPolitician'
 import { useEventStream } from '@/contexts/EventStreamContext'
 import { buildSubmission } from '@/lib/actions'
 import { EntityLink } from '@/components/evaluation/EntityLink'
-import { Button } from '@/components/ui/Button'
 import { EvaluationView } from '@/components/evaluation/EvaluationView'
 
 interface PoliticianEvaluationProps {
@@ -81,13 +80,13 @@ export function PoliticianEvaluation({ politician }: PoliticianEvaluationProps) 
               </ul>
             )}
             <div className="flex justify-end">
-              <Button
+              <button
+                className="button button-primary button-large"
                 onClick={() => startTransition(() => submit(payload))}
                 disabled={pending}
-                size="large"
               >
                 {pending ? 'Loading…' : label}
-              </Button>
+              </button>
             </div>
           </>
         )

@@ -1,7 +1,6 @@
 import { useId } from 'react'
-import { useSourceNavigation } from './SourceNavigation'
+import { useSourceNavigation } from './SourceWorkspace'
 import type { Passage, SourceResponse, SourceStatus } from '@/types'
-import { Button } from '@/components/ui/Button'
 import { Spinner } from '@/components/ui/Spinner'
 
 const failureDescriptions: Record<Exclude<SourceStatus, 'processing' | 'done'>, string> = {
@@ -45,17 +44,15 @@ export function SourceItem({ page, citation }: SourceItemProps) {
         >
           {page.url}
         </a>
-        <Button
-          size="small"
-          variant="secondary"
+        <button
+          className="button button-secondary button-small ms-auto shrink-0 whitespace-nowrap lg:aria-current:bg-accent lg:aria-current:text-white"
           aria-current={isActive}
-          onClick={() => viewSource({ sourceId: page.id, proposalKey })}
-          className="ms-auto shrink-0 whitespace-nowrap lg:aria-current:bg-accent lg:aria-current:text-white"
+          onClick={(event) => viewSource({ sourceId: page.id, proposalKey }, event.currentTarget)}
           aria-describedby={urlId}
           disabled={!canView}
         >
           {citation?.passages.length ? 'View passage' : 'View source'}
-        </Button>
+        </button>
         {page.status === 'processing' && (
           <div className="ml-auto flex shrink-0 items-center gap-2 text-sm">
             <Spinner />

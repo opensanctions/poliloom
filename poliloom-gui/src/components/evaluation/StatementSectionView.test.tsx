@@ -14,7 +14,7 @@ import { beforeEach, vi } from 'vitest'
 import { mockUseLabelLanguages } from '@/test/mocks'
 import { StatementSectionView } from './StatementSectionView'
 import { reviewProposals, reviewSections, type ProposalDecisions } from '@/lib/actions'
-import { SourceNavigation } from './SourceNavigation'
+import { SourceWorkspace } from './SourceWorkspace'
 import type { Action, ActionEvidence, RestReference, SourceResponse, Statement } from '@/types'
 
 const cite = (url: string): RestReference => ({
@@ -40,14 +40,15 @@ function renderSection(
   decisions: ProposalDecisions = {},
 ) {
   const onDecision = vi.fn()
+  const proposals = reviewProposals(actions)
   render(
-    <SourceNavigation value={{ selection: null, viewSource: vi.fn(), highlight: vi.fn() }}>
+    <SourceWorkspace sources={[]} proposals={proposals}>
       <StatementSectionView
-        section={reviewSections(statements, reviewProposals(actions))[0]}
+        section={reviewSections(statements, proposals)[0]}
         onDecision={onDecision}
         decisions={decisions}
       />
-    </SourceNavigation>,
+    </SourceWorkspace>,
   )
   return onDecision
 }

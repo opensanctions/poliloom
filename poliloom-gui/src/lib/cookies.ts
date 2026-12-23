@@ -7,16 +7,6 @@ export function setCookie(name: string, value: string, maxAgeSeconds = ONE_YEAR_
   document.cookie = `${name}=${value}; Max-Age=${maxAgeSeconds}; Path=/; SameSite=Lax`
 }
 
-export function getCookie(name: string): string | null {
-  if (typeof document === 'undefined') return null
-  const prefix = `${name}=`
-  const match = document.cookie
-    .split(';')
-    .map((c) => c.trim())
-    .find((c) => c.startsWith(prefix))
-  return match ? match.slice(prefix.length) : null
-}
-
 // === Filter cookies ===
 
 export const LEGACY_LANGUAGES_COOKIE = 'poliloom_filter_languages'
@@ -52,8 +42,4 @@ export function deserializeThemeCookieValue(raw: string | undefined): Theme | nu
 
 export function writeThemeCookie(theme: Theme): void {
   setCookie(THEME_COOKIE, theme)
-}
-
-export function readThemeCookie(): Theme | null {
-  return deserializeThemeCookieValue(getCookie(THEME_COOKIE) ?? undefined)
 }

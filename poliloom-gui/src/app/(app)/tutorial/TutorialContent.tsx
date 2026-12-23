@@ -1,12 +1,10 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useState, useTransition, type ReactNode } from 'react'
 import { Page } from '@/components/layout/Page'
-import { Button } from '@/components/ui/Button'
 import { CenteredMessage } from '@/components/layout/CenteredMessage'
 import { EvaluationView } from '@/components/evaluation/EvaluationView'
 import { useClaimPolitician } from '@/hooks/useClaimPolitician'
-import { TutorialActions } from './_components/TutorialActions'
 import { exercises, type Exercise } from './tutorialData'
 
 function ReviewExercise({
@@ -29,23 +27,23 @@ function ReviewExercise({
       title="Jane Doe"
       sourceUrl={(id) => `/tutorial/${id}.html`}
       footer={(decisions) => (
-        <div className="flex flex-wrap justify-between items-center max-sm:text-sm max-sm:[&_button]:px-2">
-          <Button variant="quiet" onClick={onSkip} disabled={!onSkip}>
+        <div className="flex flex-wrap justify-between items-center max-sm:text-sm">
+          <button className="button button-quiet max-sm:px-2" onClick={onSkip} disabled={!onSkip}>
             Skip tutorial
-          </Button>
+          </button>
           <div className="flex sm:gap-3 ms-auto">
-            <Button onClick={onBack} variant="quiet" size="large">
+            <button className="button button-quiet button-large max-sm:px-2" onClick={onBack}>
               Go back
-            </Button>
-            <Button
+            </button>
+            <button
+              className="button button-primary button-large max-sm:px-2"
               onClick={() =>
                 onCheck(actions.every(({ id, group_key }) => decisions[group_key] === answers[id]))
               }
               disabled={actions.some(({ group_key }) => decisions[group_key] === undefined)}
-              size="large"
             >
               Check answers
-            </Button>
+            </button>
           </div>
         </div>
       )}
@@ -53,15 +51,18 @@ function ReviewExercise({
   )
 }
 
-type Step = 'welcome' | number | 'takeaways'
+type Step =
+  | 'welcome'
+  | 'takeaways'
+  | {
+      index: number
+      phase: 'intro' | 'review' | 'success' | 'error'
+    }
 
 export function TutorialContent({ tutorialCompleted }: { tutorialCompleted: boolean }) {
   const { claimAndNavigate, redirectTo } = useClaimPolitician()
   const [pending, startTransition] = useTransition()
   const [step, setStep] = useState<Step>('welcome')
-  const [phase, setPhase] = useState<'intro' | 'review' | 'success' | 'error'>('intro')
-
-  const onSkip = pending ? undefined : finishTutorial
 
   function finishTutorial() {
     startTransition(async () => {
@@ -81,100 +82,51 @@ export function TutorialContent({ tutorialCompleted }: { tutorialCompleted: bool
     })
   }
 
+  function actions(label: string, onNext: () => void) {
+    return (
+      <>
+        <button className="button button-primary button-large" onClick={onNext} disabled={pending}>
+          {label}
+        </button>
+        {step !== 'takeaways' && (
+          <button
+            className="button button-quiet button-large"
+            onClick={finishTutorial}
+            disabled={pending}
+          >
+            Skip tutorial
+          </button>
+        )}
+      </>
+    )
+  }
+
+  let message: ReactNode
   if (step === 'welcome') {
-    return (
-      <Page>
-        <CenteredMessage
-          emoji="👋"
-          title="Welcome to PoliLoom!"
-          actions={
-            <TutorialActions onSkip={onSkip} buttonText="Let's go" onNext={() => setStep(0)} />
-          }
-        >
-          <p>
-            PoliLoom uses AI to find information about politicians in online sources and suggest
-            improvements to Wikidata.
-          </p>
-          <p>AI can make mistakes. That&apos;s where you come in.</p>
-          <p>For each suggestion, ask yourself:</p>
-          <p>
-            <strong>Would I make this change on Wikidata?</strong>
-          </p>
-        </CenteredMessage>
-      </Page>
+    message = (
+      <CenteredMessage
+        emoji="👋"
+        title="Welcome to PoliLoom!"
+        actions={actions("Let's go", () => setStep({ index: 0, phase: 'intro' }))}
+      >
+        <p>
+          PoliLoom uses AI to find information about politicians in online sources and suggest
+          improvements to Wikidata.
+        </p>
+        <p>AI can make mistakes. That&apos;s where you come in.</p>
+        <p>For each suggestion, ask yourself:</p>
+        <p>
+          <strong>Would I make this change on Wikidata?</strong>
+        </p>
+      </CenteredMessage>
     )
-  }
-
-  if (typeof step === 'number') {
-    const exercise = exercises[step]
-    const review = () => setPhase('review')
-    if (phase === 'intro') {
-      return (
-        <Page>
-          <CenteredMessage
-            emoji={exercise.emoji}
-            title={exercise.title}
-            actions={<TutorialActions onSkip={onSkip} buttonText="Let's do it" onNext={review} />}
-          >
-            <p>{exercise.intro}</p>
-            <p>{exercise.instruction}</p>
-            {step === 0 && <p>Nothing you do in this tutorial will be submitted to Wikidata.</p>}
-          </CenteredMessage>
-        </Page>
-      )
-    }
-    if (phase === 'review') {
-      return (
-        <ReviewExercise
-          exercise={exercise}
-          onCheck={(correct) => setPhase(correct ? 'success' : 'error')}
-          onBack={() => setPhase('intro')}
-          onSkip={onSkip}
-        />
-      )
-    }
-    if (phase === 'success') {
-      const advance = () => {
-        setPhase('intro')
-        setStep(step + 1 < exercises.length ? step + 1 : 'takeaways')
-      }
-      return (
-        <Page>
-          <CenteredMessage
-            emoji="🎉"
-            title={exercise.successTitle}
-            actions={<TutorialActions buttonText="Continue" onNext={advance} onSkip={onSkip} />}
-          >
-            <p>{exercise.explanation}</p>
-            <p>{exercise.lesson}</p>
-          </CenteredMessage>
-        </Page>
-      )
-    }
-    return (
-      <Page>
-        <CenteredMessage
-          emoji="🤔"
-          title="Not quite right"
-          actions={<TutorialActions buttonText="Try again" onNext={review} onSkip={onSkip} />}
-        >
-          <p>{exercise.instruction}</p>
-          <p className="text-accent-foreground font-medium">{exercise.hint}</p>
-        </CenteredMessage>
-      </Page>
-    )
-  }
-
-  return (
-    <Page>
+  } else if (step === 'takeaways') {
+    const needsSetup = redirectTo === '/setup'
+    message = (
       <CenteredMessage
         emoji="💡"
         title="A few things to remember"
-        actions={
-          <Button onClick={finishTutorial} size="large" disabled={pending}>
-            {redirectTo === '/setup' ? 'Check Wikidata access' : 'Start reviewing'}
-          </Button>
-        }
+        actions={actions(needsSetup ? 'Check Wikidata access' : 'Start reviewing', finishTutorial)}
       >
         <p>
           <strong>Accept</strong> a change if you’re confident you’d make it on Wikidata. Accepted
@@ -187,13 +139,62 @@ export function TutorialContent({ tutorialCompleted }: { tutorialCompleted: bool
         <p>
           <strong>Not sure?</strong> Leave it undecided so someone else can review it later.
         </p>
-        {redirectTo === '/setup' && (
+        {needsSetup && (
           <p>
             Before you start reviewing, check whether PoliLoom can publish edits through your
             Wikidata account.
           </p>
         )}
       </CenteredMessage>
-    </Page>
-  )
+    )
+  } else {
+    const { index, phase } = step
+    const exercise = exercises[index]
+    const review = () => setStep({ index, phase: 'review' })
+    if (phase === 'review') {
+      return (
+        <ReviewExercise
+          exercise={exercise}
+          onCheck={(correct) => setStep({ index, phase: correct ? 'success' : 'error' })}
+          onBack={() => setStep({ index, phase: 'intro' })}
+          onSkip={pending ? undefined : finishTutorial}
+        />
+      )
+    }
+
+    if (phase === 'intro') {
+      message = (
+        <CenteredMessage
+          emoji={exercise.emoji}
+          title={exercise.title}
+          actions={actions("Let's do it", review)}
+        >
+          <p>{exercise.intro}</p>
+          <p>{exercise.instruction}</p>
+          {index === 0 && <p>Nothing you do in this tutorial will be submitted to Wikidata.</p>}
+        </CenteredMessage>
+      )
+    } else if (phase === 'success') {
+      const advance = () =>
+        setStep(index + 1 < exercises.length ? { index: index + 1, phase: 'intro' } : 'takeaways')
+      message = (
+        <CenteredMessage
+          emoji="🎉"
+          title={exercise.successTitle}
+          actions={actions('Continue', advance)}
+        >
+          <p>{exercise.explanation}</p>
+          <p>{exercise.lesson}</p>
+        </CenteredMessage>
+      )
+    } else {
+      message = (
+        <CenteredMessage emoji="🤔" title="Not quite right" actions={actions('Try again', review)}>
+          <p>{exercise.instruction}</p>
+          <p className="text-accent-foreground font-medium">{exercise.hint}</p>
+        </CenteredMessage>
+      )
+    }
+  }
+  return <Page>{message}</Page>
 }

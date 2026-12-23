@@ -1,7 +1,7 @@
 'use client'
 
 import { createContext, useContext, useState, type ReactNode } from 'react'
-import { Button } from '@/components/ui/Button'
+import Link from 'next/link'
 import { SpinningCounter } from './SpinningCounter'
 import { useEventStream } from '@/contexts/EventStreamContext'
 
@@ -23,15 +23,14 @@ export function DecisionCountProvider({
 export function DecisionCountButton() {
   const count = useContext(DecisionCount)
   return (
-    <Button
+    <Link
+      className="button button-quiet button-small"
       href="/stats"
-      variant="quiet"
-      size="small"
       title="Total accepted and rejected statements"
       aria-label={`Community stats: ${count} decisions`}
     >
       <span className="lg:hidden me-2">Stats</span>
       <SpinningCounter value={count} />
-    </Button>
+    </Link>
   )
 }

@@ -85,11 +85,6 @@ export function reviewProposals(actions: Action[]): Proposal[] {
   }))
 }
 
-export interface SourceSelection {
-  sourceId: string
-  proposalKey: string | null
-}
-
 function buildItems(statements: Statement[], proposals: Proposal[]): StatementItem[] {
   const targets = new Map<string, StatementItem>(
     statements.map((statement) => [statement.document.id, { statement, proposals: [] }]),

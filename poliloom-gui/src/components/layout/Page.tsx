@@ -20,7 +20,7 @@ export function Page({ children, toolbar, publicPage }: PageProps) {
 interface ContentPageProps {
   emoji?: string
   title: string
-  description: string
+  description: ReactNode
   wide?: boolean
   children: ReactNode
 }
@@ -36,16 +36,8 @@ export function ContentPage({ emoji, title, description, wide, children }: Conte
                 {emoji}
               </div>
             )}
-            <h1 className="text-3xl font-bold tracking-tight">{title}</h1>
-            <p
-              className={
-                emoji
-                  ? 'mt-2 text-lg text-balance text-foreground-secondary'
-                  : 'mt-2 text-foreground-muted'
-              }
-            >
-              {description}
-            </p>
+            <h1 className="mb-2 text-3xl font-bold tracking-tight">{title}</h1>
+            {description}
           </header>
           {children}
         </div>

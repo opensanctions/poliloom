@@ -20,24 +20,10 @@ export default async function RootLayout({
   children: React.ReactNode
 }>) {
   const cookieStore = await cookies()
-  const themeCookie = deserializeThemeCookieValue(cookieStore.get(THEME_COOKIE)?.value)
-  const themeClass = themeCookie ?? ''
+  const theme = deserializeThemeCookieValue(cookieStore.get(THEME_COOKIE)?.value)
 
   return (
-    <html lang="en" className={themeClass} suppressHydrationWarning>
-      <head>
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `
-              if (!document.documentElement.classList.contains('light') && !document.documentElement.classList.contains('dark')) {
-                document.documentElement.classList.add(
-                  window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-                );
-              }
-            `,
-          }}
-        />
-      </head>
+    <html lang="en" className={theme ?? undefined}>
       <body className="font-sans antialiased">
         <SessionProvider>{children}</SessionProvider>
       </body>

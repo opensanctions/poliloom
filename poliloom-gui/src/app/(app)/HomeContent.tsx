@@ -2,12 +2,12 @@
 
 import { useState, useTransition } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
+import Link from 'next/link'
 import { Card } from '@/components/ui/Card'
-import { Button } from '@/components/ui/Button'
 import { ContentPage } from '@/components/layout/Page'
 import { useFilters } from '@/contexts/FilterContext'
 import { useClaimPolitician } from '@/hooks/useClaimPolitician'
-import { CountryFilter, LanguageEditor } from './ReviewPreferences'
+import { CountryFilter, LanguageEditor, LanguageSummary } from './ReviewPreferences'
 import type { Option } from './SearchableChecklist'
 
 interface HomeContentProps {
@@ -45,13 +45,15 @@ export function HomeContent({
       emoji={tutorialCompleted ? '📖' : '👋'}
       title={tutorialCompleted ? 'Ready to review?' : 'Let’s get you started'}
       description={
-        tutorialCompleted
-          ? 'Help improve Wikidata, one source at a time.'
-          : 'Help improve information about politicians from around the world on Wikidata.'
+        <p className="text-lg text-balance text-foreground-secondary">
+          {tutorialCompleted
+            ? 'Help improve Wikidata, one source at a time.'
+            : 'Help improve information about politicians from around the world on Wikidata.'}
+        </p>
       }
     >
       <Card>
-        <div>
+        <div className="card-section">
           {choosingLanguages ? (
             <LanguageEditor
               languages={languages}
@@ -64,24 +66,11 @@ export function HomeContent({
               }}
             />
           ) : (
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <h2 className="text-sm text-foreground-muted">Languages you can read</h2>
-                <p className="mt-1 text-lg font-semibold wrap-anywhere">
-                  {new Intl.ListFormat('en').format(
-                    languageQids.map((qid) => languages.find((l) => l.qid === qid)?.label ?? qid),
-                  )}
-                </p>
-              </div>
-              <Button
-                variant="secondary"
-                size="small"
-                aria-label="Edit languages"
-                onClick={() => setEditing(true)}
-              >
-                Edit
-              </Button>
-            </div>
+            <LanguageSummary
+              languages={languages}
+              selected={languageQids}
+              onEdit={() => setEditing(true)}
+            />
           )}
         </div>
         <CountryFilter countries={countries} selected={countryQids} onChange={changeCountries} />
@@ -89,9 +78,9 @@ export function HomeContent({
 
       {!choosingLanguages &&
         (!tutorialCompleted ? (
-          <Button href="/tutorial" size="large">
+          <Link className="button button-primary button-large" href="/tutorial">
             Start tutorial
-          </Button>
+          </Link>
         ) : emptyResult ? (
           <p role="status" className="text-center text-foreground-secondary">
             {countryQids.length > 0 ? (
@@ -109,13 +98,13 @@ export function HomeContent({
             )}
           </p>
         ) : (
-          <Button
+          <button
+            className="button button-primary button-large"
             onClick={() => startTransition(claimAndNavigate)}
             disabled={isClaiming}
-            size="large"
           >
             {isClaiming ? 'Finding a review…' : 'Start reviewing'}
-          </Button>
+          </button>
         ))}
     </ContentPage>
   )

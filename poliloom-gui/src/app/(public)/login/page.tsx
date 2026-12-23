@@ -3,7 +3,6 @@
 import { signIn } from 'next-auth/react'
 import { useSearchParams } from 'next/navigation'
 import { CenteredMessage } from '@/components/layout/CenteredMessage'
-import { Button } from '@/components/ui/Button'
 import { ExternalLink } from '@/components/ui/ExternalLink'
 
 export default function LoginPage() {
@@ -14,16 +13,20 @@ export default function LoginPage() {
       title="Welcome to PoliLoom"
       actions={
         <>
-          <Button onClick={() => signIn('wikimedia', { callbackUrl })} size="large">
+          <button
+            className="button button-primary button-large"
+            onClick={() => signIn('wikimedia', { callbackUrl })}
+          >
             Sign in with Wikidata
-          </Button>
-          <Button
+          </button>
+          <a
+            className="button button-quiet button-large"
+            target="_blank"
+            rel="noopener noreferrer"
             href="https://www.wikidata.org/wiki/Special:CreateAccount"
-            variant="quiet"
-            size="large"
           >
             Create account
-          </Button>
+          </a>
         </>
       }
     >

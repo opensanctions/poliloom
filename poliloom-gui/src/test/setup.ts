@@ -46,7 +46,6 @@ vi.stubGlobal('EventSource', MockEventSource)
 
 // Reset vi.fn() mocks that clearMocks/restoreMocks can't reach.
 beforeEach(() => {
-  vi.stubGlobal('matchMedia', () => new EventTarget())
   vi.mocked(useSession).mockReturnValue({
     data: {
       user: { name: 'Test' },

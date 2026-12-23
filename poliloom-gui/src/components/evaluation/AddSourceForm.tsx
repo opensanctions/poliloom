@@ -1,7 +1,6 @@
 'use client'
 
 import { useState, type SubmitEvent } from 'react'
-import { Button } from '@/components/ui/Button'
 
 export function AddSourceForm({ onSubmit }: { onSubmit: (url: string) => Promise<void> }) {
   const [open, setOpen] = useState(false)
@@ -25,9 +24,9 @@ export function AddSourceForm({ onSubmit }: { onSubmit: (url: string) => Promise
 
   if (!open) {
     return (
-      <Button variant="quiet" size="small" onClick={() => setOpen(true)}>
+      <button className="button button-quiet button-small" onClick={() => setOpen(true)}>
         + Add source
-      </Button>
+      </button>
     )
   }
 
@@ -51,20 +50,19 @@ export function AddSourceForm({ onSubmit }: { onSubmit: (url: string) => Promise
           </p>
         )}
         <div className="flex gap-2">
-          <Button type="submit" size="small">
+          <button className="button button-primary button-small" type="submit">
             {pending ? 'Adding…' : 'Add'}
-          </Button>
-          <Button
+          </button>
+          <button
+            className="button button-quiet button-small"
             type="button"
-            size="small"
-            variant="quiet"
             onClick={() => {
               setError(null)
               setOpen(false)
             }}
           >
             Cancel
-          </Button>
+          </button>
         </div>
       </fieldset>
     </form>

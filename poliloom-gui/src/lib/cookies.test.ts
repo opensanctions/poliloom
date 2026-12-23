@@ -2,11 +2,8 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import {
   FILTER_COUNTRIES_COOKIE,
   deserializeFilterCookieValue,
-  getCookie,
   writeFilterCookie,
   deserializeThemeCookieValue,
-  readThemeCookie,
-  writeThemeCookie,
 } from './cookies'
 
 function clearCookies() {
@@ -47,18 +44,12 @@ describe('filter cookie I/O', () => {
 
   it('round-trips QIDs', () => {
     writeFilterCookie(FILTER_COUNTRIES_COOKIE, ['Q1860', 'Q7411'])
-    expect(deserializeFilterCookieValue(getCookie(FILTER_COUNTRIES_COOKIE) ?? undefined)).toEqual([
-      'Q1860',
-      'Q7411',
-    ])
+    expect(document.cookie).toContain(`${FILTER_COUNTRIES_COOKIE}=Q1860%2CQ7411`)
   })
 
-  it('round-trips an empty array (cookie is actually present)', () => {
+  it('writes an empty cookie for an empty selection', () => {
     writeFilterCookie(FILTER_COUNTRIES_COOKIE, [])
-    expect(document.cookie).toContain(FILTER_COUNTRIES_COOKIE)
-    expect(deserializeFilterCookieValue(getCookie(FILTER_COUNTRIES_COOKIE) ?? undefined)).toEqual(
-      [],
-    )
+    expect(document.cookie).toBe(`${FILTER_COUNTRIES_COOKIE}=`)
   })
 })
 
@@ -84,23 +75,5 @@ describe('deserializeThemeCookieValue', () => {
 
   it('returns dark for dark', () => {
     expect(deserializeThemeCookieValue('dark')).toBe('dark')
-  })
-})
-
-describe('theme cookie I/O', () => {
-  beforeEach(() => clearCookies())
-
-  it('round-trips light theme', () => {
-    writeThemeCookie('light')
-    expect(readThemeCookie()).toBe('light')
-  })
-
-  it('round-trips dark theme', () => {
-    writeThemeCookie('dark')
-    expect(readThemeCookie()).toBe('dark')
-  })
-
-  it('readThemeCookie returns null when absent', () => {
-    expect(readThemeCookie()).toBeNull()
   })
 })

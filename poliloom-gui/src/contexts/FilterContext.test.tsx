@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { FilterProvider, useFilters } from './FilterContext'
-import { FILTER_COUNTRIES_COOKIE, deserializeFilterCookieValue, getCookie } from '@/lib/cookies'
+import { FILTER_COUNTRIES_COOKIE } from '@/lib/cookies'
 
 function clearCookies() {
   for (const c of document.cookie.split(';')) {
@@ -42,9 +42,7 @@ describe('FilterContext', () => {
       result.current.setCountries(['Q30'])
     })
     expect(result.current.countryQids).toEqual(['Q30'])
-    expect(deserializeFilterCookieValue(getCookie(FILTER_COUNTRIES_COOKIE) ?? undefined)).toEqual([
-      'Q30',
-    ])
+    expect(document.cookie).toContain(`${FILTER_COUNTRIES_COOKIE}=Q30`)
   })
 
   it('throws when used outside provider', () => {

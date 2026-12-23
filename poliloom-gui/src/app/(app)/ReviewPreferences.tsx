@@ -1,5 +1,4 @@
 import { startTransition, useState, type ReactNode } from 'react'
-import { Button } from '@/components/ui/Button'
 import { LEGACY_LANGUAGES_COOKIE, setCookie } from '@/lib/cookies'
 import { SearchableChecklist, type Option } from './SearchableChecklist'
 
@@ -18,6 +17,35 @@ function PreferenceActions({
         {count ? `${count} selected` : empty}
       </p>
       <div className="flex gap-2">{children}</div>
+    </div>
+  )
+}
+
+export function LanguageSummary({
+  languages,
+  selected,
+  onEdit,
+}: {
+  languages: Option[]
+  selected: string[]
+  onEdit: () => void
+}) {
+  const labels = selected.map((qid) => languages.find((l) => l.qid === qid)?.label ?? qid)
+  return (
+    <div className="flex items-center justify-between gap-4">
+      <div>
+        <h2 className="text-sm text-foreground-muted">Languages you can read</h2>
+        <p className="mt-1 text-lg font-semibold wrap-anywhere">
+          {new Intl.ListFormat('en').format(labels)}
+        </p>
+      </div>
+      <button
+        className="button button-secondary button-small"
+        aria-label="Edit languages"
+        onClick={onEdit}
+      >
+        Edit
+      </button>
     </div>
   )
 }
@@ -66,22 +94,23 @@ export function LanguageEditor({
         options={languages}
         selected={selected}
         onChange={setSelected}
-      />
-      {status === 'error' && (
-        <p role="alert" className="mt-3 text-sm text-danger">
-          Couldn’t save your languages. Please try again.
-        </p>
-      )}
-      <PreferenceActions count={selected.length} empty="Select at least one language.">
-        {onCancel && (
-          <Button variant="quiet" onClick={onCancel}>
-            Cancel
-          </Button>
+      >
+        {status === 'error' && (
+          <p role="alert" className="mt-3 text-sm text-danger">
+            Couldn’t save your languages. Please try again.
+          </p>
         )}
-        <Button onClick={save} disabled={!selected.length || status === 'saving'}>
-          {status === 'saving' ? 'Saving…' : onCancel ? 'Save changes' : 'Save languages'}
-        </Button>
-      </PreferenceActions>
+        <PreferenceActions count={selected.length} empty="Select at least one language.">
+          {onCancel && (
+            <button className="button button-quiet" onClick={onCancel}>
+              Cancel
+            </button>
+          )}
+          <button className="button button-primary" onClick={save} disabled={!selected.length}>
+            {status === 'saving' ? 'Saving…' : onCancel ? 'Save changes' : 'Save languages'}
+          </button>
+        </PreferenceActions>
+      </SearchableChecklist>
     </fieldset>
   )
 }
@@ -98,22 +127,22 @@ export function CountryFilter({
   const [open, setOpen] = useState(false)
   if (!open) {
     return (
-      <div className="flex items-center justify-between gap-2 py-2! text-sm text-foreground-muted">
+      <div className="flex items-center justify-between gap-2 px-4 py-2 sm:px-6 text-sm text-foreground-muted">
         <p className="wrap-anywhere">
           {countries
             .filter(({ qid }) => selected.includes(qid))
             .map((c) => c.label)
             .join(', ') || 'Worldwide'}
         </p>
-        <Button variant="quiet" size="small" className="shrink-0" onClick={() => setOpen(true)}>
+        <button className="button button-quiet button-small shrink-0" onClick={() => setOpen(true)}>
           {selected.length ? 'Change countries' : 'Filter by country'}
-        </Button>
+        </button>
       </div>
     )
   }
 
   return (
-    <div>
+    <div className="card-section">
       <fieldset className="min-w-0">
         <legend className="text-lg font-semibold">Countries</legend>
         <p className="mt-1 mb-4 text-sm text-foreground-muted">
@@ -124,15 +153,18 @@ export function CountryFilter({
           options={countries}
           selected={selected}
           onChange={onChange}
-        />
-        <PreferenceActions count={selected.length} empty="Worldwide">
-          {selected.length > 0 && (
-            <Button variant="quiet" onClick={() => onChange([])}>
-              Clear all
-            </Button>
-          )}
-          <Button onClick={() => setOpen(false)}>Done</Button>
-        </PreferenceActions>
+        >
+          <PreferenceActions count={selected.length} empty="Worldwide">
+            {selected.length > 0 && (
+              <button className="button button-quiet" onClick={() => onChange([])}>
+                Clear all
+              </button>
+            )}
+            <button className="button button-primary" onClick={() => setOpen(false)}>
+              Done
+            </button>
+          </PreferenceActions>
+        </SearchableChecklist>
       </fieldset>
     </div>
   )

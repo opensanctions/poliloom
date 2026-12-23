@@ -165,35 +165,27 @@ function CoverageBar({ item, label }: { item: CountryCoverage; label: string }) 
 
 type SortOrder = 'label' | 'total' | 'enriched' | 'decided'
 
-function coverageLabel(item: CountryCoverage, labelLanguages: string[]): string {
-  return best_label(item.terms, labelLanguages, item.wikidata_id ?? 'No citizenship')
-}
-
 function CountryCoverageList({ data }: { data: CountryCoverage[] }) {
   const [searchQuery, setSearchQuery] = useState('')
   const [sortOrder, setSortOrder] = useState<SortOrder>('total')
   const labelLanguages = useLabelLanguages()
 
-  const filteredAndSortedData = useMemo(() => {
-    const term = normalizeSearch(searchQuery)
-    const filtered = term
-      ? data.filter((item) => normalizeSearch(coverageLabel(item, labelLanguages)).includes(term))
-      : data
-
-    return [...filtered].sort((a, b) => {
-      switch (sortOrder) {
-        case 'label':
-          return coverageLabel(a, labelLanguages).localeCompare(coverageLabel(b, labelLanguages))
-        case 'enriched':
-          return b.enriched_count - a.enriched_count
-        case 'decided':
-          return b.decided_count - a.decided_count
-        case 'total':
-        default:
-          return b.total_count - a.total_count
-      }
-    })
-  }, [data, searchQuery, sortOrder, labelLanguages])
+  const rows = useMemo(
+    () =>
+      data.map((item) => ({
+        ...item,
+        label: best_label(item.terms, labelLanguages, item.wikidata_id ?? 'No citizenship'),
+      })),
+    [data, labelLanguages],
+  )
+  const term = normalizeSearch(searchQuery)
+  const visible = rows
+    .filter(({ label }) => !term || normalizeSearch(label).includes(term))
+    .sort((a, b) =>
+      sortOrder === 'label'
+        ? a.label.localeCompare(b.label)
+        : b[`${sortOrder}_count`] - a[`${sortOrder}_count`],
+    )
 
   if (data.length === 0) {
     return <p className="text-foreground-muted text-center py-8">No coverage data yet</p>
@@ -224,15 +216,15 @@ function CountryCoverageList({ data }: { data: CountryCoverage[] }) {
         </select>
       </div>
 
-      {filteredAndSortedData.length === 0 ? (
+      {visible.length === 0 ? (
         <p className="text-foreground-muted text-center py-8">No countries match your search</p>
       ) : (
         <ul>
-          {filteredAndSortedData.map((item) => (
+          {visible.map((item) => (
             <CoverageBar
               key={item.wikidata_id ?? 'without-citizenship'}
               item={item}
-              label={coverageLabel(item, labelLanguages)}
+              label={item.label}
             />
           ))}
         </ul>
@@ -251,7 +243,7 @@ function ChartHeader({
   legend: Record<string, string>
 }) {
   return (
-    <header className="flex flex-wrap items-end justify-between gap-3">
+    <header className="card-section flex flex-wrap items-end justify-between gap-3">
       <div>
         <h2 className="text-lg font-semibold">{title}</h2>
         <p className="mt-1 text-sm text-foreground-muted">{description}</p>
@@ -273,7 +265,11 @@ export function StatsContent({ stats }: { stats: StatsResponse }) {
     <ContentPage
       wide
       title="Community statistics"
-      description="Track decision progress and coverage across countries."
+      description={
+        <p className="text-foreground-muted">
+          Track decision progress and coverage across countries.
+        </p>
+      }
     >
       <Card>
         <ChartHeader
@@ -281,7 +277,7 @@ export function StatsContent({ stats }: { stats: StatsResponse }) {
           description="Community decisions by week"
           legend={{ Accepted: 'bg-success-bright', Discarded: 'bg-danger-bright' }}
         />
-        <div>
+        <div className="card-section">
           <DecisionsChart data={stats.decisions_timeseries} />
         </div>
       </Card>
@@ -291,7 +287,7 @@ export function StatsContent({ stats }: { stats: StatsResponse }) {
           description={`Politicians with decisions in the last ${stats.cooldown_days} days`}
           legend={{ Decided: 'bg-accent', Enriched: 'bg-accent-light' }}
         />
-        <div>
+        <div className="card-section">
           <CountryCoverageList data={stats.country_coverage} />
         </div>
       </Card>

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { normalizeSearch } from '@/lib/labels'
 
 export interface Option {
@@ -9,27 +9,40 @@ export interface Option {
 
 interface ChecklistProps {
   name: string
+  children: ReactNode
   options: Option[]
   selected: string[]
   onChange: (qids: string[]) => void
 }
 
-export function SearchableChecklist({ name, options, selected, onChange }: ChecklistProps) {
+export function SearchableChecklist({
+  name,
+  options,
+  selected,
+  onChange,
+  children,
+}: ChecklistProps) {
   const [query, setQuery] = useState('')
   // Pin only the choices present on opening, so toggling never moves a row.
-  const [pinned] = useState(selected)
+  const [pinned] = useState(() => new Set(selected))
+  const actions = useRef<HTMLDivElement>(null)
+  const ordered = useMemo(
+    () =>
+      options.toSorted(
+        (a, b) =>
+          Number(pinned.has(b.qid)) - Number(pinned.has(a.qid)) ||
+          a.label.localeCompare(b.label, 'en'),
+      ),
+    [options, pinned],
+  )
   const term = normalizeSearch(query)
-  const matches = options
-    .filter(
-      ({ label, nativeName }) =>
-        normalizeSearch(label).includes(term) ||
-        (nativeName && normalizeSearch(nativeName).includes(term)),
-    )
-    .sort(
-      (a, b) =>
-        Number(pinned.includes(b.qid)) - Number(pinned.includes(a.qid)) ||
-        a.label.localeCompare(b.label, 'en'),
-    )
+  const matches = term
+    ? ordered.filter(
+        ({ label, nativeName }) =>
+          normalizeSearch(label).includes(term) ||
+          (nativeName && normalizeSearch(nativeName).includes(term)),
+      )
+    : ordered
 
   function toggle(qid: string) {
     onChange(selected.includes(qid) ? selected.filter((id) => id !== qid) : [...selected, qid])
@@ -53,6 +66,15 @@ export function SearchableChecklist({ name, options, selected, onChange }: Check
           }
         }}
       />
+      {matches.length > 1 && (
+        <button
+          className="sr-only focus:not-sr-only focus:text-accent-foreground"
+          type="button"
+          onClick={() => actions.current?.focus()}
+        >
+          Skip to actions
+        </button>
+      )}
       <div className="mt-2 max-h-48 sm:max-h-60 overflow-y-auto rounded-md border border-border">
         {matches.map(({ qid, label, nativeName }) => (
           <label
@@ -74,6 +96,9 @@ export function SearchableChecklist({ name, options, selected, onChange }: Check
           </label>
         ))}
         {!matches.length && <p className="p-3 text-sm text-foreground-muted">No matching {name}</p>}
+      </div>
+      <div ref={actions} tabIndex={-1} role="group" aria-label="Checklist actions">
+        {children}
       </div>
     </>
   )

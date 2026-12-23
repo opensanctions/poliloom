@@ -3,7 +3,7 @@
 import { usePathname } from 'next/navigation'
 import { Page } from '@/components/layout/Page'
 import { CenteredMessage } from '@/components/layout/CenteredMessage'
-import { Button } from '@/components/ui/Button'
+import Link from 'next/link'
 import { ExternalLink } from '@/components/ui/ExternalLink'
 
 export default function NotFound() {
@@ -16,13 +16,18 @@ export default function NotFound() {
         actions={
           <>
             {qid && (
-              <Button href={`https://www.wikidata.org/wiki/${qid}`} size="large">
+              <a
+                className="button button-primary button-large"
+                target="_blank"
+                rel="noopener noreferrer"
+                href={`https://www.wikidata.org/wiki/${qid}`}
+              >
                 View on Wikidata
-              </Button>
+              </a>
             )}
-            <Button href="/" variant="quiet" size="large">
+            <Link className="button button-quiet button-large" href="/">
               Return home
-            </Button>
+            </Link>
           </>
         }
       >

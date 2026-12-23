@@ -2,7 +2,7 @@ import { useId } from 'react'
 import type { Proposal, StatementItem } from '@/lib/actions'
 import { DecisionButtons } from './DecisionButtons'
 import { SourceItem } from './SourceItem'
-import { useSourceNavigation } from './SourceNavigation'
+import { useSourceNavigation } from './SourceWorkspace'
 import { proposalDetails, snapshot } from './statementValues'
 
 interface ProposalViewProps {

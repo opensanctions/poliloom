@@ -1,3 +1,4 @@
+import userEvent from '@testing-library/user-event'
 import { screen, waitFor, render, fireEvent } from '@testing-library/react'
 import {
   mockUseSearchParams,
@@ -133,6 +134,28 @@ describe('Home page', () => {
     click('Show all countries')
     expect(mockSetCountries).toHaveBeenCalledWith([])
     expect(mockRouterReplace).toHaveBeenCalledWith('/')
+  })
+
+  it('lets keyboard users skip the full checklist after choosing a country with Enter', async () => {
+    const user = userEvent.setup()
+    const view = (countryQids: string[]) => {
+      mockUseFilters.mockReturnValue({ ...defaultFiltersContext, countryQids })
+      return <HomeContent {...options} tutorialCompleted />
+    }
+    const { rerender } = render(view([]))
+    click('Filter by country')
+    await user.type(screen.getByRole('searchbox', { name: 'Search countries' }), 'cote{Enter}')
+    expect(mockSetCountries).toHaveBeenCalledWith(['Q1008'])
+    rerender(view(['Q1008']))
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Skip to actions' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Clear all' })).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Done' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(screen.getByText('Côte d’Ivoire')).toBeVisible()
   })
 
   it('filters countries without losing choices and applies changes before Done', () => {
