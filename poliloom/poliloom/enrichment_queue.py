@@ -3,7 +3,7 @@
 import os
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import any_, case, exists, func, or_, select
+from sqlalchemy import and_, any_, case, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from .models.base import RelationType
@@ -45,31 +45,34 @@ def _source_cooldown_cutoff():
     )
 
 
-def _eligible_links_query(languages: list[str]):
-    """Select eligible Wikipedia links in the requested languages."""
+def _eligible_link(languages: list[str]):
+    """Match Wikipedia links in the requested languages outside cooldown."""
     recent_source = exists(
         select(1)
         .select_from(EntitySource)
-        .join(Source, Source.id == EntitySource.source_id)
+        .join(Source)
         .where(
             EntitySource.subject_id == WikipediaLink.subject_id,
             Source.wikipedia_project_id == WikipediaLink.wikipedia_project_id,
             Source.fetch_timestamp >= _source_cooldown_cutoff(),
         )
     )
-    matching_language = select(WikidataRelation.child_entity_id).where(
-        WikidataRelation.relation_type == RelationType.LANGUAGE_OF_WORK,
-        WikidataRelation.parent_entity_id.in_(languages),
-    )
-    # Resolve the small set of matching projects once, so PostgreSQL can walk
-    # the ranking index and stop at the first politician with an eligible link.
+    # Match languages per project. Starting from all P407 statements for a
+    # common language also pulls in thousands of unrelated works.
     projects = (
         select(WikipediaProject.wikidata_id)
-        .where(WikipediaProject.wikidata_id.in_(matching_language))
+        .join(
+            WikidataRelation,
+            WikidataRelation.child_entity_id == WikipediaProject.wikidata_id,
+        )
+        .where(WikidataRelation.relation_type == RelationType.LANGUAGE_OF_WORK)
+        .group_by(WikipediaProject.wikidata_id)
+        .having(func.bool_or(WikidataRelation.parent_entity_id.in_(languages)))
         .cte("projects")
     )
     project_ids = select(projects.c.wikidata_id)
-    return select(WikipediaLink).where(
+    # Resolve projects once, short-circuiting the ranking scan on an empty set.
+    return and_(
         project_ids.exists(),
         WikipediaLink.wikipedia_project_id
         == any_(func.array(project_ids.scalar_subquery())),
@@ -86,8 +89,10 @@ def create_enrichment_sources(
     bounds one user's fan-out; project QID order makes the selection stable.
     """
     links = db.scalars(
-        _eligible_links_query(languages)
-        .where(WikipediaLink.subject_id == subject.wikidata_id)
+        select(WikipediaLink)
+        .where(
+            WikipediaLink.subject_id == subject.wikidata_id, _eligible_link(languages)
+        )
         .order_by(WikipediaLink.wikipedia_project_id)
         .limit(MAX_ENRICHMENT_SOURCES)
     ).all()
@@ -110,23 +115,22 @@ def enrichment_candidates_query(
     countries: list[str] | None = None,
 ):
     """Rank the least complete politicians first, using languages only for eligibility."""
-    eligible = _eligible_links_query(languages).where(
-        WikipediaLink.subject_id == Politician.wikidata_id
-    )
-    query = (
+    eligible = select(WikipediaLink.subject_id).where(_eligible_link(languages))
+    if countries:
+        # Probe the subject/project index for these citizens before ranking.
+        # A plain IN subquery can walk the entire ranking for sparse matches.
+        citizens = select(Statement.subject_id).where(
+            Statement.property_id == "P27", Statement.entity_id.in_(countries)
+        )
+        eligible = eligible.where(
+            WikipediaLink.subject_id == any_(func.array(citizens.scalar_subquery()))
+        )
+    return (
         select(Politician)
-        .where(eligible.exists())
+        .where(Politician.wikidata_id.in_(eligible))
         .order_by(
             Politician.completeness_score,
             func.length(Politician.wikidata_id).desc(),
             Politician.wikidata_id.desc(),
         )
     )
-    if countries:
-        citizens = select(Statement.subject_id).where(
-            Statement.property_id == "P27", Statement.entity_id.in_(countries)
-        )
-        query = query.where(
-            Politician.wikidata_id == any_(func.array(citizens.scalar_subquery()))
-        )
-    return query

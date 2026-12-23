@@ -9,7 +9,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic_ai import AgentRunError
 from sqlalchemy import exists, select
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.orm import Session, selectinload
 
 from .archiving import extract_source
 from .database import get_engine
@@ -44,8 +44,9 @@ def schedule_enrichments(
     exclude_qid: str | None = None,
 ) -> list[ScheduledEnrichment]:
     """Lock distinct politicians and create their Wikipedia sources in one batch."""
+    # Load subjects only for the rows that survive ranking and SKIP LOCKED.
     query = enrichment_candidates_query(languages, countries).options(
-        joinedload(Politician.wikidata_entity).load_only(WikidataEntity.wikidata_id)
+        selectinload(Politician.wikidata_entity).load_only(WikidataEntity.wikidata_id)
     )
     if exclude_qid:
         query = query.where(Politician.wikidata_id != exclude_qid)

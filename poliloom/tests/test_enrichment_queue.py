@@ -386,29 +386,35 @@ class TestEnrichmentCandidatesQuery:
             == []
         )
 
-    def test_query_with_combined_filters(
+    def test_combined_filters_match_any_project_language_and_rank_each_subject_once(
         self,
         db_session,
         sample_politician,
+        sample_country,
         sample_germany_country,
+        sample_wikipedia_link,
+        sample_german_language,
         sample_german_wikipedia_project,
         create_wikipedia_link,
         create_citizenship,
     ):
-        """Test combined language and country filtering."""
+        create_citizenship(sample_politician, sample_country)
+        db_session.add(
+            WikidataRelation(
+                child_entity_id=sample_wikipedia_link.wikipedia_project_id,
+                parent_entity_id=sample_german_language.wikidata_id,
+                relation_type=RelationType.LANGUAGE_OF_WORK,
+                statement_id="second-language",
+            )
+        )
+        # Only the second language on the same project matches.
+        query = enrichment_candidates_query(["Q188"], countries=["Q183", "Q30"])
+        assert db_session.scalars(query).all() == [sample_politician]
+
+        # Two matching citizenships and two eligible projects still give one candidate.
         create_citizenship(sample_politician, sample_germany_country)
-
-        # Create Wikipedia link
         create_wikipedia_link(sample_politician, sample_german_wikipedia_project)
-        db_session.flush()
-
-        # Query with both filters
-        query = enrichment_candidates_query(languages=["Q188"], countries=["Q183"])
-        result = db_session.execute(query).scalars().all()
-
-        # Should find politician matching both filters
-        assert len(result) == 1
-        assert result[0].wikidata_id == sample_politician.wikidata_id
+        assert db_session.scalars(query).all() == [sample_politician]
 
     def test_query_excludes_politician_not_matching_country_filter(
         self,
