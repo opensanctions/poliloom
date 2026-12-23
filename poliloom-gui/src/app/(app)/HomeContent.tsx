@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/Button'
 import { ContentPage } from '@/components/layout/Page'
 import { useFilters } from '@/contexts/FilterContext'
 import { useClaimPolitician } from '@/hooks/useClaimPolitician'
-import { CountryFilter, LanguageEditor, PreferenceSummary } from './ReviewPreferences'
+import { CountryFilter, LanguageEditor } from './ReviewPreferences'
 import type { Option } from './SearchableChecklist'
 
 interface HomeContentProps {
@@ -42,8 +42,13 @@ export function HomeContent({
 
   return (
     <ContentPage
-      title={tutorialCompleted ? 'Review sources' : 'Get started'}
-      description="Check facts about politicians before they go on Wikidata."
+      emoji={tutorialCompleted ? '📖' : '👋'}
+      title={tutorialCompleted ? 'Ready to review?' : 'Let’s get you started'}
+      description={
+        tutorialCompleted
+          ? 'Help improve Wikidata, one source at a time.'
+          : 'Help improve information about politicians from around the world on Wikidata.'
+      }
     >
       <Card>
         <div>
@@ -59,13 +64,24 @@ export function HomeContent({
               }}
             />
           ) : (
-            <PreferenceSummary
-              name="languages"
-              value={languageQids
-                .map((qid) => languages.find((l) => l.qid === qid)?.label ?? qid)
-                .join(', ')}
-              onEdit={() => setEditing(true)}
-            />
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <h2 className="text-sm text-foreground-muted">Languages you can read</h2>
+                <p className="mt-1 text-lg font-semibold wrap-anywhere">
+                  {new Intl.ListFormat('en').format(
+                    languageQids.map((qid) => languages.find((l) => l.qid === qid)?.label ?? qid),
+                  )}
+                </p>
+              </div>
+              <Button
+                variant="secondary"
+                size="small"
+                aria-label="Edit languages"
+                onClick={() => setEditing(true)}
+              >
+                Edit
+              </Button>
+            </div>
           )}
         </div>
         <CountryFilter countries={countries} selected={countryQids} onChange={changeCountries} />

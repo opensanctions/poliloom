@@ -33,6 +33,7 @@ describe('Reading languages', () => {
     mockUseFilters.mockReturnValue({ ...defaultFiltersContext, languageQids: null })
     document.cookie = `${LEGACY_LANGUAGES_COOKIE}=Q1860; Path=/`
     const { rerender } = render(<HomeContent {...options} tutorialCompleted={false} />)
+    expect(screen.getByRole('heading', { name: 'Let’s get you started' })).toBeVisible()
     expect(screen.queryByRole('link', { name: 'Start tutorial' })).not.toBeInTheDocument()
     const english = screen.getByRole('checkbox', { name: 'English' })
     expect(english).toBeChecked()
@@ -92,6 +93,13 @@ describe('Reading languages', () => {
 })
 
 describe('Home page', () => {
+  it('welcomes returning reviewers with their saved reading languages', () => {
+    mockUseFilters.mockReturnValue({ ...defaultFiltersContext, languageQids: ['Q1860', 'Q7411'] })
+    render(<HomeContent {...options} tutorialCompleted />)
+    expect(screen.getByRole('heading', { name: 'Ready to review?' })).toBeVisible()
+    expect(screen.getByText('English and Dutch')).toBeVisible()
+  })
+
   it('claims work only when starting a session, using saved languages and active countries', async () => {
     mockFetch.mockResolvedValueOnce(Response.json({ wikidata_id: 'Q12345' }))
     mockUseFilters.mockReturnValue({
@@ -134,7 +142,7 @@ describe('Home page', () => {
     }
     const { rerender } = render(view([]))
     expect(screen.getByText('Worldwide')).toBeVisible()
-    click('Edit countries')
+    click('Filter by country')
     const search = screen.getByRole('searchbox', { name: 'Search countries' })
     expect(screen.getAllByRole('checkbox')).toHaveLength(2)
     fireEvent.change(search, { target: { value: 'cote' } })
@@ -146,6 +154,9 @@ describe('Home page', () => {
     expect(mockSetCountries).toHaveBeenLastCalledWith(['Q1008', 'Q30'])
     rerender(view(['Q1008', 'Q30']))
     expect(screen.getByRole('checkbox', { name: 'Côte d’Ivoire' })).toBeChecked()
+    click('Done')
+    expect(screen.getByText('United States, Côte d’Ivoire')).toBeVisible()
+    click('Change countries')
     click('Clear all')
     expect(mockSetCountries).toHaveBeenLastCalledWith([])
     rerender(view([]))

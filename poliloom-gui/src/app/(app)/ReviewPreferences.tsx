@@ -3,30 +3,6 @@ import { Button } from '@/components/ui/Button'
 import { LEGACY_LANGUAGES_COOKIE, setCookie } from '@/lib/cookies'
 import { SearchableChecklist, type Option } from './SearchableChecklist'
 
-export function PreferenceSummary({
-  name,
-  value,
-  onEdit,
-}: {
-  name: 'languages' | 'countries'
-  value: string
-  onEdit: () => void
-}) {
-  return (
-    <div className="flex items-center justify-between gap-4">
-      <div>
-        <h2 className="font-semibold">
-          {name === 'languages' ? 'Languages you can read' : 'Countries'}
-        </h2>
-        <p className="mt-1 wrap-anywhere text-foreground-secondary">{value}</p>
-      </div>
-      <Button variant="secondary" size="small" aria-label={`Edit ${name}`} onClick={onEdit}>
-        Edit
-      </Button>
-    </div>
-  )
-}
-
 function PreferenceActions({
   count,
   empty,
@@ -83,9 +59,7 @@ export function LanguageEditor({
         {onCancel ? 'Languages you can read' : 'What languages can you read?'}
       </legend>
       <p className="mt-1 mb-4 text-sm text-foreground-muted">
-        {!onCancel && initial.length > 0
-          ? 'Check our suggestions and add any other languages you can read.'
-          : 'Select all the languages you can read to help us find sources for you.'}
+        We’ll find sources in languages you’re comfortable reading.
       </p>
       <SearchableChecklist
         name="languages"
@@ -124,16 +98,17 @@ export function CountryFilter({
   const [open, setOpen] = useState(false)
   if (!open) {
     return (
-      <PreferenceSummary
-        name="countries"
-        value={
-          countries
+      <div className="flex items-center justify-between gap-2 py-2! text-sm text-foreground-muted">
+        <p className="wrap-anywhere">
+          {countries
             .filter(({ qid }) => selected.includes(qid))
             .map((c) => c.label)
-            .join(', ') || 'Worldwide'
-        }
-        onEdit={() => setOpen(true)}
-      />
+            .join(', ') || 'Worldwide'}
+        </p>
+        <Button variant="quiet" size="small" className="shrink-0" onClick={() => setOpen(true)}>
+          {selected.length ? 'Change countries' : 'Filter by country'}
+        </Button>
+      </div>
     )
   }
 
