@@ -20,16 +20,24 @@ export function DecisionCountProvider({
   return <DecisionCount value={count}>{children}</DecisionCount>
 }
 
-export function DecisionCountButton() {
+export function DecisionCountButton({
+  current,
+  onNavigate,
+}: {
+  current?: boolean
+  onNavigate?: () => void
+}) {
   const count = useContext(DecisionCount)
   return (
     <Link
-      className="button button-quiet button-small"
+      className={`button ${current ? 'button-secondary' : 'button-quiet'}`}
       href="/stats"
+      aria-current={current ? 'page' : undefined}
+      onNavigate={onNavigate}
       title="Total accepted and rejected statements"
       aria-label={`Community stats: ${count} decisions`}
     >
-      <span className="lg:hidden me-2">Stats</span>
+      <span className="lg:hidden">Stats</span>
       <SpinningCounter value={count} />
     </Link>
   )

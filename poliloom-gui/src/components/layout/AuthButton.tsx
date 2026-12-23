@@ -10,7 +10,7 @@ export function AuthButton() {
   const signedIn = status === 'authenticated'
   return (
     <button
-      className="button button-quiet button-small"
+      className="button button-quiet"
       onClick={() =>
         signedIn ? signOut({ callbackUrl: '/login' }) : signIn('wikimedia', { callbackUrl: '/' })
       }
