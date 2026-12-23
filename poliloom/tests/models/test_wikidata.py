@@ -391,7 +391,7 @@ class TestCleanupOutsideHierarchy:
 
         from poliloom.models import Position
 
-        # Create a position hierarchy root (Q4164871 is in Position._hierarchy_roots)
+        # Create a position hierarchy root
         self._create_hierarchy(db_session, "Q4164871", ["Q100"])
 
         # Create a position inside the hierarchy
@@ -474,7 +474,7 @@ class TestCleanupOutsideHierarchy:
         # Create main hierarchy
         self._create_hierarchy(db_session, "Q4164871", ["Q100"])
 
-        # Create ignored branch hierarchy (Q12737077 is in Position._hierarchy_ignore)
+        # Create ignored branch hierarchy (occupation)
         self._create_hierarchy(db_session, "Q12737077", ["Q500"])
 
         # Create position in valid hierarchy
@@ -604,14 +604,12 @@ class TestCleanupOutsideHierarchy:
         """Test that entity without hierarchy config returns zero removed."""
         from poliloom.models import WikipediaProject
 
-        # WikipediaProject has _hierarchy_roots = None (not configured)
-        # So cleanup should return 0 entities removed
         stats = WikipediaProject.cleanup_outside_hierarchy(db_session)
 
         assert stats["entities_removed"] == 0
 
     def test_entity_in_both_valid_and_ignored_branch_is_removed(self, db_session):
-        """Test that entity in both valid and ignored branches is removed (ignored wins)."""
+        """Weak exclusion takes precedence over weak inclusion."""
         from sqlalchemy import text
 
         from poliloom.models import Position
@@ -619,7 +617,7 @@ class TestCleanupOutsideHierarchy:
         # Create valid hierarchy branch
         self._create_hierarchy(db_session, "Q4164871", ["Q100"])
 
-        # Create ignored hierarchy branch (Q12737077 is in Position._hierarchy_ignore)
+        # Create ignored hierarchy branch (occupation)
         self._create_hierarchy(db_session, "Q12737077", ["Q500"])
 
         # Create position that is instance of BOTH valid and ignored classes
@@ -671,7 +669,6 @@ class TestCleanupOutsideHierarchy:
         from poliloom.models import Position
 
         # Create hierarchy: Q4164871 -> Q100 -> Q12737077 (ignored) -> Q500
-        # Q12737077 is in Position._hierarchy_ignore
         self._create_hierarchy(db_session, "Q4164871", ["Q100"])
 
         # Make Q12737077 a child of Q100 (within valid hierarchy)
@@ -720,14 +717,22 @@ class TestCleanupOutsideHierarchy:
         assert len(remaining) == 1
         assert remaining[0][0] == "Q200"
 
+    def test_strong_exclusion_vetoes_strong_inclusion(self, db_session):
+        from poliloom.models import Position
+
+        self._create_hierarchy(db_session, "Q486839", ["Q100"])  # member of parliament
+        self._create_hierarchy(db_session, "Q618779", ["Q200"])  # award
+        self._create_position_in_hierarchy(db_session, "Q200", "Q100")
+
+        assert Position.preview_outside_hierarchy(db_session)["entities_removed"] == 1
+
     def test_multiple_roots_keeps_entities_from_all_roots(self, db_session):
         """Test cleanup with multiple hierarchy roots keeps entities from all roots."""
         from sqlalchemy import text
 
         from poliloom.models import Position
 
-        # Position has multiple roots: Q4164871, Q29645880, Q29918328, Q707492
-        # Create hierarchies for two of them
+        # Create a weak and a strong inclusion hierarchy
         self._create_hierarchy(db_session, "Q4164871", ["Q100"])
         self._create_hierarchy(db_session, "Q29645880", ["Q200"])
 

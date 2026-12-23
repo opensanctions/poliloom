@@ -457,15 +457,8 @@ def clean_entities(dry_run):
     Run index-rebuild separately to refresh search.
 
     This command removes positions, locations, countries, and languages that don't
-    match the hierarchy rules defined in each entity class (_hierarchy_roots and
-    _hierarchy_ignore). It's useful after changing hierarchy definitions to clean
-    up existing data.
-
-    Entity types cleaned:
-    - Positions: Uses position roots and ignore lists
-    - Locations: Uses location roots
-    - Countries: Uses country roots and ignore lists
-    - Languages: Uses language roots
+    match the hierarchy rules used during import. Position rules are evaluated
+    in order: strong exclusion, strong inclusion, weak exclusion, weak inclusion.
 
     Steps performed:
     1. Identify entities outside current hierarchy

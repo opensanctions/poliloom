@@ -25,16 +25,28 @@ from . import worker_engine
 logger = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True)
+class PreparedRule:
+    include: bool
+    direct_ids: frozenset[str]
+    parent_ids: frozenset[str]
+
+
 @dataclass
 class EntityCollection:
     """Collection for tracking entities, relations, and metadata for a specific entity type."""
 
     model_class: type
-    shared_classes: frozenset[str]
-    ignored_classes: frozenset[str] = field(default_factory=frozenset)
+    rules: tuple[PreparedRule, ...] = ()
     entities: list[dict] = field(default_factory=list)
     relations: list[dict] = field(default_factory=list)
     count: int = 0
+
+    def matches(self, entity_id: str, parents: set[str]) -> bool:
+        for rule in self.rules:
+            if entity_id in rule.direct_ids or not parents.isdisjoint(rule.parent_ids):
+                return rule.include
+        return False
 
     def add_entity(self, entity_data: dict) -> None:
         """Add an entity to the collection."""
@@ -99,12 +111,11 @@ class EntityCollection:
 def _process_supporting_entities_chunk(
     entities: Iterator[WikidataEntityProcessor],
     *,
-    classes: dict[type, tuple[frozenset[str], frozenset[str]]],
+    rules: dict[type, tuple[PreparedRule, ...]],
     batch_size: int,
 ) -> dict[str, int]:
     entity_collections = [
-        EntityCollection(model, included, ignored)
-        for model, (included, ignored) in classes.items()
+        EntityCollection(model, model_rules) for model, model_rules in rules.items()
     ]
     with Session(worker_engine()) as session:
         for entity in entities:
@@ -117,12 +128,10 @@ def _process_supporting_entities_chunk(
             subclass_ids = entity.get_subclass_of_ids()
             all_class_ids = instance_ids.union(subclass_ids)
 
-            # Either kind of parent can qualify the entity or veto the match.
             matching_collections = [
                 collection
                 for collection in entity_collections
-                if not all_class_ids.isdisjoint(collection.shared_classes)
-                and all_class_ids.isdisjoint(collection.ignored_classes)
+                if collection.matches(entity_id, all_class_ids)
             ]
             if not matching_collections:
                 continue
@@ -171,26 +180,33 @@ def _process_supporting_entities_chunk(
 def import_entities(dump_file_path: str, batch_size: int = 1000) -> None:
     """Classify supporting entities using the previously imported hierarchy."""
     with Session(get_engine()) as session:
-        classes = {
-            model: (
-                WikidataRelation.query_descendants(session, model._hierarchy_roots),
-                WikidataRelation.query_descendants(session, model._hierarchy_ignore),
+        rules = {
+            model: tuple(
+                PreparedRule(
+                    include,
+                    frozenset(direct),
+                    WikidataRelation.query_descendants(session, roots),
+                )
+                for include, roots, direct in model.hierarchy_rules()
             )
             for model in (Position, Location, Country, Language)
         }
         # Wikipedia projects have a flat structure, not a hierarchy.
-        classes[WikipediaProject] = (frozenset({"Q10876391"}), frozenset())
-
-    for model, (included, ignored) in classes.items():
-        logger.info(
-            "Prepared %d %s classes, %d ignored",
-            len(included),
-            model.__name__,
-            len(ignored),
+        rules[WikipediaProject] = (
+            PreparedRule(True, frozenset(), frozenset({"Q10876391"})),
         )
 
+    for model, model_rules in rules.items():
+        for rule in model_rules:
+            logger.info(
+                "Prepared %d %s classes to %s",
+                len(rule.parent_ids),
+                model.__name__,
+                "include" if rule.include else "exclude",
+            )
+
     process = partial(
-        _process_supporting_entities_chunk, classes=classes, batch_size=batch_size
+        _process_supporting_entities_chunk, rules=rules, batch_size=batch_size
     )
     total_counts = Counter()
     for counts in parallel_scan(dump_file_path, process):

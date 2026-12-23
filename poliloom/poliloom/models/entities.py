@@ -11,7 +11,7 @@ from .base import (
     TimestampMixin,
     UpsertMixin,
 )
-from .wikidata import WikidataEntityMixin
+from .wikidata import HierarchyRule, WikidataEntityMixin
 
 
 class Country(
@@ -30,15 +30,16 @@ class Country(
     _upsert_update_columns: ClassVar[list[str]] = ["iso_code"]
 
     # Hierarchy configuration for import filtering and cleanup
-    _hierarchy_roots: ClassVar[list[str]] = [
-        "Q6256",  # country
-        "Q3624078",  # sovereign state
-        "Q20181813",  # disputed territory
-        "Q1520223",  # constituent country
-        "Q1489259",  # dependent territory
-        "Q1048835",  # political territorial entity
-    ]
-    _hierarchy_ignore: ClassVar[list[str]] = []
+    _hierarchy: ClassVar[dict[HierarchyRule, list[str]]] = {
+        HierarchyRule.WEAK_INCLUDE: [
+            "Q6256",  # country
+            "Q3624078",  # sovereign state
+            "Q20181813",  # disputed territory
+            "Q1520223",  # constituent country
+            "Q1489259",  # dependent territory
+            "Q1048835",  # political territorial entity
+        ]
+    }
 
     # Cleanup configuration: property ID whose statements are deleted when cleaning hierarchy
     _cleanup_property_type = "P27"
@@ -92,8 +93,9 @@ class Language(
     ]
 
     # Hierarchy configuration for import filtering and cleanup
-    _hierarchy_roots: ClassVar[list[str]] = ["Q34770"]  # language
-    _hierarchy_ignore: ClassVar[list[str]] = []
+    _hierarchy: ClassVar[dict[HierarchyRule, list[str]]] = {
+        HierarchyRule.WEAK_INCLUDE: ["Q34770"],  # language
+    }
 
     # Cleanup configuration: no properties reference languages
     _cleanup_property_type = None
@@ -235,11 +237,12 @@ class Location(
     _search_indexed = True
 
     # Hierarchy configuration for import filtering and cleanup
-    _hierarchy_roots: ClassVar[list[str]] = [
-        "Q486972",  # human settlement
-        "Q56061",  # administrative territorial entity
-    ]
-    _hierarchy_ignore: ClassVar[list[str]] = []
+    _hierarchy: ClassVar[dict[HierarchyRule, list[str]]] = {
+        HierarchyRule.WEAK_INCLUDE: [
+            "Q486972",  # human settlement
+            "Q56061",  # administrative territorial entity
+        ]
+    }
 
     # Cleanup configuration: property ID whose statements are deleted when cleaning hierarchy
     _cleanup_property_type = "P19"
@@ -275,25 +278,33 @@ class Position(
     _search_indexed = True
 
     # Hierarchy configuration for import filtering and cleanup
-    _hierarchy_roots: ClassVar[list[str]] = [
-        "Q4164871",  # position
-        "Q29645880",  # ambassador of a country
-        "Q29645886",  # ambassador to a country
-        "Q707492",  # military chief of staff
-    ]
-    _hierarchy_ignore: ClassVar[list[str]] = [
-        "Q114962596",  # historical position
-        "Q193622",  # order
-        "Q60754876",  # grade of an order
-        "Q618779",  # award
-        "Q4240305",  # cross
-        "Q120560",  # minor basilica
-        "Q2977",  # cathedral
-        "Q63187345",  # religious occupation
-        "Q29982545",  # function in the Evangelical Church of Czech Brethren
-        "Q12737077",  # occupation
-        "Q4504549",  # religious figure
-    ]
+    _hierarchy: ClassVar[dict[HierarchyRule, list[str]]] = {
+        HierarchyRule.STRONG_EXCLUDE: [
+            "Q114962596",  # historical position
+            "Q193622",  # order
+            "Q60754876",  # grade of an order
+            "Q618779",  # award
+            "Q4240305",  # cross
+            "Q120560",  # minor basilica
+            "Q2977",  # cathedral
+        ],
+        HierarchyRule.STRONG_INCLUDE: [
+            "Q29645880",  # ambassador of a country
+            "Q29645886",  # ambassador to a country
+            "Q707492",  # military chief of staff
+            "Q486839",  # member of parliament
+            "Q1758037",  # speaker
+            "Q708492",  # council member
+            "Q1553195",  # party leader
+        ],
+        HierarchyRule.WEAK_EXCLUDE: [
+            "Q12737077",  # occupation
+            "Q63187345",  # religious occupation
+            "Q4504549",  # religious role
+            "Q29982545",  # function in the Evangelical Church of Czech Brethren
+        ],
+        HierarchyRule.WEAK_INCLUDE: ["Q4164871"],  # position
+    }
 
     # Cleanup configuration: property ID whose statements are deleted when cleaning hierarchy
     _cleanup_property_type = "P39"

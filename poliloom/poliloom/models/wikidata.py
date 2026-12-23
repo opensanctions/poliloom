@@ -1,6 +1,7 @@
 """Wikidata entity models for hierarchy and relationship tracking."""
 
 from datetime import UTC, datetime
+from enum import Enum, auto
 from typing import ClassVar
 
 from sqlalchemy import (
@@ -12,6 +13,8 @@ from sqlalchemy import (
     and_,
     cast,
     delete,
+    except_,
+    false,
     func,
     literal,
     select,
@@ -37,6 +40,19 @@ from .base import (
     UpsertMixin,
 )
 from .statement import Statement
+
+
+class HierarchyRule(Enum):
+    """First matching rule wins, in declaration order."""
+
+    STRONG_EXCLUDE = auto()
+    STRONG_INCLUDE = auto()
+    WEAK_EXCLUDE = auto()
+    WEAK_INCLUDE = auto()
+
+    @property
+    def includes(self) -> bool:
+        return self in (HierarchyRule.STRONG_INCLUDE, HierarchyRule.WEAK_INCLUDE)
 
 
 class WikidataEntityMixin:
@@ -78,33 +94,44 @@ class WikidataEntityMixin:
         )
 
     # Default hierarchy configuration - override in subclasses
-    _hierarchy_roots = None
-    _hierarchy_ignore = None
+    _hierarchy: ClassVar[dict[HierarchyRule, list[str]]] = {}
     _cleanup_property_type = None
 
     @classmethod
-    def _has_parent_in(cls, descendants: CTE):
-        return (
-            select(1)
-            .where(
-                WikidataRelation.child_entity_id == cls.wikidata_id,
+    def hierarchy_rules(cls):
+        """Yield the same priority order and root matches for import and cleanup."""
+        for rule in HierarchyRule:
+            if roots := cls._hierarchy.get(rule):
+                # Weak inclusion names categories (e.g. position), not items to import.
+                direct = [] if rule is HierarchyRule.WEAK_INCLUDE else roots
+                yield rule.includes, roots, direct
+
+    @classmethod
+    def _outside_hierarchy(cls):
+        # Apply the lowest priority first so higher rules can add or remove
+        # entire sets of QIDs without scanning each closure for every entity.
+        included = select(WikidataEntity.wikidata_id.label("qid")).where(false())
+        for include, roots, direct in reversed(list(cls.hierarchy_rules())):
+            descendants = WikidataRelation.descendants_cte(roots)
+            matches = select(WikidataRelation.child_entity_id.label("qid")).where(
                 WikidataRelation.parent_entity_id == descendants.c.wikidata_id,
                 WikidataRelation.relation_type.in_(
                     (RelationType.INSTANCE_OF, RelationType.SUBCLASS_OF)
                 ),
             )
-            .correlate(cls)
-            .exists()
-        )
+            if direct:
+                matches = union_all(
+                    matches,
+                    select(WikidataEntity.wikidata_id).where(
+                        WikidataEntity.wikidata_id.in_(direct)
+                    ),
+                )
+            included = (
+                union_all(included, matches) if include else except_(included, matches)
+            )
 
-    @classmethod
-    def _outside_hierarchy(cls):
-        included = WikidataRelation.descendants_cte(cls._hierarchy_roots)
-        outside = ~cls._has_parent_in(included)
-        if cls._hierarchy_ignore:
-            ignored = WikidataRelation.descendants_cte(cls._hierarchy_ignore)
-            outside = outside | cls._has_parent_in(ignored)
-        return outside
+        eligible = included.subquery()
+        return ~select(1).where(eligible.c.qid == cls.wikidata_id).exists()
 
     @classmethod
     def _statements_referencing_outside_hierarchy(cls, outside: ColumnElement[bool]):
@@ -134,7 +161,7 @@ class WikidataEntityMixin:
             "total_entities": session.scalar(select(func.count()).select_from(cls)),
         }
 
-        if not cls._hierarchy_roots:
+        if not cls._hierarchy:
             return stats
 
         outside = cls._outside_hierarchy()
@@ -178,7 +205,7 @@ class WikidataEntityMixin:
             "total_entities": session.scalar(select(func.count()).select_from(cls)),
         }
 
-        if not cls._hierarchy_roots:
+        if not cls._hierarchy:
             return stats
 
         outside = cls._outside_hierarchy()

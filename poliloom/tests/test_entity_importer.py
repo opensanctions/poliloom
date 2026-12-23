@@ -19,15 +19,18 @@ from poliloom.models import (
 from poliloom.wikidata.entity_processor import WikidataEntityProcessor
 
 
-def test_import_positions_vetoes_ignored_instance_and_subclass_parents(
-    db_session, monkeypatch
-):
-    # The ignored root (occupation) is itself a descendant of the included
-    # root (position). Its descendants therefore appear in both closures.
-    hierarchy = [("Q4164871", "Q100"), ("Q100", "Q12737077"), ("Q12737077", "Q101")]
+def test_import_positions_by_hierarchy_priority(db_session, monkeypatch):
+    hierarchy = [
+        ("Q4164871", "Q100"),  # position
+        ("Q100", "Q12737077"),  # occupation is itself a position
+        ("Q12737077", "Q101"),
+        ("Q12737077", "Q707492"),  # military chief of staff
+        ("Q486839", "Q1055894"),  # member of parliament -> deputy
+        ("Q618779", "Q102"),  # award
+    ]
     db_session.add_all(
         WikidataEntity(wikidata_id=qid)
-        for qid in ("Q4164871", "Q100", "Q12737077", "Q101")
+        for qid in {q for edge in hierarchy for q in edge}
     )
     db_session.flush()
     db_session.add_all(
@@ -62,6 +65,12 @@ def test_import_positions_vetoes_ignored_instance_and_subclass_parents(
         position("Q200", P31="Q100"),
         position("Q201", P31="Q101", P279="Q100"),
         position("Q202", P31="Q100", P279="Q101"),
+        position("Q203", P31="Q12737077", P279="Q1055894"),
+        position("Q204", P31="Q707492"),
+        position("Q205", P31="Q1055894", P279="Q102"),
+        position("Q708492", P31="Q12737077"),  # council member itself
+        position("Q12737077", P279="Q100"),
+        position("Q4164871"),
     ]
     connection = db_session.connection()
     monkeypatch.setattr(entity_importer, "get_engine", lambda: connection)
@@ -72,7 +81,13 @@ def test_import_positions_vetoes_ignored_instance_and_subclass_parents(
 
     entity_importer.import_entities("unused.json")
 
-    assert set(db_session.scalars(select(Position.wikidata_id))) == {"Q200"}
+    assert set(db_session.scalars(select(Position.wikidata_id))) == {
+        "Q200",
+        "Q203",
+        "Q204",
+        "Q708492",
+    }
+    assert Position.preview_outside_hierarchy(db_session)["entities_removed"] == 0
 
 
 class TestWikidataEntityImporter:
@@ -99,7 +114,7 @@ class TestWikidataEntityImporter:
             },
         ]
 
-        collection = EntityCollection(model_class=Position, shared_classes=frozenset())
+        collection = EntityCollection(model_class=Position)
         for pos in positions:
             collection.add_entity(pos)
 
@@ -151,7 +166,7 @@ class TestWikidataEntityImporter:
                 },
             },
         ]
-        collection = EntityCollection(model_class=Position, shared_classes=frozenset())
+        collection = EntityCollection(model_class=Position)
         for pos in initial_positions:
             collection.add_entity(pos)
         collection.insert(db_session)
@@ -183,7 +198,7 @@ class TestWikidataEntityImporter:
                 },
             },  # New
         ]
-        collection = EntityCollection(model_class=Position, shared_classes=frozenset())
+        collection = EntityCollection(model_class=Position)
         for pos in positions_with_duplicates:
             collection.add_entity(pos)
         collection.insert(db_session)
@@ -209,7 +224,7 @@ class TestWikidataEntityImporter:
 
     def test_insert_positions_batch_empty(self, db_session):
         """Test inserting empty batch of positions."""
-        collection = EntityCollection(model_class=Position, shared_classes=frozenset())
+        collection = EntityCollection(model_class=Position)
 
         # Should handle empty batch gracefully without errors
         collection.insert(db_session)
@@ -239,7 +254,7 @@ class TestWikidataEntityImporter:
             },
         ]
 
-        collection = EntityCollection(model_class=Location, shared_classes=frozenset())
+        collection = EntityCollection(model_class=Location)
         for loc in locations:
             collection.add_entity(loc)
 
@@ -290,7 +305,7 @@ class TestWikidataEntityImporter:
             },
         ]
 
-        collection = EntityCollection(model_class=Location, shared_classes=frozenset())
+        collection = EntityCollection(model_class=Location)
         for loc in locations:
             collection.add_entity(loc)
         collection.insert(db_session)
@@ -314,7 +329,7 @@ class TestWikidataEntityImporter:
                 },
             },  # New
         ]
-        collection = EntityCollection(model_class=Location, shared_classes=frozenset())
+        collection = EntityCollection(model_class=Location)
         for loc in locations_with_duplicates:
             collection.add_entity(loc)
         collection.insert(db_session)
@@ -357,7 +372,7 @@ class TestWikidataEntityImporter:
             },
         ]
 
-        collection = EntityCollection(model_class=Country, shared_classes=frozenset())
+        collection = EntityCollection(model_class=Country)
         for country in countries:
             collection.add_entity(country)
 
@@ -391,7 +406,7 @@ class TestWikidataEntityImporter:
         ]
 
         # Insert first time
-        collection = EntityCollection(model_class=Country, shared_classes=frozenset())
+        collection = EntityCollection(model_class=Country)
         for country in countries:
             collection.add_entity(country)
         collection.insert(db_session)
@@ -408,7 +423,7 @@ class TestWikidataEntityImporter:
                 },
             },
         ]
-        collection = EntityCollection(model_class=Country, shared_classes=frozenset())
+        collection = EntityCollection(model_class=Country)
         for country in updated_countries:
             collection.add_entity(country)
         collection.insert(db_session)
@@ -445,7 +460,7 @@ class TestWikidataEntityImporter:
             },
         ]
 
-        collection = EntityCollection(model_class=Language, shared_classes=frozenset())
+        collection = EntityCollection(model_class=Language)
         for lang in languages:
             collection.add_entity(lang)
         collection.insert(db_session)
@@ -486,7 +501,7 @@ class TestWikidataEntityImporter:
         ]
 
         # Insert first time
-        collection = EntityCollection(model_class=Language, shared_classes=frozenset())
+        collection = EntityCollection(model_class=Language)
         for lang in languages:
             collection.add_entity(lang)
         collection.insert(db_session)
@@ -504,7 +519,7 @@ class TestWikidataEntityImporter:
                 },
             },
         ]
-        collection = EntityCollection(model_class=Language, shared_classes=frozenset())
+        collection = EntityCollection(model_class=Language)
         for lang in updated_languages:
             collection.add_entity(lang)
         collection.insert(db_session)
@@ -539,9 +554,7 @@ class TestWikidataEntityImporter:
             },
         ]
 
-        collection = EntityCollection(
-            model_class=WikipediaProject, shared_classes=frozenset()
-        )
+        collection = EntityCollection(model_class=WikipediaProject)
         for project in wikipedia_projects:
             collection.add_entity(project)
 
@@ -583,9 +596,7 @@ class TestWikidataEntityImporter:
         ]
 
         # Insert first time
-        collection = EntityCollection(
-            model_class=WikipediaProject, shared_classes=frozenset()
-        )
+        collection = EntityCollection(model_class=WikipediaProject)
         for project in wikipedia_projects:
             collection.add_entity(project)
         collection.insert(db_session)
@@ -601,9 +612,7 @@ class TestWikidataEntityImporter:
                 },
             },
         ]
-        collection = EntityCollection(
-            model_class=WikipediaProject, shared_classes=frozenset()
-        )
+        collection = EntityCollection(model_class=WikipediaProject)
         for project in updated_projects:
             collection.add_entity(project)
         collection.insert(db_session)
