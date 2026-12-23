@@ -17,7 +17,6 @@ from .evidence import extract_evidence
 from .models import (
     Language,
     Passage,
-    Politician,
     Source,
     SourceLanguage,
     SourceStatus,
@@ -39,8 +38,13 @@ def _detect_source_language(source: Source, document: JustHTML, db: Session) -> 
         return
 
     primary_code = lang.strip().lower().split("-", 1)[0]
-    languages = db.scalars(
-        select(Language).where(
+    languages = db.execute(
+        select(
+            Language.wikidata_id,
+            Language.iso_639_1,
+            Language.iso_639_2,
+            Language.iso_639_3,
+        ).where(
             or_(
                 Language.iso_639_1 == primary_code,
                 Language.iso_639_2 == primary_code,
@@ -76,7 +80,7 @@ def _detect_source_language(source: Source, document: JustHTML, db: Session) -> 
 
 
 async def _extract_passages(
-    db: Session, source: Source, politician: Politician, html: bytes
+    db: Session, source: Source, wikidata_id: str, html: bytes
 ) -> None:
     segments = await run_in_threadpool(segment_html, html)
     document = JustHTML(html.decode(), sanitize=False)
@@ -93,7 +97,6 @@ async def _extract_passages(
         return
 
     source_id = source.id
-    wikidata_id = politician.wikidata_id
     languages = prompt_languages(db, {source_id})
     entities = entity_context(db, {wikidata_id}, languages)
     # Keep the review document even if the extractor fails.
@@ -120,7 +123,7 @@ async def _extract_passages(
     )
 
 
-async def extract_source(db: Session, source: Source, politician: Politician) -> None:
+async def extract_source(db: Session, source: Source, wikidata_id: str) -> None:
     """Archive and store passages. Sources with new evidence await the editor."""
     try:
         storage = archive_storage()
@@ -144,7 +147,7 @@ async def extract_source(db: Session, source: Source, politician: Politician) ->
             path = await snapshot.derive_standalone_html(storage)
             html = await storage.read_artifact(path)
             source.standalone_html = path
-            await _extract_passages(db, source, politician, html)
+            await _extract_passages(db, source, wikidata_id, html)
     except Exception as exc:
         db.rollback()
         logger.exception("Processing failed for source %s", source.id)

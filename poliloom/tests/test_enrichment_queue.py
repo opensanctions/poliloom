@@ -168,7 +168,7 @@ class TestEnrichmentSourceSelection:
         db_session.flush()
 
         sources = create_enrichment_sources(
-            sample_politician,
+            sample_politician.wikidata_entity,
             db_session,
             languages=["Q1860", "Q188", "Q150", "Q1321"],
         )
@@ -197,7 +197,7 @@ class TestEnrichmentSourceSelection:
         db_session.flush()
 
         sources = create_enrichment_sources(
-            sample_politician,
+            sample_politician.wikidata_entity,
             db_session,
             languages=["Q1860", "Q188"],
         )
@@ -508,14 +508,14 @@ class TestCreateEnrichmentSources:
         db_session.flush()
 
         sources = create_enrichment_sources(
-            sample_politician, db_session, languages=["Q1860"]
+            sample_politician.wikidata_entity, db_session, languages=["Q1860"]
         )
         assert [source.wikipedia_project_id for source in sources] == [
             sample_wikipedia_link.wikipedia_project_id
         ]
         assert (
             create_enrichment_sources(
-                sample_politician, db_session, languages=["Q1860"]
+                sample_politician.wikidata_entity, db_session, languages=["Q1860"]
             )
             == []
         )
@@ -537,7 +537,7 @@ class TestCreateEnrichmentSources:
         old_fetch_timestamp = old_source.fetch_timestamp
 
         sources = create_enrichment_sources(
-            sample_politician, db_session, languages=["Q1860"]
+            sample_politician.wikidata_entity, db_session, languages=["Q1860"]
         )
         db_session.flush()
 

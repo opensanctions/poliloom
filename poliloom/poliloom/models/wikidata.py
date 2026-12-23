@@ -53,7 +53,7 @@ class WikidataEntityMixin:
 
     @declared_attr
     def wikidata_entity(cls):
-        return relationship("WikidataEntity", lazy="joined")
+        return relationship("WikidataEntity")
 
     @classmethod
     def find_similar(

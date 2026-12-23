@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import select
 
 from poliloom.models import Action, ActionClaim, ActionSkip, Politician
 from poliloom.sse import DecisionCountEvent
@@ -206,6 +207,27 @@ def test_first_decision_wins_even_after_another_reviewer_claims_the_action(
     assert action.is_accepted is False
     assert action.decided_by_user_id == "12345"
     apply.assert_not_awaited()
+
+
+@patch("poliloom.api.politicians.apply_action_group", new_callable=AsyncMock)
+def test_batch_decides_once_before_processing_skips(
+    apply, client, mock_auth, db_session, create_action
+):
+    first, second, third = (create_action() for _ in range(3))
+    result = submit(
+        client,
+        mock_auth,
+        [decision(first, False), decision(first)],
+        skips=[first, second, second, third],
+    ).json()
+
+    assert result["errors"] == [f"Action {first.id} is not pending"] * 2
+    assert first.is_accepted is False
+    apply.assert_not_awaited()
+    assert set(db_session.scalars(select(ActionSkip.action_id))) == {
+        second.id,
+        third.id,
+    }
 
 
 @pytest.mark.parametrize("skip", [False, True])

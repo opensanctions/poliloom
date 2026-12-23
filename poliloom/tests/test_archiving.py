@@ -47,7 +47,7 @@ class TestExtractSource:
     async def _process_html(self, html, db_session, source, sample_politician) -> None:
         snapshot = await captured_page(source.url, html)
         with patch("poliloom.archiving.Pravda.capture", return_value=snapshot):
-            await extract_source(db_session, source, sample_politician)
+            await extract_source(db_session, source, sample_politician.wikidata_id)
 
     async def test_identifies_poliloom_to_wikimedia(
         self, db_session, source, sample_politician
@@ -56,7 +56,7 @@ class TestExtractSource:
             client.return_value.capture.return_value = await captured_page(
                 source.url, "<p>Biography</p>"
             )
-            await extract_source(db_session, source, sample_politician)
+            await extract_source(db_session, source, sample_politician.wikidata_id)
 
         assert client.call_args.kwargs["user_agent"] == USER_AGENT
         client.return_value.capture.assert_awaited_once_with(source.url)
@@ -234,7 +234,7 @@ class TestExtractSource:
                 "pravda.Snapshot.derive_standalone_html", side_effect=OSError("storage")
             ),
         ):
-            await extract_source(db_session, source, sample_politician)
+            await extract_source(db_session, source, sample_politician.wikidata_id)
         assert source.status == SourceStatus.INTERNAL_ERROR
         assert source.snapshot_id == snapshot.id
         assert source.rendered_html == snapshot.rendered_html
@@ -249,7 +249,7 @@ class TestExtractSource:
             source.url, "Not found" if code else None, status=code, error=error
         )
         with patch("poliloom.archiving.Pravda.capture", return_value=snapshot):
-            await extract_source(db_session, source, sample_politician)
+            await extract_source(db_session, source, sample_politician.wikidata_id)
         assert source.status == SourceStatus.FETCH_ERROR
         assert source.http_status_code == code
         assert source.capture_error == error
@@ -267,7 +267,7 @@ class TestExtractSource:
         self, db_session, sample_politician, source, error, status
     ):
         with patch("poliloom.archiving.Pravda.capture", side_effect=error):
-            await extract_source(db_session, source, sample_politician)
+            await extract_source(db_session, source, sample_politician.wikidata_id)
         assert source.status == status
         assert source.snapshot_id is None
 

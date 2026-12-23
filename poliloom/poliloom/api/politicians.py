@@ -8,10 +8,10 @@ from datetime import UTC, datetime
 import httpx2
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.orm import Session, load_only, selectinload
 
 from ..database import get_db_session
 from ..enrichment_queue import create_enrichment_sources
@@ -21,11 +21,15 @@ from ..models import (
     Passage,
     Politician,
     Source,
-    SourceLanguage,
     WikidataEntity,
 )
 from ..proposals import action_group_key, fact_key
-from ..review_queue import claim_next, claim_visible_actions, claimable_action_ids
+from ..review_queue import (
+    claim_next,
+    claim_visible_actions,
+    claimable_action_ids,
+    source_language_visible,
+)
 from ..scheduling import (
     process_sources,
     schedule_enrichments,
@@ -47,6 +51,7 @@ from .schemas import (
     StatementResponse,
     TermMaps,
 )
+from .stats import decision_count
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -56,17 +61,13 @@ router = APIRouter()
 # =============================================================================
 
 
-def _politician_query(action_filter, sources):
+def _locked_subject(qid: str):
     """Membership gates access; all review data belongs to the subject."""
-    return select(Politician).options(
-        joinedload(Politician.wikidata_entity).options(
-            selectinload(WikidataEntity.statements),
-            selectinload(WikidataEntity.actions.and_(action_filter))
-            .selectinload(Action.passages)
-            .selectinload(Passage.source)
-            .selectinload(Source.source_languages),
-            selectinload(sources).selectinload(Source.source_languages),
-        )
+    return (
+        select(WikidataEntity)
+        .join(Politician)
+        .where(Politician.wikidata_id == qid)
+        .with_for_update(of=Politician)
     )
 
 
@@ -74,24 +75,13 @@ def _load_value_entities(
     db: Session, subject: WikidataEntity
 ) -> dict[str, WikidataEntity]:
     """Load terms for statement and action values in one query."""
-    entity_ids = {
-        entity_id
-        for entity_id in (
-            *(statement.entity_id for statement in subject.statements),
-            *(statement_entity_id(action.after) for action in subject.actions),
-        )
-        if entity_id is not None
-    }
-    return (
-        {
-            entity.wikidata_id: entity
-            for entity in db.execute(
-                select(WikidataEntity).where(WikidataEntity.wikidata_id.in_(entity_ids))
-            ).scalars()
-        }
-        if entity_ids
-        else {}
-    )
+    entity_ids = {statement.entity_id for statement in subject.statements}
+    entity_ids.update(statement_entity_id(action.after) for action in subject.actions)
+    entity_ids.discard(None)
+    if not entity_ids:
+        return {}
+    query = select(WikidataEntity).where(WikidataEntity.wikidata_id.in_(entity_ids))
+    return {entity.wikidata_id: entity for entity in db.scalars(query)}
 
 
 def _build_action_evidence(action: Action) -> list[ActionEvidenceResponse]:
@@ -212,42 +202,35 @@ async def get_politician(
     action_filter = Action.id.in_(
         claimable_action_ids(qid, user_id, languages, include_own_claims=True)
     )
-    source_filter = or_(
-        exists(
-            select(1).where(
-                SourceLanguage.source_id == Source.id,
-                SourceLanguage.language_id.in_(languages),
-            )
-        ),
-        ~exists(select(1).where(SourceLanguage.source_id == Source.id)),
-    )
     # The loader folds extra criteria into the relationship's secondary join.
     # Pass the rule as set membership so that join stays a single conjunct.
-    visible_source_ids = select(Source.id).where(source_filter)
-    query = (
-        _politician_query(
-            action_filter,
-            WikidataEntity.sources.and_(Source.id.in_(visible_source_ids)),
-        )
-        .where(Politician.wikidata_id == qid)
-        .execution_options(populate_existing=True)
-        .with_for_update(of=Politician)
+    visible_source_ids = select(Source.id).where(
+        source_language_visible(Source.id, languages)
     )
-
-    politician = db.scalar(query)
-
-    if not politician:
+    sources = WikidataEntity.sources.and_(Source.id.in_(visible_source_ids))
+    subject = db.scalar(
+        _locked_subject(qid)
+        .options(
+            selectinload(WikidataEntity.statements),
+            selectinload(WikidataEntity.actions.and_(action_filter))
+            .selectinload(Action.passages)
+            .joinedload(Passage.source)
+            .selectinload(Source.source_languages),
+            selectinload(sources).selectinload(Source.source_languages),
+        )
+        .execution_options(populate_existing=True)
+    )
+    if subject is None:
         raise HTTPException(status_code=404, detail="Politician not found")
 
-    subject = politician.wikidata_entity
     claim_visible_actions(db, user_id, subject.actions)
-    new_sources = create_enrichment_sources(politician, db, languages=languages)
+    source_ids = [s.id for s in create_enrichment_sources(subject, db, languages)]
 
     response = build_politician_response(subject, _load_value_entities(db, subject))
 
     db.commit()
-    if new_sources:
-        asyncio.create_task(process_sources([s.id for s in new_sources], qid))
+    if source_ids:
+        asyncio.create_task(process_sources(source_ids, qid))
 
     return response
 
@@ -268,77 +251,66 @@ async def patch_actions(
     Skips hide a pending action for the current user without deciding it.
     Missing actions (for example, retired duplicates) are ignored in both lists.
     """
-    errors = []
-
-    politician = db.get(Politician, qid, with_for_update={"of": Politician})
-    if not politician:
+    if db.get(Politician, qid, with_for_update=True) is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Politician with QID {qid} not found",
         )
 
     user_id = str(current_user.user_id)
+    # Lock once in a stable order, but apply decisions in request order before skips.
+    submitted = [(item.id, item.is_accepted) for item in request.actions]
+    submitted.extend((skip_id, None) for skip_id in request.skips)
+    locked = (
+        select(Action)
+        .where(Action.id.in_([aid for aid, _ in submitted]))
+        .options(load_only(Action.subject_id, Action.is_accepted))
+        .order_by(Action.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    actions = {action.id: action for action in db.scalars(locked)}
 
-    decided_actions = []
-    accepted_actions = []
-    processed_count = 0
-
-    for submitted in request.actions:
-        action = db.execute(
-            select(Action).where(Action.id == submitted.id).with_for_update()
-        ).scalar_one_or_none()
+    errors = []
+    accepted_ids = []
+    skips = []
+    decided = 0
+    for action_id, decision in submitted:
+        action = actions.get(action_id)
         if action is None:
             continue
         if action.subject_id != qid:
-            errors.append(f"Action {submitted.id} does not belong to politician {qid}")
-            continue
-        if action.is_accepted is not None:
-            errors.append(f"Action {submitted.id} is not pending")
-            continue
+            errors.append(f"Action {action_id} does not belong to politician {qid}")
+        elif action.is_accepted is not None:
+            errors.append(f"Action {action_id} is not pending")
+        elif decision is None:
+            skips.append({"user_id": user_id, "action_id": action_id})
+        else:
+            action.is_accepted = decision
+            action.decided_by_user_id = user_id
+            action.decided_at = datetime.now(UTC)
+            decided += 1
+            if decision:
+                accepted_ids.append(action_id)
 
-        action.is_accepted = submitted.is_accepted
-        action.decided_by_user_id = user_id
-        action.decided_at = datetime.now(UTC)
-        decided_actions.append(action)
-        processed_count += 1
-        if submitted.is_accepted:
-            accepted_actions.append(action)
-
-    for skip_id in request.skips:
-        action = db.execute(
-            select(Action).where(Action.id == skip_id).with_for_update()
-        ).scalar_one_or_none()
-        if action is None:
-            continue
-        if action.subject_id != qid:
-            errors.append(f"Action {skip_id} does not belong to politician {qid}")
-            continue
-        if action.is_accepted is not None:
-            errors.append(f"Action {skip_id} is not pending")
-            continue
-
+    if skips:
         db.execute(
-            pg_insert(ActionSkip)
-            .values(user_id=user_id, action_id=skip_id)
-            .on_conflict_do_nothing(index_elements=["action_id", "user_id"])
+            pg_insert(ActionSkip).on_conflict_do_nothing(
+                index_elements=["action_id", "user_id"]
+            ),
+            skips,
         )
-        processed_count += 1
-
-    # Broadcast updated decided-action count
-    if decided_actions:
-        total = (
-            db.execute(
-                select(func.count())
-                .select_from(Action)
-                .where(Action.is_accepted.isnot(None))
-            ).scalar()
-            or 0
-        )
-        event_bus.notify(DecisionCountEvent(total=total), db)
-
+    if decided:
+        event_bus.notify(DecisionCountEvent(total=decision_count(db)), db)
     db.commit()
 
-    for action_group in group_actions(accepted_actions):
+    # The commit expires the locked rows. Fetch full proposals only for approvals.
+    accepted = []
+    if accepted_ids:
+        query = select(Action).where(Action.id.in_(accepted_ids))
+        approvals = {action.id: action for action in db.scalars(query)}
+        accepted = [approvals[aid] for aid in accepted_ids if aid in approvals]
+    for action_group in group_actions(accepted):
         try:
             await apply_action_group(db, action_group, current_user.jwt_token)
         except (SQLAlchemyError, httpx2.HTTPError, ValueError, KeyError) as exc:
@@ -350,7 +322,7 @@ async def patch_actions(
 
     return PatchActionsResponse(
         success=not errors,
-        message=f"Recorded {processed_count} decisions or skips",
+        message=f"Recorded {decided + len(skips)} decisions or skips",
         errors=errors,
     )
 
@@ -370,28 +342,22 @@ async def create_source(
     Add a source link to a politician. Creates a Source and
     processes it in the background (fetch + extract). Returns 202 immediately.
     """
-    politician = db.get(Politician, qid, with_for_update={"of": Politician})
-    if not politician:
+    subject = db.scalar(
+        _locked_subject(qid).options(load_only(WikidataEntity.wikidata_id))
+    )
+    if subject is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Politician with QID {qid} not found",
         )
 
-    # Create Source
     source = Source(
-        url=request.url,
-        user_id=str(current_user.user_id),
+        url=request.url, user_id=str(current_user.user_id), subjects=[subject]
     )
     db.add(source)
     db.flush()
-    politician.wikidata_entity.sources.append(source)
+    response = SourceResponse(id=source.id, url=source.url, status=source.status)
     db.commit()
 
-    asyncio.create_task(process_sources([source.id], qid))
-
-    return SourceResponse(
-        id=source.id,
-        url=source.url,
-        status=source.status,
-        language_qids=[],
-    )
+    asyncio.create_task(process_sources([response.id], qid))
+    return response

@@ -388,14 +388,14 @@ async def edit(
     if not passages:
         return []
     with db.no_autoflush:
-        relevant = sorted(
-            (
-                s
-                for s in politician.wikidata_entity.statements
-                if statement_property_id(s.document) in _EDITABLE
-            ),
-            key=lambda s: s.wikidata_statement_id,
-        )
+        relevant = db.scalars(
+            select(Statement)
+            .where(
+                Statement.subject_id == politician.wikidata_id,
+                Statement.property_id.in_(_EDITABLE),
+            )
+            .order_by(Statement.wikidata_statement_id)
+        ).all()
         editor = _Editor(
             db,
             politician,

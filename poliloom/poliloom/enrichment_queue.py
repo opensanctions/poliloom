@@ -10,8 +10,8 @@ from .models.base import RelationType
 from .models.entities import WikipediaProject
 from .models.politician import Politician, WikipediaLink
 from .models.source import EntitySource, Source, SourceStatus
-from .models.statement import Statement, active_citizenship_conditions
-from .models.wikidata import WikidataRelation
+from .models.statement import Statement
+from .models.wikidata import WikidataEntity, WikidataRelation
 
 MAX_ENRICHMENT_SOURCES = 3
 
@@ -78,7 +78,7 @@ def _eligible_links_query(languages: list[str]):
 
 
 def create_enrichment_sources(
-    politician: Politician, db: Session, languages: list[str]
+    subject: WikidataEntity, db: Session, languages: list[str]
 ) -> list[Source]:
     """Create fresh source snapshots for requested languages.
 
@@ -87,17 +87,21 @@ def create_enrichment_sources(
     """
     links = db.scalars(
         _eligible_links_query(languages)
-        .where(WikipediaLink.subject_id == politician.wikidata_id)
+        .where(WikipediaLink.subject_id == subject.wikidata_id)
         .order_by(WikipediaLink.wikipedia_project_id)
         .limit(MAX_ENRICHMENT_SOURCES)
     ).all()
-    sources = []
-    for link in links:
-        source = Source(url=link.url, wikipedia_project_id=link.wikipedia_project_id)
-        db.add(source)
-        db.flush()
-        politician.wikidata_entity.sources.append(source)
-        sources.append(source)
+    sources = [
+        Source(
+            url=link.url,
+            wikipedia_project_id=link.wikipedia_project_id,
+            subjects=[subject],
+            source_languages=[],
+        )
+        for link in links
+    ]
+    db.add_all(sources)
+    db.flush()
     return sources
 
 
@@ -120,7 +124,7 @@ def enrichment_candidates_query(
     )
     if countries:
         citizens = select(Statement.subject_id).where(
-            *active_citizenship_conditions(Statement, countries=countries)
+            Statement.property_id == "P27", Statement.entity_id.in_(countries)
         )
         query = query.where(
             Politician.wikidata_id == any_(func.array(citizens.scalar_subquery()))

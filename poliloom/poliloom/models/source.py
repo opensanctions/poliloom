@@ -157,9 +157,7 @@ class Source(Base, TimestampMixin):
             WikidataRelation.child_entity_id == self.wikipedia_project_id,
             WikidataRelation.relation_type == RelationType.LANGUAGE_OF_WORK,
         )
-        language_ids = db.execute(language_query).scalars().all()
-
-        for language_id in language_ids:
+        for language_id in db.scalars(language_query):
             self.source_languages.append(SourceLanguage(language_id=language_id))
 
     def create_references_json(self) -> list:

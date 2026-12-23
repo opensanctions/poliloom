@@ -30,9 +30,7 @@ class DecisionCountResponse(BaseModel):
 
 def decision_count(db: Session) -> int:
     """Count all decided actions (accepted or discarded)."""
-    return db.scalars(
-        select(func.count()).select_from(Action).where(Action.is_accepted.is_not(None))
-    ).one()
+    return db.scalar(select(func.count(Action.is_accepted)))
 
 
 @router.get("/count", response_model=DecisionCountResponse)
@@ -93,16 +91,16 @@ async def get_stats(
     current_week_start = today - timedelta(days=today.weekday())
     num_weeks = cooldown_days // 7
 
+    recent_decisions = and_(
+        Action.is_accepted.is_not(None), Action.decided_at >= cooldown_cutoff
+    )
     timeseries_query = (
         select(
             func.date_trunc("week", Action.decided_at).label("week"),
             func.count().filter(Action.is_accepted.is_(True)).label("accepted"),
             func.count().filter(Action.is_accepted.is_(False)).label("discarded"),
         )
-        .where(
-            Action.is_accepted.is_not(None),
-            Action.decided_at >= cooldown_cutoff,
-        )
+        .where(recent_decisions)
         .group_by("week")
     )
     data_by_week = {
@@ -124,12 +122,9 @@ async def get_stats(
     # statements. Shows total, enriched (within cooldown), and decided counts.
 
     # CTE: Politicians with actions decided within cooldown
-    decided_politicians_cte = (
+    decided_politicians = (
         select(Action.subject_id)
-        .where(
-            Action.is_accepted.is_not(None),
-            Action.decided_at >= cooldown_cutoff,
-        )
+        .where(recent_decisions)
         .distinct()
         .cte("decided_politicians")
     )
@@ -137,7 +132,7 @@ async def get_stats(
     enriched_recently = exists(
         select(1)
         .select_from(EntitySource)
-        .join(Source, Source.id == EntitySource.source_id)
+        .join(Source)
         .where(
             EntitySource.subject_id == Politician.wikidata_id,
             Source.fetch_timestamp >= cooldown_cutoff,
@@ -151,7 +146,7 @@ async def get_stats(
             Statement.entity_id.label("wikidata_id"),
             politicians.label("total_count"),
             politicians.filter(enriched_recently).label("enriched_count"),
-            func.count(decided_politicians_cte.c.subject_id.distinct()).label(
+            func.count(decided_politicians.c.subject_id.distinct()).label(
                 "decided_count"
             ),
         )
@@ -166,8 +161,8 @@ async def get_stats(
         )
         # LEFT JOIN to decided politicians CTE
         .outerjoin(
-            decided_politicians_cte,
-            decided_politicians_cte.c.subject_id == Politician.wikidata_id,
+            decided_politicians,
+            decided_politicians.c.subject_id == Politician.wikidata_id,
         )
         .group_by(Statement.entity_id)
         .subquery("coverage_counts")
@@ -176,17 +171,7 @@ async def get_stats(
     # Terms are joined after aggregating: they depend only on the country QID, and
     # grouping by them sorts every politician row as JSONB.
     coverage_query = (
-        select(
-            coverage_counts.c.wikidata_id,
-            WikidataEntity.labels,
-            WikidataEntity.descriptions,
-            WikidataEntity.aliases,
-            coverage_counts.c.total_count,
-            coverage_counts.c.enriched_count,
-            coverage_counts.c.decided_count,
-        )
-        .select_from(coverage_counts)
-        # LEFT JOIN to get country terms (NULL when citizenship is absent)
+        select(coverage_counts, WikidataEntity)
         .outerjoin(
             WikidataEntity,
             WikidataEntity.wikidata_id == coverage_counts.c.wikidata_id,
@@ -194,25 +179,17 @@ async def get_stats(
         .order_by(coverage_counts.c.total_count.desc())
     )
 
-    country_results = db.execute(coverage_query).all()
-
     country_coverage = [
         CountryCoverage(
             wikidata_id=row.wikidata_id,
-            terms=(
-                TermMaps(
-                    labels=row.labels,
-                    descriptions=row.descriptions,
-                    aliases=row.aliases,
-                )
-                if row.labels is not None
-                else None
-            ),
+            terms=TermMaps.from_entity(row.WikidataEntity)
+            if row.WikidataEntity
+            else None,
             decided_count=row.decided_count,
             enriched_count=row.enriched_count,
             total_count=row.total_count,
         )
-        for row in country_results
+        for row in db.execute(coverage_query)
     ]
 
     return StatsResponse(

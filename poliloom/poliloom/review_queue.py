@@ -9,13 +9,13 @@ from sqlalchemy.orm import Session
 from .models import (
     Action,
     ActionClaim,
+    ActionEvidence,
     ActionSkip,
     Passage,
     Politician,
     SourceLanguage,
     Statement,
 )
-from .models.statement import active_citizenship_conditions
 
 
 def get_claim_ttl() -> timedelta:
@@ -27,19 +27,12 @@ def _live_claim():
     return ActionClaim.claimed_at > func.now() - get_claim_ttl()
 
 
-def _language_visible(languages: list[str]):
-    """Return the shared action language-visibility SQL predicate."""
-    source_languages = select(1).where(SourceLanguage.source_id == Passage.source_id)
+def source_language_visible(source_id, languages: list[str]):
+    """Sources without a known language are visible to everyone."""
+    links = select(1).where(SourceLanguage.source_id == source_id)
     return or_(
-        ~Action.passages.any(),
-        Action.passages.any(
-            or_(
-                source_languages.where(
-                    SourceLanguage.language_id.in_(languages)
-                ).exists(),
-                ~source_languages.exists(),
-            )
-        ),
+        links.where(SourceLanguage.language_id.in_(languages)).exists(),
+        ~links.exists(),
     )
 
 
@@ -50,11 +43,12 @@ def reviewable_actions(user_id: str, languages: list[str], *, include_own_claims
         claims = claims.where(ActionClaim.user_id != user_id)
     return and_(
         Action.is_accepted.is_(None),
-        _language_visible(languages),
-        ~exists(
-            select(1).where(
-                ActionSkip.action_id == Action.id, ActionSkip.user_id == user_id
-            )
+        or_(
+            ~exists().where(ActionEvidence.action_id == Action.id),
+            Action.passages.any(source_language_visible(Passage.source_id, languages)),
+        ),
+        ~exists().where(
+            ActionSkip.action_id == Action.id, ActionSkip.user_id == user_id
         ),
         ~claims.exists(),
     )
@@ -67,23 +61,17 @@ def review_candidates_query(
 ):
     """Select politicians with at least one action this reviewer can claim."""
     query = select(Politician.wikidata_id).where(
-        exists(
-            select(1).where(
-                Action.subject_id == Politician.wikidata_id,
-                reviewable_actions(user_id, languages),
-            )
+        exists().where(
+            Action.subject_id == Politician.wikidata_id,
+            reviewable_actions(user_id, languages),
         )
     )
     if countries:
         query = query.where(
-            exists(
-                select(1).where(
-                    *active_citizenship_conditions(
-                        Statement,
-                        subject_id=Politician.wikidata_id,
-                        countries=countries,
-                    )
-                )
+            exists().where(
+                Statement.subject_id == Politician.wikidata_id,
+                Statement.property_id == "P27",
+                Statement.entity_id.in_(countries),
             )
         )
     return query

@@ -3,7 +3,7 @@
 from enum import Enum
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import and_, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..database import get_db_session
@@ -52,20 +52,15 @@ async def get_languages(
     counts = (
         select(
             WikidataRelation.parent_entity_id.label("language_id"),
-            func.count(WikipediaLink.id).label("sources_count"),
+            func.count().label("sources_count"),
         )
         .join(
             WikipediaProject,
-            and_(
-                WikipediaProject.wikidata_id == WikidataRelation.child_entity_id,
-                WikidataRelation.relation_type == RelationType.LANGUAGE_OF_WORK,
-            ),
+            WikipediaProject.wikidata_id == WikidataRelation.child_entity_id,
         )
-        .join(
-            WikipediaLink,
-            WikipediaLink.wikipedia_project_id == WikipediaProject.wikidata_id,
-        )
+        .join(WikipediaProject.wikipedia_links)
         .join(Politician, Politician.wikidata_id == WikipediaLink.subject_id)
+        .where(WikidataRelation.relation_type == RelationType.LANGUAGE_OF_WORK)
         .group_by(WikidataRelation.parent_entity_id)
         .subquery()
     )
@@ -79,19 +74,10 @@ async def get_languages(
             Language.iso_639_3,
             counts.c.sources_count,
         )
-        .select_from(Language)
-        .join(
-            WikidataEntity,
-            Language.wikidata_id == WikidataEntity.wikidata_id,
-        )
-        .join(
-            counts,
-            counts.c.language_id == Language.wikidata_id,
-        )
+        .join(Language.wikidata_entity)
+        .join(counts, counts.c.language_id == Language.wikidata_id)
         .order_by(counts.c.sources_count.desc())
     )
-
-    results = db.execute(query).all()
 
     return [
         LanguageResponse(
@@ -102,7 +88,7 @@ async def get_languages(
             iso_639_3=row.iso_639_3,
             sources_count=row.sources_count,
         )
-        for row in results
+        for row in db.execute(query)
     ]
 
 
@@ -124,7 +110,7 @@ async def get_countries(
     counts = (
         select(
             Statement.entity_id.label("country_id"),
-            func.count(Statement.id).label("citizenships_count"),
+            func.count().label("citizenships_count"),
         )
         .join(Politician, Politician.wikidata_id == Statement.subject_id)
         .where(Statement.property_id == "P27")
@@ -138,19 +124,10 @@ async def get_countries(
             WikidataEntity.labels,
             counts.c.citizenships_count,
         )
-        .select_from(Country)
-        .join(
-            WikidataEntity,
-            Country.wikidata_id == WikidataEntity.wikidata_id,
-        )
-        .join(
-            counts,
-            counts.c.country_id == Country.wikidata_id,
-        )
+        .join(Country.wikidata_entity)
+        .join(counts, counts.c.country_id == Country.wikidata_id)
         .order_by(counts.c.citizenships_count.desc())
     )
-
-    results = db.execute(query).all()
 
     return [
         CountryResponse(
@@ -158,7 +135,7 @@ async def get_countries(
             terms=TermLabels(labels=row.labels),
             citizenships_count=row.citizenships_count,
         )
-        for row in results
+        for row in db.execute(query)
     ]
 
 
@@ -199,12 +176,12 @@ async def search_entities(
 
     query = (
         select(WikidataEntity)
-        .join(model_class, model_class.wikidata_id == WikidataEntity.wikidata_id)
+        .join(model_class)
         .where(model_class.wikidata_id.in_(entity_ids))
     )
-    ranks = {qid: rank for rank, qid in enumerate(entity_ids)}
-    entities = sorted(db.scalars(query), key=lambda entity: ranks[entity.wikidata_id])
+    entities = {e.wikidata_id: e for e in db.scalars(query)}
     return [
-        EntitySearchResponse(wikidata_id=e.wikidata_id, terms=TermMaps.from_entity(e))
-        for e in entities
+        EntitySearchResponse(wikidata_id=qid, terms=TermMaps.from_entity(entities[qid]))
+        for qid in entity_ids
+        if qid in entities
     ]

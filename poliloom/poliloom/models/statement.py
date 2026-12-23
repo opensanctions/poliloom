@@ -84,14 +84,3 @@ class Statement(Base, TimestampMixin, UpsertMixin):
     subject = relationship(
         "WikidataEntity", foreign_keys=[subject_id], back_populates="statements"
     )
-
-
-def active_citizenship_conditions(citizenship, *, subject_id=None, countries=None):
-    """Return common live-citizenship predicates for a Statement table or alias."""
-    conditions = []
-    if subject_id is not None:
-        conditions.append(citizenship.subject_id == subject_id)
-    conditions.append(citizenship.property_id == "P27")
-    if countries:
-        conditions.append(citizenship.entity_id.in_(countries))
-    return conditions

@@ -57,7 +57,7 @@ class TestSourcesAPI:
                     "poliloom.archiving.extract_evidence", return_value=[]
                 ) as extract,
             ):
-                await extract_source(db_session, source, sample_politician)
+                await extract_source(db_session, source, sample_politician.wikidata_id)
             (segment,) = extract.await_args.args[0]
             assert segment.text == name
             sources.append((source.id, name))
