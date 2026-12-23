@@ -268,10 +268,10 @@ class Position(
 
     _search_indexed = True
 
-    # Hierarchy configuration for import filtering
+    # Collect offices that could confer political exposure. Whether a holder
+    # qualifies as a PEP in a given jurisdiction is a downstream decision.
     _hierarchy: ClassVar[dict[HierarchyRule, list[str]]] = {
         HierarchyRule.STRONG_EXCLUDE: [
-            "Q114962596",  # historical position
             "Q193622",  # order
             "Q60754876",  # grade of an order
             "Q618779",  # award
@@ -282,14 +282,80 @@ class Position(
         HierarchyRule.STRONG_INCLUDE: [
             "Q29645880",  # ambassador of a country
             "Q29645886",  # ambassador to a country
-            "Q707492",  # military chief of staff
+            "Q248577",  # President of the Republic
+            "Q683337",  # Co-Prince of Andorra (including the episcopal office)
+            "Q30185",  # mayor
+            "Q21814449",  # district executive committee chairman
+            "Q98556185",  # regional executive committee chairman
+            "Q64821998",  # president of a comarcal council
             "Q486839",  # member of parliament
             "Q1758037",  # speaker
+            "Q112584475",  # Swedish parliamentary committee chair
+            "Q136544428",  # US House committee chair
             "Q708492",  # council member
             "Q1553195",  # party leader
+            "Q2746259",  # party chair
+            "Q16474031",  # court president, including chief justice
+            # Generic chief of staff also covers private organizations.
+            "Q5089507",  # chef de cabinet
+            "Q786242",  # White House Chief of Staff
+            "Q2962008",  # Canadian Prime Minister's Chief of Staff
+            "Q16733409",  # Ghanaian President's Chief of Staff
+            "Q5097037",  # Philippine Presidential Chief of Staff
+            "Q124735518",  # French Prime Minister's Chief of Staff
+            "Q124735445",  # French Minister of Agriculture's Chief of Staff
+            # Some commands are modelled as ranks rather than offices.
+            "Q707492",  # military chief of staff
+            "Q20462450",  # Malaysian Chief of Defence Forces
+            "Q89856397",  # Argentine Chief of the Army General Staff
+            "Q5097033",  # Pakistani Chief of Naval Staff
+            "Q896878",  # Inspector General of the Bundeswehr
+            "Q2691311",  # Inspector-General of the Dutch Armed Forces
+            "Q3984931",  # Third Sea Lord
+            "Q1373217",  # US Vice Chief of Naval Operations
+            "Q17481007",  # US Chief of Naval Research
+            "Q5097032",  # US Chief of Naval Personnel
+            "Q97958740",  # Commanding General of US Army Reserve Command
+            "Q337785",  # Sergeant Major of the US Army
+            "Q448477",  # Sergeant Major of the US Marine Corps
+            "Q23641159",  # Command Chief Petty Officer of the Royal Canadian Navy
+            "Q56360403",  # Commander-in-Chief of the Iranian Revolutionary Guard
+            "Q73864327",  # Saudi Commander of the Joint Forces
+            "Q20792297",  # chair of the CCP Central Military Commission
+            "Q20792347",  # chair of the PRC Central Military Commission
+            # Police commissioner also denotes ordinary ranks in some countries.
+            "Q58333",  # elected Police and Crime Commissioner
+            "Q2855502",  # chief of police
+            "Q3242291",  # Chief Constable
+            "Q122766464",  # Australian Federal Police Commissioner
+            "Q20751425",  # Chief Commissioner of Victoria Police
+            "Q141344330",  # Queensland Police Commissioner
+            "Q10636152",  # Finnish National Police Commissioner
+            "Q20711500",  # Garda Commissioner
+            "Q114772726",  # Bermuda Commissioner of Police
+            "Q12406751",  # Israeli Police Commissioner
+            "Q5280523",  # Indian Director General of Police
+            "Q5152841",  # Hong Kong Commissioner of Police
+            "Q5152825",  # Commissioner of New Zealand Police
+            "Q5152826",  # Singapore Commissioner of Police
+            "Q139394316",  # Macao Commissioner-General of the Unitary Police Service
+            "Q139394354",  # Macao Commissioner of the Public Security Police Force
         ],
         HierarchyRule.WEAK_EXCLUDE: [
+            "Q114962596",  # historical position (former MPs etc. still qualify)
             "Q12737077",  # occupation
+            "Q56019",  # military rank
+            "Q19476593",  # police rank
+            "Q26696044",  # candidate status
+            "Q11574537",  # student government president
+            "Q1744598",  # class president
+            "Q50995749",  # sportsperson, including sports officials
+            "Q1420140",  # software maintainer
+            "Q137944590",  # wiki editor
+            "Q212948",  # partisan
+            "Q18759100",  # baronetcy
+            "Q10444029",  # shrine rank
+            "Q3315492",  # clergyman
             "Q63187345",  # religious occupation
             "Q4504549",  # religious role
             "Q29982545",  # function in the Evangelical Church of Czech Brethren

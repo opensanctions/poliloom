@@ -560,9 +560,10 @@ class TestIntegrationWorkflow:
         db_session.add_all([_completed_dump(previous), latest])
         db_session.add_all(
             WikidataEntity(wikidata_id=q)
-            for q in ("Q4164871", "Q10", "Q11", "Q20", "Q21", "Q22")
+            for q in ("Q4164871", "Q10", "Q11", "Q12", "Q20", "Q21", "Q22", "Q23")
         )
         db_session.flush()
+        referee_fact = {**_snak("P39", "Q12"), "qualifiers": []}
         db_session.add_all(
             [
                 # This relationship is recent enough to survive GC but no longer true.
@@ -573,6 +574,22 @@ class TestIntegrationWorkflow:
                     updated_at=previous + timedelta(days=1),
                 ),
                 Position(wikidata_id="Q11", updated_at=previous),
+                # A referee used to qualify, but is no longer a political position.
+                Position(wikidata_id="Q12", updated_at=previous),
+                # The holder and P39 were refreshed after the previous publication.
+                # They survive one more cleanup, but must not be renewed again.
+                Politician(wikidata_id="Q23", updated_at=previous + timedelta(days=1)),
+                Statement(
+                    subject_id="Q23",
+                    document={"id": "Q23$P39", "rank": "normal", **referee_fact},
+                    updated_at=previous + timedelta(days=1),
+                ),
+                Action(
+                    subject_id="Q23",
+                    action_key="reviewed-referee",
+                    after=referee_fact,
+                    is_accepted=False,
+                ),
                 *(
                     Politician(wikidata_id=q, updated_at=previous)
                     for q in ("Q20", "Q21", "Q22")
@@ -604,6 +621,12 @@ class TestIntegrationWorkflow:
         items = [
             item("Q10"),
             item("Q11", P31="Q10", P279="Q486972"),  # now only a location
+            item("Q15986539", P279="Q50995749"),  # sports official → sportsperson
+            item("Q12", P31="Q4164871", P279="Q15986539"),
+            item("Q23", P31="Q5", P39="Q12"),
+            # A former parliament's office still qualifies its holder.
+            item("Q15628644", P31="Q114962596", P279="Q486839"),
+            item("Q24", P31="Q5", P39="Q15628644"),
             item("Q20", P31="Q5", P39="Q11"),
             item(
                 "Q21",
@@ -632,14 +655,24 @@ class TestIntegrationWorkflow:
 
         result = runner.invoke(cli.main, ["garbage-collect"])
         assert result.exit_code == 0, result.output
-        assert db_session.scalars(select(Politician.wikidata_id)).all() == ["Q22"]
-        assert db_session.scalar(select(Position.wikidata_id)) is None
+        assert db_session.scalars(select(Position.wikidata_id)).all() == ["Q15628644"]
+        assert db_session.get(Politician, "Q23") is not None
+        referee = select(Statement.entity_id).where(Statement.subject_id == "Q23")
+        assert db_session.scalar(referee) == "Q12"
+        assert db_session.get(WikidataRelation, "Q10$old") is not None
+
+        # Advance the cutoff to the next publication without changing the graph.
+        delete_stale_records(db_session, latest.last_modified)
+        assert set(db_session.scalars(select(Politician.wikidata_id))) == {"Q22", "Q24"}
+        assert db_session.get(WikidataEntity, "Q12") is not None
+        assert db_session.get(WikidataEntity, "Q23") is not None
+        assert db_session.scalar(select(Action.action_key)) == "reviewed-referee"
         assert db_session.scalar(select(Location.wikidata_id)) == "Q11"
         assert set(db_session.scalars(select(Statement.wikidata_statement_id))) == {
             "Q20$birth",
             "Q22$P19",
+            "Q24$P39",
         }
-        assert db_session.get(WikidataRelation, "Q10$old") is not None
 
     def test_full_import_cleanup_workflow(self, db_session: Session, monkeypatch):
         """Use the previous completed publication, including on repeated runs."""

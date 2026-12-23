@@ -27,6 +27,17 @@ def test_import_positions_by_hierarchy_priority(db_session, monkeypatch):
         ("Q12737077", "Q707492"),  # military chief of staff
         ("Q486839", "Q1055894"),  # member of parliament -> deputy
         ("Q618779", "Q102"),  # award
+        ("Q4164871", "Q114962596"),  # historical position
+        ("Q4164871", "Q19476593"),  # police rank
+        ("Q19476593", "Q2101758"),  # police commissioner
+        ("Q2101758", "Q58333"),  # elected Police and Crime Commissioner
+        ("Q4164871", "Q56019"),  # military rank
+        ("Q12737077", "Q16474031"),  # court president
+        ("Q16474031", "Q3188089"),  # chief justice
+        ("Q4164871", "Q3315492"),  # clergyman
+        ("Q683337", "Q19808790"),  # Episcopal Co-Prince of Andorra
+        ("Q12737077", "Q30185"),  # mayor
+        ("Q4164871", "Q26696044"),  # candidate status
     ]
     db_session.add_all(
         WikidataEntity(wikidata_id=qid)
@@ -68,6 +79,16 @@ def test_import_positions_by_hierarchy_priority(db_session, monkeypatch):
         position("Q203", P31="Q12737077", P279="Q1055894"),
         position("Q204", P31="Q707492"),
         position("Q205", P31="Q1055894", P279="Q102"),
+        position("Q206", P31="Q114962596"),
+        position("Q207", P31="Q2101758"),
+        position("Q208", P31="Q56019"),
+        position("Q209", P31="Q3315492"),
+        position("Q210", P31="Q26696044"),
+        position("Q211", P31="Q58333"),
+        position("Q20462450", P31="Q56019"),  # Malaysian defence chief
+        position("Q11147", P279="Q3188089"),  # Chief Justice of the United States
+        position("Q19808790", P31="Q3315492", P279="Q683337"),
+        position("Q6627774", P279="Q30185"),  # Mayor of Warsaw
         position("Q708492", P31="Q12737077"),  # council member itself
         position("Q12737077", P279="Q100"),
         position("Q4164871"),
@@ -85,6 +106,11 @@ def test_import_positions_by_hierarchy_priority(db_session, monkeypatch):
         "Q200",
         "Q203",
         "Q204",
+        "Q211",
+        "Q20462450",
+        "Q11147",
+        "Q19808790",
+        "Q6627774",
         "Q708492",
     }
 
