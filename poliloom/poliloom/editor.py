@@ -409,7 +409,7 @@ async def edit(
         result = await editor_agent.run(
             json.dumps(prompt, ensure_ascii=False),
             deps=editor,
-            model=os.getenv("EDITOR_MODEL", "openai-responses:gpt-6-luna"),
+            model=os.getenv("EDITOR_MODEL", "openai-responses:gpt-6.2-sol"),
             model_settings=ModelSettings(
                 thinking=_thinking.validate_python(
                     os.getenv("EDITOR_THINKING", "medium")

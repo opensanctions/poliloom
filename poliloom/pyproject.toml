@@ -21,7 +21,7 @@ dependencies = [
     "meilisearch>=0.33.0",
     "httpx2>=2.12.0",
     "pydantic-ai-slim[openai]>=2.81.0,<3",
-    "opensanctions-pravda[unmhtml]>=0.17.0,<0.18",
+    "opensanctions-pravda[unmhtml]>=0.18.0,<0.19",
     "justhtml>=3.21.0",
 ]
 

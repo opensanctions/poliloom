@@ -2,6 +2,7 @@
 
 import os
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 from sqlalchemy import and_, any_, case, exists, func, or_, select
 from sqlalchemy.orm import Session
@@ -12,8 +13,9 @@ from .models.politician import Politician, WikipediaLink
 from .models.source import EntitySource, Source, SourceStatus
 from .models.statement import Statement
 from .models.wikidata import WikidataEntity, WikidataRelation
+from .source_urls import document_url
 
-MAX_ENRICHMENT_SOURCES = 3
+MAX_WIKIPEDIA_SOURCES = 3
 
 
 def get_enrichment_cooldown_days() -> int:
@@ -94,7 +96,7 @@ def create_enrichment_sources(
             WikipediaLink.subject_id == subject.wikidata_id, _eligible_link(languages)
         )
         .order_by(WikipediaLink.wikipedia_project_id)
-        .limit(MAX_ENRICHMENT_SOURCES)
+        .limit(MAX_WIKIPEDIA_SOURCES)
     ).all()
     sources = [
         Source(
@@ -104,6 +106,44 @@ def create_enrichment_sources(
             source_languages=[],
         )
         for link in links
+    ]
+    db.add_all(sources)
+    db.flush()
+    return sources
+
+
+def create_reference_sources(
+    db: Session, subject_id: str, urls: set[str], starting_ids: list[UUID]
+) -> list[Source]:
+    """Claim new documents under the same politician lock as Wikipedia scheduling."""
+    politician = db.get(Politician, subject_id, with_for_update=True)
+    if politician is None:
+        return []
+
+    # Never revisit a starting page, even with cooldowns disabled.
+    recent = db.execute(
+        select(Source.url, Source.final_url, Source.permanent_url)
+        .join(EntitySource)
+        .where(
+            EntitySource.subject_id == subject_id,
+            or_(
+                Source.id.in_(starting_ids),
+                Source.fetch_timestamp >= _source_cooldown_cutoff(),
+            ),
+        )
+    )
+    unseen = urls.difference(document_url(url) for row in recent for url in row)
+    if not unseen:
+        return []
+
+    subject = politician.wikidata_entity
+    projects = {
+        document_url(link.url): link.wikipedia_project_id
+        for link in subject.wikipedia_links
+    }
+    sources = [
+        Source(url=url, subjects=[subject], wikipedia_project_id=projects.get(url))
+        for url in sorted(unseen)
     ]
     db.add_all(sources)
     db.flush()

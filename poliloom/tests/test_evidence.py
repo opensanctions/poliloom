@@ -4,6 +4,7 @@ import pytest
 from click.testing import CliRunner
 from pravda import segment_html
 from pydantic_ai import ModelResponse, TextPart, UnexpectedModelBehavior
+from pydantic_ai.messages import UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 from sqlalchemy import select
 
@@ -18,9 +19,54 @@ from poliloom.models import (
     WikidataEntity,
 )
 
-from .conftest import make_passage, structured_responses
+from .conftest import extraction_model, make_passage
 
+PAGE_URL = "https://example.org/article"
 ENTITIES = {"Q123456": {"labels": ["Test Politician"]}}
+
+
+async def test_marks_only_other_documents_and_resolves_exact_selections():
+    segments = segment_html(
+        b'<p>By <a href="https://gov.example/order#1">decree</a>, she succeeded '
+        b'<a href="https://example.org/jane">Jane</a>.</p>'
+        b'<p><a href="#notes">Notes</a></p>'
+        b'<p><a href="https://example.org/article#top">Top</a></p>'
+        b'<p><a href="mailto:info@example.org">Email</a></p>'
+        b'<p><a href="http://127.0.0.1/">Local</a></p>'
+        b'<p><a href="https://gov.example/order#2">Order</a></p>'
+        b'<p><a href="https://example.org/cv">CV</a></p>'
+    )
+
+    async def respond(messages, info):
+        prompt = next(
+            p.content for p in messages[0].parts if isinstance(p, UserPromptPart)
+        )
+        assert prompt.split("\n\nWeb page:\n")[1] == (
+            "0 By\n1* decree\n2 , she succeeded\n3* Jane\n4 .\n"
+            "5 Notes\n6 Top\n7 Email\n8 Local\n9* Order\n10* CV"
+        )
+        return ModelResponse(
+            parts=[
+                TextPart('{"passages":[{"first":1,"last":3}],"references":[1,9,10]}')
+            ]
+        )
+
+    with evidence_agent.override(model=FunctionModel(respond)):
+        passages, references = await extract_evidence(
+            segments, "Q123456", ENTITIES, PAGE_URL
+        )
+    assert passages == [segments[1:4]]
+    assert references == {"https://gov.example/order", "https://example.org/cv"}
+
+
+@pytest.mark.parametrize("reference", [-1, 0, 2, "1", True])
+async def test_rejects_references_other_than_starred_segment_numbers(reference):
+    segments = segment_html(b'See <a href="https://example.org/cv">CV</a>')
+    with (
+        evidence_agent.override(model=extraction_model([], [reference])),
+        pytest.raises(UnexpectedModelBehavior),
+    ):
+        await extract_evidence(segments, "Q123456", ENTITIES, PAGE_URL)
 
 
 @pytest.mark.parametrize(("first", "last"), [(-1, 0), (1, 0), (0, 2)])
@@ -28,19 +74,19 @@ async def test_rejects_invalid_ranges(first, last):
     segments = segment_html(b"<p>First.</p><p>Last.</p>")
     with (
         evidence_agent.override(
-            model=structured_responses({"passages": [{"first": first, "last": last}]})
+            model=extraction_model([{"first": first, "last": last}])
         ),
         pytest.raises(UnexpectedModelBehavior),
     ):
-        await extract_evidence(segments, "Q123456", ENTITIES)
+        await extract_evidence(segments, "Q123456", ENTITIES, PAGE_URL)
 
 
 async def test_retry_uses_only_corrected_passages():
     segments = segment_html(b"<p>First.</p><p>Second. Third.</p>")
     responses = iter(
         [
-            '{"passages":[{"first":0,"last":0},{"first":3,"last":3}]}',
-            '{"passages":[{"first":1,"last":2}]}',
+            '{"passages":[{"first":0,"last":0},{"first":3,"last":3}],"references":[]}',
+            '{"passages":[{"first":1,"last":2}],"references":[]}',
         ]
     )
 
@@ -48,9 +94,12 @@ async def test_retry_uses_only_corrected_passages():
         return ModelResponse(parts=[TextPart(next(responses))])
 
     with evidence_agent.override(model=FunctionModel(respond)):
-        passages = await extract_evidence(segments, "Q123456", ENTITIES)
+        passages, references = await extract_evidence(
+            segments, "Q123456", ENTITIES, PAGE_URL
+        )
 
     assert passages == [segments[1:]]
+    assert not references
 
 
 @pytest.mark.parametrize("last", [0, 1])
@@ -61,14 +110,15 @@ async def test_transcript_failure_preserves_extraction_outcome(
     blocked.touch()
     monkeypatch.setenv("POLILOOM_SESSIONS_ROOT", str(blocked))
     segments = segment_html(b"Born 1956")
-    with evidence_agent.override(
-        model=structured_responses({"passages": [{"first": 0, "last": last}]})
-    ):
+    with evidence_agent.override(model=extraction_model([{"first": 0, "last": last}])):
         if last == 1:
             with pytest.raises(UnexpectedModelBehavior):
-                await extract_evidence(segments, "Q123456", ENTITIES)
+                await extract_evidence(segments, "Q123456", ENTITIES, PAGE_URL)
         else:
-            assert await extract_evidence(segments, "Q123456", ENTITIES) == [segments]
+            assert await extract_evidence(segments, "Q123456", ENTITIES, PAGE_URL) == (
+                [segments],
+                set(),
+            )
     assert "Failed to save agent transcript" in caplog.text
 
 

@@ -113,16 +113,12 @@ async def captured_page(
     )
 
 
-def structured_responses(fields):
-    """Answer concurrent enrichment calls by the field in each native output schema."""
-
+def extraction_model(passages, references=()):
     async def respond(messages, info):
-        output = info.model_request_parameters.output_object
-        (field,) = output.json_schema["properties"]
-        value = fields[field]
-        if isinstance(value, Exception):
-            raise value
-        return ModelResponse(parts=[TextPart(json.dumps({field: value}))])
+        if isinstance(passages, Exception):
+            raise passages
+        evidence = {"passages": passages, "references": references}
+        return ModelResponse(parts=[TextPart(json.dumps(evidence))])
 
     return FunctionModel(respond)
 

@@ -16,7 +16,7 @@ from poliloom.models import Action, Passage, Source, SourceStatus, Statement
 from poliloom.proposals import action_group_key, action_key
 from poliloom.scheduling import process_sources
 
-from .conftest import captured_page, make_passage, structured_responses
+from .conftest import captured_page, extraction_model, make_passage
 from .test_actions import date_fact
 
 
@@ -201,9 +201,7 @@ async def test_batch_uses_all_passages_and_commits_actions_only_after_editor_suc
 
     with (
         patch("poliloom.archiving.Pravda.capture", side_effect=fetch),
-        evidence_agent.override(
-            model=structured_responses({"passages": [{"first": 0, "last": 0}]})
-        ),
+        evidence_agent.override(model=extraction_model([{"first": 0, "last": 0}])),
         editor_agent.override(model=FunctionModel(respond)),
     ):
         await process_sources([failed_id, *ids], subject_id)

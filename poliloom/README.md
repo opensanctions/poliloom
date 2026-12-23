@@ -179,13 +179,15 @@ happens next:
   timestamp. A later request can retry; there is no scheduled retry.
 
 Enrichment uses two Pydantic AI agents. Set `OPENAI_API_KEY` for the default
-model, `openai-responses:gpt-6-luna`.
+model, `openai-responses:gpt-6.2-sol`.
 
 - `EXTRACTION_MODEL` (native structured output, `EXTRACTION_THINKING=low`)
-  selects contiguous ranges of numbered segments from Pravda's `segment_html`,
-  without seeing Wikidata statements. PoliLoom validates the inclusive ranges
-  and stores each quotation with its DOM endpoints in the archived HTML.
-  Identical text at different locations counts as distinct evidence.
+  selects passages and references in one call, without seeing Wikidata statements.
+  Pravda splits text at link boundaries. A `*` after a segment number marks a link
+  to another document; the extractor sees the text, not the link destination.
+  PoliLoom validates the inclusive passage ranges and stores each quotation with
+  its DOM endpoints in the archived HTML. Identical text at different locations
+  counts as distinct evidence.
 - `EDITOR_MODEL` (native structured output and search tools,
   `EDITOR_THINKING=medium`) reads the politician's accumulated passages and
   cached statements once per batch of new evidence. Its only tools search
@@ -193,6 +195,20 @@ model, `openai-responses:gpt-6-luna`.
   typed actions citing local passage IDs. Validation failures request a
   corrected list, not incremental edits. Only the final valid list creates
   review actions. If editing fails, the passages remain available.
+
+References are links where the author directs readers to a fuller account of
+one of the target politician's facts. They need not occur in a passage. PoliLoom
+follows direct references from Wikipedia, submitted or CSV sources across
+languages and domains. It deduplicates URLs per politician and applies the same
+cooldowns as above. Referenced pages supply their own evidence but do not trigger
+further captures. The editor runs once if any page yielded passages.
+
+Each batch processes its starting pages concurrently, then all new references
+concurrently. There is no capture concurrency limit, so a large CSV import for
+one politician or a page with many references can start many captures at once.
+
+Run the capture browser with network access isolated from private services.
+It visits untrusted destinations, including redirects, without manual approval.
 
 Identical changes backed by the same set of passages are stored once, even
 across reviews. After a rejection, a new action for the same change must cite

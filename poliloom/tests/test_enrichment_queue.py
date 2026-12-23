@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from poliloom.enrichment_queue import (
     create_enrichment_sources,
+    create_reference_sources,
     enrichment_candidates_query,
     get_enrichment_cooldown_cutoff,
 )
@@ -204,6 +205,44 @@ class TestEnrichmentSourceSelection:
         assert [source.wikipedia_project_id for source in sources] == [
             sample_german_wikipedia_project.wikidata_id
         ]
+
+    def test_reference_cooldown_is_per_politician_and_includes_redirects(
+        self, db_session, sample_politician, sample_wikipedia_link
+    ):
+        subject = sample_politician.wikidata_entity
+        subject.sources.extend(
+            [
+                Source(
+                    url="https://example.org/old",
+                    final_url="https://example.org/new#intro",
+                ),
+                Source(
+                    url="https://example.org/expired",
+                    fetch_timestamp=get_enrichment_cooldown_cutoff()
+                    - timedelta(days=1),
+                ),
+            ]
+        )
+        db_session.add(
+            WikidataEntity(
+                wikidata_id="Q42", sources=[Source(url="https://example.org/shared")]
+            )
+        )
+        db_session.flush()
+        urls = {
+            "https://example.org/old",
+            "https://example.org/new",
+            "https://example.org/expired",
+            "https://example.org/shared",
+            sample_wikipedia_link.url,
+        }
+        sources = create_reference_sources(db_session, subject.wikidata_id, urls, [])
+        assert {s.url: s.wikipedia_project_id for s in sources} == {
+            "https://example.org/expired": None,
+            "https://example.org/shared": None,
+            sample_wikipedia_link.url: sample_wikipedia_link.wikipedia_project_id,
+        }
+        assert not create_reference_sources(db_session, subject.wikidata_id, urls, [])
 
 
 class TestEnrichmentCandidatesQuery:

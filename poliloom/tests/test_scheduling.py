@@ -5,9 +5,12 @@ from unittest.mock import patch
 
 import pytest
 from pravda import segment_html
-from pydantic_ai import ModelAPIError
+from pydantic_ai import ModelAPIError, ModelResponse, TextPart
+from pydantic_ai.messages import UserPromptPart
+from pydantic_ai.models.function import FunctionModel
 from sqlalchemy import delete, event
 
+from poliloom.evidence import evidence_agent
 from poliloom.models import Action, ActionSkip, Politician, Source, SourceStatus
 from poliloom.scheduling import (
     process_sources,
@@ -140,7 +143,7 @@ class TestTopUpReviewQueue:
             ) as fetch,
             patch(
                 "poliloom.archiving.extract_evidence",
-                return_value=[segment_html(b"Born 1962")],
+                return_value=([segment_html(b"Born 1962")], set()),
             ) as extract,
             patch("poliloom.enrichment.edit", return_value=[]) as edit,
         ):
@@ -202,3 +205,58 @@ async def test_removed_membership_interrupts_scheduled_work_without_fetching(
     )
     Politician.upsert_batch(db_session, [{"wikidata_id": qid}])
     assert not schedule_enrichments(db_session, ["Q1860"])
+
+
+async def test_extracts_starting_pages_concurrently_and_follows_only_direct_references(
+    db_session, sample_politician, monkeypatch
+):
+    monkeypatch.setattr("poliloom.scheduling.get_engine", db_session.connection)
+    # Even with no cooldown, a link back to a starting page must not be followed.
+    monkeypatch.setenv("ENRICHMENT_COOLDOWN_DAYS", "0")
+    roots = [Source(url=f"https://example.org/{n}") for n in range(4)]
+    sample_politician.wikidata_entity.sources.extend(roots)
+    db_session.flush()
+    pages = {
+        roots[0].url: (
+            '<p>Appointed 2001.</p><a href="https://example.org/1#office">Profile</a>'
+        ),
+        roots[1].url: '<a href="https://gov.example/bio#early">Biography</a>',
+        roots[2].url: '<a href="https://gov.example/bio#late">Biography</a>',
+        roots[3].url: '<a href="https://gov.example/bio">Biography</a>',
+        "https://gov.example/bio": '<p>Born 1962.</p><a href="/order">Decree</a>',
+    }
+
+    async def capture(url):
+        await asyncio.sleep(0)
+        assert fetch.await_count >= len(roots)  # All start before any finish.
+        return await captured_page(url, pages[url])
+
+    async def respond(messages, info):
+        prompt = next(
+            p.content for p in messages[0].parts if isinstance(p, UserPromptPart)
+        )
+        if "Biography" in prompt:
+            output = '{"passages":[],"references":[0]}'
+        else:
+            output = '{"passages":[{"first":0,"last":0}],"references":[1]}'
+        return ModelResponse(parts=[TextPart(output)])
+
+    edited = []
+
+    async def edit(db, politician, passages):
+        edited.append({p.quotation for p in passages})
+        return []
+
+    with (
+        patch("poliloom.archiving.Pravda.capture", side_effect=capture) as fetch,
+        evidence_agent.override(model=FunctionModel(respond)),
+        patch("poliloom.enrichment.edit", side_effect=edit),
+    ):
+        await process_sources([s.id for s in roots], sample_politician.wikidata_id)
+
+    assert sorted(call.args[0] for call in fetch.await_args_list) == sorted(pages)
+    assert edited == [{"Born 1962.", "Appointed 2001."}]
+    db_session.expire_all()
+    sources = sample_politician.wikidata_entity.sources
+    assert {s.url for s in sources} == set(pages)
+    assert all(s.status == SourceStatus.DONE for s in sources)

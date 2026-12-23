@@ -79,9 +79,9 @@ def _detect_source_language(source: Source, document: JustHTML, db: Session) -> 
     )
 
 
-async def _extract_passages(
+async def _extract_page(
     db: Session, source: Source, wikidata_id: str, html: bytes
-) -> None:
+) -> set[str]:
     segments = await run_in_threadpool(segment_html, html)
     document = JustHTML(html.decode(), sanitize=False)
     if source.wikipedia_project_id:
@@ -94,17 +94,20 @@ async def _extract_passages(
 
     if not segments:
         source.status = SourceStatus.INVALID_CONTENT
-        return
+        return set()
 
     source_id = source.id
+    page_url = source.final_url or source.url
     languages = prompt_languages(db, {source_id})
     entities = entity_context(db, {wikidata_id}, languages)
     # Keep the review document even if the extractor fails.
     db.commit()
-    passages = await extract_evidence(segments, wikidata_id, entities)
+    passages, references = await extract_evidence(
+        segments, wikidata_id, entities, page_url
+    )
     if not passages:
         source.status = SourceStatus.DONE
-        return
+        return references
 
     db.execute(
         insert(Passage).on_conflict_do_nothing(),
@@ -121,10 +124,12 @@ async def _extract_passages(
             for passage in passages
         ],
     )
+    return references
 
 
-async def extract_source(db: Session, source: Source, wikidata_id: str) -> None:
-    """Archive and store passages. Sources with new evidence await the editor."""
+async def extract_source(db: Session, source: Source, wikidata_id: str) -> set[str]:
+    """Store passages and return references. Sources with evidence await the editor."""
+    references = set()
     try:
         storage = archive_storage()
         pravda = Pravda(
@@ -147,7 +152,7 @@ async def extract_source(db: Session, source: Source, wikidata_id: str) -> None:
             path = await snapshot.derive_standalone_html(storage)
             html = await storage.read_artifact(path)
             source.standalone_html = path
-            await _extract_passages(db, source, wikidata_id, html)
+            references = await _extract_page(db, source, wikidata_id, html)
     except Exception as exc:
         db.rollback()
         logger.exception("Processing failed for source %s", source.id)
@@ -158,3 +163,4 @@ async def extract_source(db: Session, source: Source, wikidata_id: str) -> None:
         else:
             source.status = SourceStatus.INTERNAL_ERROR
     db.commit()
+    return references

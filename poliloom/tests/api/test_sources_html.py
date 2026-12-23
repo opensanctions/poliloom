@@ -54,7 +54,7 @@ class TestSourcesAPI:
             with (
                 patch("poliloom.archiving.Pravda.capture", return_value=snapshot),
                 patch(
-                    "poliloom.archiving.extract_evidence", return_value=[]
+                    "poliloom.archiving.extract_evidence", return_value=([], set())
                 ) as extract,
             ):
                 await extract_source(db_session, source, sample_politician.wikidata_id)

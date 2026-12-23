@@ -15,8 +15,8 @@ from .archiving import extract_source
 from .database import get_engine
 from .enrichment import enrich_politician
 from .enrichment_queue import (
-    MAX_ENRICHMENT_SOURCES,
     create_enrichment_sources,
+    create_reference_sources,
     enrichment_candidates_query,
 )
 from .models import Politician, Source, SourceStatus, WikidataEntity
@@ -77,26 +77,31 @@ def schedule_enrichments(
 
 
 async def process_sources(source_ids: list[UUID], subject_id: str) -> None:
-    """Extract sources concurrently, then edit once using all available evidence."""
-    slots = asyncio.Semaphore(MAX_ENRICHMENT_SOURCES)
+    """Extract starting pages and their direct references, then edit once."""
 
-    async def extract(source_id: UUID) -> None:
-        async with slots:
-            with Session(get_engine()) as db:
-                source, is_politician = db.execute(
-                    select(
-                        Source, exists().where(Politician.wikidata_id == subject_id)
-                    ).where(Source.id == source_id)
-                ).one()
-                if not is_politician:
-                    # Membership disappeared after scheduling. Finish the attempt
-                    # without fetching, leaving it retryable if membership returns.
-                    source.status = SourceStatus.INTERNAL_ERROR
-                    db.commit()
-                    return
-                await extract_source(db, source, subject_id)
+    async def extract(source_id: UUID) -> set[str]:
+        with Session(get_engine()) as db:
+            source, is_politician = db.execute(
+                select(
+                    Source, exists().where(Politician.wikidata_id == subject_id)
+                ).where(Source.id == source_id)
+            ).one()
+            if not is_politician:
+                # Membership disappeared after scheduling. Finish the attempt
+                # without fetching, leaving it retryable if membership returns.
+                source.status = SourceStatus.INTERNAL_ERROR
+                db.commit()
+                return set()
+            return await extract_source(db, source, subject_id)
 
-    await asyncio.gather(*(extract(sid) for sid in source_ids))
+    results = await asyncio.gather(*(extract(sid) for sid in source_ids))
+    references = set().union(*results)
+    if references:
+        with Session(get_engine()) as db, db.begin():
+            sources = create_reference_sources(db, subject_id, references, source_ids)
+            reference_ids = [s.id for s in sources]
+        await asyncio.gather(*(extract(sid) for sid in reference_ids))
+        source_ids = source_ids + reference_ids
 
     with Session(get_engine()) as db:
         # Only sources with new passages are still processing.

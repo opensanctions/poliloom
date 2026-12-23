@@ -19,7 +19,7 @@ from poliloom.models import (
     SourceStatus,
 )
 
-from .conftest import captured_page, structured_responses
+from .conftest import captured_page, extraction_model
 
 
 @pytest.fixture
@@ -41,7 +41,7 @@ class TestExtractSource:
 
     @pytest.fixture(autouse=True)
     def empty_evidence(self):
-        with evidence_agent.override(model=structured_responses({"passages": []})):
+        with evidence_agent.override(model=extraction_model([])):
             yield
 
     async def _process_html(self, html, db_session, source, sample_politician) -> None:
@@ -68,15 +68,13 @@ class TestExtractSource:
             "<p>Born in <b>Liège</b></p><p>Born in Liège</p>"
             "<p>She won. She resigned.</p><p>東京。大阪。</p>"
         )
-        model = structured_responses(
-            {
-                "passages": [
-                    {"first": 0, "last": 0},
-                    {"first": 0, "last": 0},
-                    {"first": 1, "last": 1},
-                    {"first": 2, "last": 5},
-                ]
-            }
+        model = extraction_model(
+            [
+                {"first": 0, "last": 0},
+                {"first": 0, "last": 0},
+                {"first": 1, "last": 1},
+                {"first": 2, "last": 5},
+            ]
         )
         with evidence_agent.override(model=model):
             await self._process_html(html, db_session, source, sample_politician)
@@ -107,9 +105,7 @@ class TestExtractSource:
     async def test_invalid_extraction_leaves_no_partial_passages(
         self, db_session, source, sample_politician, passages
     ):
-        with evidence_agent.override(
-            model=structured_responses({"passages": passages})
-        ):
+        with evidence_agent.override(model=extraction_model(passages)):
             await self._process_html(
                 "<p>Born 1970</p>", db_session, source, sample_politician
             )
@@ -147,7 +143,7 @@ class TestExtractSource:
             prompts.extend(
                 p.content for p in messages[0].parts if isinstance(p, UserPromptPart)
             )
-            return ModelResponse(parts=[TextPart('{"passages": []}')])
+            return ModelResponse(parts=[TextPart('{"passages": [], "references": []}')])
 
         with evidence_agent.override(model=FunctionModel(respond)):
             await self._process_html(
@@ -170,7 +166,7 @@ class TestExtractSource:
                 }
             },
         }
-        assert page == "[0] Text.\n[1] More."
+        assert page == "0 Text.\n1 More."
 
         assert [link.language_id for link in source.source_languages] == [
             sample_german_language.wikidata_id

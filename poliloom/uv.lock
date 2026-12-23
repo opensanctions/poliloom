@@ -1780,7 +1780,7 @@ wheels = [
 
 [[package]]
 name = "opensanctions-pravda"
-version = "0.17.0"
+version = "0.18.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fsspec", extra = ["gcs"] },
@@ -1788,9 +1788,9 @@ dependencies = [
     { name = "playwright" },
     { name = "uniseg" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d5/64/b3b7587e7dc4990a9f64c8f3dab8fdb527987cedfdc57b9a77b61915a582/opensanctions_pravda-0.17.0.tar.gz", hash = "sha256:0825f108e5b136d120a6980e31b30e34a843495b84ab3bc3ccc44d81b1bd5fb5", size = 15639, upload-time = "2026-12-21T22:10:34.895Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/04/fb/bc8a8136d1594cc5fae8769e270f0537c4aeacda5327a1e50f28c8ba44c7/opensanctions_pravda-0.18.0.tar.gz", hash = "sha256:e09c3465ce365066ac8fab6ee5a63f8c108bcffa196bb1d2dd0d6204800301c0", size = 16261, upload-time = "2026-12-23T17:46:53.722Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/23/50/4086c77f7256c331fac46387d1fe7adf4244212bcc23bdedce7d2f755ee0/opensanctions_pravda-0.17.0-py3-none-any.whl", hash = "sha256:5f7cab7fbf2a40e46a77978fd9d0ef639375e767064bf7033e34f598b6e22f20", size = 18532, upload-time = "2026-12-21T22:10:33.833Z" },
+    { url = "https://files.pythonhosted.org/packages/07/cc/a1acc8dc071bb0e2cd43a4ebb66a6c9f12cca210891bd6429e9bc1407f39/opensanctions_pravda-0.18.0-py3-none-any.whl", hash = "sha256:995171dd43cdac9eb90cc4eba623ffb92b3ecb1edd96badd10041642e6f0e5a4", size = 19134, upload-time = "2026-12-23T17:46:52.693Z" },
 ]
 
 [package.optional-dependencies]
@@ -1949,7 +1949,7 @@ requires-dist = [
     { name = "indexed-bzip2", specifier = ">=1.5.0" },
     { name = "justhtml", specifier = ">=3.21.0" },
     { name = "meilisearch", specifier = ">=0.33.0" },
-    { name = "opensanctions-pravda", extras = ["unmhtml"], specifier = ">=0.17.0,<0.18" },
+    { name = "opensanctions-pravda", extras = ["unmhtml"], specifier = ">=0.18.0,<0.19" },
     { name = "orjson", specifier = ">=3.11.3" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.1.0" },
     { name = "pydantic", specifier = ">=2.0.0" },
