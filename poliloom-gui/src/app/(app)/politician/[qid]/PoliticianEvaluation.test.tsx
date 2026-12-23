@@ -196,6 +196,7 @@ describe('PoliticianEvaluation', () => {
       }),
     )
 
+    expect(screen.queryByTitle('Source')).not.toBeInTheDocument()
     fireEvent.click(screen.getByText('Submit Decisions & Next'))
 
     await waitFor(() => {
@@ -342,6 +343,47 @@ describe('PoliticianEvaluation', () => {
     })
   })
 
+  it('submits the current action IDs when a second citation joins a decided proposal', async () => {
+    render(<PoliticianEvaluation politician={politician} />)
+    fireEvent.click(screen.getByRole('button', { name: '✓ Accept', description: /birthplace/ }))
+    const citation = { ...politician.actions[0], id: 'new-citation' }
+    mockFetch.mockResolvedValueOnce(
+      Response.json({ ...politician, actions: [...politician.actions, citation] }),
+    )
+    await notifySource(testSource)
+    fireEvent.click(screen.getByText('Submit Decisions & Next'))
+    await waitFor(() => expect(mockRouterPush).toHaveBeenCalled())
+    expect(mockFetch).toHaveBeenCalledWith(
+      '/api/politicians/Q987654',
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({
+          actions: [
+            { id: 'action-1', is_accepted: true },
+            { id: 'new-citation', is_accepted: true },
+          ],
+          skips: ['action-2', 'action-3'],
+        }),
+      }),
+    )
+  })
+
+  it('retries only the next claim after decisions were saved', async () => {
+    mockFetch
+      .mockResolvedValueOnce(Response.json({ success: true, errors: [], message: 'OK' }))
+      .mockResolvedValueOnce(new Response(null, { status: 503, statusText: 'Unavailable' }))
+    render(<PoliticianEvaluation politician={politician} />)
+    fireEvent.click(screen.getByText('Skip Politician'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unavailable')
+    fireEvent.click(await screen.findByRole('button', { name: 'Next Politician' }))
+    await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345'))
+    expect(mockFetch.mock.calls.map(([, options]) => options?.method)).toEqual([
+      'PATCH',
+      'POST',
+      'POST',
+    ])
+  })
+
   it('shows decision errors and waits for an explicit next', async () => {
     const result = {
       success: false,
@@ -368,7 +410,7 @@ describe('PoliticianEvaluation', () => {
     expect(mockRouterPush).not.toHaveBeenCalled()
     expect(screen.queryByText('Submit Decisions & Next')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Next Politician' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Next Politician' }))
     await waitFor(() => {
       expect(mockFetch).toHaveBeenCalledWith('/api/politicians/claim', { method: 'POST' })
       expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345')
@@ -434,6 +476,7 @@ describe('PoliticianEvaluation', () => {
       '/api/politicians/Q987654?enrich=false&languages=Q1860&languages=Q188',
     )
     expect(screen.getByRole('heading', { name: 'Birthplace' })).toBeInTheDocument()
+    expect(screen.queryByTitle('Source')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Skip Politician' })).not.toBeDisabled()
     expect(
       screen.queryByText(
@@ -449,62 +492,33 @@ describe('PoliticianEvaluation', () => {
     await notifySource({ ...testSource, status: 'enrichment_error' }, ['Q111111'])
 
     expect(mockFetch).not.toHaveBeenCalled()
-    expect(screen.getByRole('status')).toBeEmptyDOMElement()
   })
 
-  it('clears the processing notice after success without hiding the older failure label', async () => {
-    const failed: SourceResponse = { ...testSource, id: 'failed', status: 'enrichment_error' }
-    const processing: Politician = {
-      ...politician,
-      sources: [{ ...testSource, status: 'processing' }],
-      actions: [],
+  it.each<[SourceStatus, number | null, string]>([
+    ['browser_error', null, 'Browser error'],
+    ['internal_error', null, 'Internal error'],
+    ['invalid_content', 200, 'No readable content'],
+    ['fetch_error', 503, 'Could not load page (HTTP 503)'],
+    ['fetch_error', 404, 'Could not load page (HTTP 404)'],
+    ['fetch_error', null, 'Could not load page'],
+  ])('labels %s with HTTP code %s on the failed source only', async (status, code, label) => {
+    const failed = {
+      ...testSource,
+      id: 'failed',
+      url: 'https://example.org/failed',
+      status,
+      http_status_code: code,
     }
-    render(<PoliticianEvaluation politician={processing} />)
-
-    mockFetch.mockResolvedValueOnce(
-      Response.json({ ...processing, sources: [failed, ...processing.sources] }),
-    )
+    render(<PoliticianEvaluation politician={politician} />)
+    mockFetch.mockResolvedValueOnce(Response.json({ ...politician, sources: [testSource, failed] }))
     await notifySource(failed)
-    expect(screen.getByRole('status')).toHaveTextContent(/couldn't finish processing/)
-    expect(screen.getByText('Select a Source')).toBeInTheDocument()
 
-    mockFetch.mockResolvedValueOnce(Response.json({ ...politician, sources: [failed, testSource] }))
-    await notifySource(testSource)
-    expect(screen.getByRole('status')).toBeEmptyDOMElement()
-    expect(screen.getByText('Enrichment failed')).toBeVisible()
-    expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${testSource.id}/html`)
+    expect(screen.getByText(label)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'View', description: failed.url })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Skip Politician' })).toBeEnabled()
+    fireEvent.click(screen.getAllByRole('button', { name: '✓ Accept' })[0])
+    expect(screen.getByRole('button', { name: 'Submit Decisions & Next' })).toBeEnabled()
   })
-
-  it.each<[SourceStatus, number | null, string, boolean]>([
-    ['browser_error', null, 'Browser error', true],
-    ['internal_error', null, 'Internal error', true],
-    ['invalid_content', null, 'No readable content', false],
-    ['invalid_content', 200, 'No readable content', false],
-    ['fetch_error', 408, 'Could not load page (HTTP 408)', true],
-    ['fetch_error', 429, 'Could not load page (HTTP 429)', true],
-    ['fetch_error', 503, 'Could not load page (HTTP 503)', true],
-    ['fetch_error', 404, 'Could not load page (HTTP 404)', false],
-    ['fetch_error', null, 'Could not load page', false],
-  ])(
-    'labels %s with HTTP code %s and only flags processing interruptions',
-    async (status, code, label, interrupted) => {
-      const failed = { ...testSource, id: 'failed', status, http_status_code: code }
-      render(<PoliticianEvaluation politician={politician} />)
-      mockFetch.mockResolvedValueOnce(
-        Response.json({ ...politician, sources: [testSource, failed] }),
-      )
-      await notifySource(failed)
-
-      expect(screen.getByText(label)).toBeVisible()
-      expect(screen.getByRole('button', { name: 'View', current: false })).toBeDisabled()
-      expect(screen.getByRole('status')).toHaveTextContent(
-        interrupted ? /couldn't finish processing/ : /^$/,
-      )
-      expect(screen.getByRole('button', { name: 'Skip Politician' })).toBeEnabled()
-      fireEvent.click(screen.getAllByRole('button', { name: '✓ Accept' })[0])
-      expect(screen.getByRole('button', { name: 'Submit Decisions & Next' })).toBeEnabled()
-    },
-  )
 
   it('re-reads a new source without enrichment and lets the user open its archive after enrichment fails', async () => {
     const failed: SourceResponse = { ...testSource, status: 'enrichment_error' }
@@ -520,7 +534,6 @@ describe('PoliticianEvaluation', () => {
 
     expect(await screen.findByText('Enrichment failed')).toBeVisible()
     expect(mockFetch.mock.calls[1][0]).toBe('/api/politicians/Q987654?enrich=false')
-    expect(screen.getByRole('status')).toHaveTextContent(/couldn't finish processing/)
     expect(screen.queryByTitle('Source')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'View' }))
     expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${failed.id}/html`)
@@ -556,6 +569,7 @@ describe('PoliticianEvaluation', () => {
       url: 'https://example.org/',
     }
     render(<PoliticianEvaluation politician={politician} />)
+    fireEvent.click(screen.getByRole('button', { name: 'View' }))
     fireEvent.mouseEnter(screen.getByRole('group', { name: /Proposed citizenship/ }))
     expect(screen.getByRole('mark')).toHaveTextContent('French politician')
     const added = {

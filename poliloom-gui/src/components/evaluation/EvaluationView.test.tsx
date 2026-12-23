@@ -12,34 +12,13 @@ import {
 } from '@/test/factories'
 import { describe, it, expect, vi } from 'vitest'
 import type { ComponentProps } from 'react'
-import { reviewProposals } from '@/lib/actions'
-import { act, screen, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { act, screen, fireEvent, render, within } from '@testing-library/react'
 import { mockUseLabelLanguages } from '@/test/mocks'
-import {
-  EvaluationView,
-  type ReviewData,
-  useReview,
-  findInitialSelection,
-  findSelectionForSource,
-} from './EvaluationView'
+import { EvaluationView, type ReviewData } from './EvaluationView'
 import type { Action, ActionEvidence, RestSnak, SourceResponse } from '@/types'
 
-type WrapperProps = Pick<ComponentProps<typeof EvaluationView>, 'onSubmit' | 'onAddSource'> & {
-  politician: ReviewData
-}
-
-function ControlledEvaluationView({ politician, ...props }: WrapperProps) {
-  const review = useReview(politician, [])
-  return (
-    <EvaluationView
-      {...props}
-      header={null}
-      review={review}
-      footer={({ submit }) =>
-        props.onSubmit && <button onClick={submit}>Submit Decisions &amp; Next</button>
-      }
-    />
-  )
+function Review(props: Pick<ComponentProps<typeof EvaluationView>, 'politician' | 'onAddSource'>) {
+  return <EvaluationView {...props} header={null} footer={() => null} />
 }
 
 const endTimeQualifier = (time: string, precision = 11): RestSnak => ({
@@ -122,13 +101,14 @@ const politicianWithStatements: ReviewData = {
 describe('EvaluationView', () => {
   describe('source navigation', () => {
     it('opens a read-only archive and returns focus to the proposal without losing decisions', () => {
-      render(<ControlledEvaluationView politician={politicianWithDifferentSources} />)
+      render(<Review politician={politicianWithDifferentSources} />)
       const header = within(screen.getByRole('banner'))
-      const archive = screen.getByTitle('Source')
+      expect(screen.queryByTitle('Source')).not.toBeInTheDocument()
       const position = within(screen.getByRole('group', { name: /Proposed addition/ }))
       const view = position.getByRole('button', { name: 'View source' })
       fireEvent.click(position.getByRole('button', { name: '✓ Accept' }))
       act(() => view.focus())
+      expect(screen.queryByTitle('Source')).not.toBeInTheDocument()
       expect(header.queryByRole('button', { name: /Back/ })).not.toBeInTheDocument()
 
       fireEvent.click(view)
@@ -136,7 +116,8 @@ describe('EvaluationView', () => {
       const back = header.getByRole('button', { name: /Back/ })
       expect(back).toHaveFocus()
       expect(header.getByText(source1.url)).toBeInTheDocument()
-      expect(panel.getByTitle('Source')).toBe(archive)
+      const archive = panel.getByTitle('Source')
+      expect(archive).toHaveAttribute('sandbox', 'allow-same-origin')
       expect(panel.queryByRole('button')).not.toBeInTheDocument()
       fireEvent.click(back)
       expect(view).toHaveFocus()
@@ -148,20 +129,8 @@ describe('EvaluationView', () => {
   })
 
   describe('source handling', () => {
-    it('auto-loads the first action evidence source on mount', () => {
-      render(<ControlledEvaluationView politician={politicianWithDifferentSources} />)
-
-      const iframe = screen.getByTitle('Source')
-      expect(iframe).toHaveAttribute('sandbox', 'allow-same-origin')
-      expect(iframe).toHaveAttribute('src', `/api/sources/${source1.id}/html`)
-
-      expect(
-        screen.getByRole('button', { name: 'View source', current: true }),
-      ).toHaveAccessibleDescription(source1.url)
-    })
-
     it('switches the source and highlights only its selected passage', () => {
-      render(<ControlledEvaluationView politician={politicianWithDifferentSources} />)
+      render(<Review politician={politicianWithDifferentSources} />)
       for (const [source, quote] of [
         [source2, 'elected governor'],
         [source3, 'born in Capital City'],
@@ -179,7 +148,8 @@ describe('EvaluationView', () => {
     })
 
     it('opens a source directly without keeping proposal highlights', () => {
-      render(<ControlledEvaluationView politician={politicianWithDifferentSources} />)
+      render(<Review politician={politicianWithDifferentSources} />)
+      fireEvent.click(screen.getByRole('button', { name: 'View source', description: source1.url }))
       expect(screen.getByRole('mark')).toHaveTextContent('born June 15')
       fireEvent.click(screen.getByRole('button', { name: 'View', current: true }))
       expect(screen.queryByRole('mark')).not.toBeInTheDocument()
@@ -187,7 +157,7 @@ describe('EvaluationView', () => {
     })
 
     it('shows no source section for statements without actions', () => {
-      render(<ControlledEvaluationView politician={politicianWithStatements} />)
+      render(<Review politician={politicianWithStatements} />)
 
       // Only the edit action has evidence; statements render no View buttons of their own.
       const viewButtons = screen.getAllByRole('button', { name: 'View source' })
@@ -197,7 +167,7 @@ describe('EvaluationView', () => {
 
   describe('rendering statements and actions', () => {
     it('renders statements as current Wikidata context', () => {
-      render(<ControlledEvaluationView politician={politicianWithStatements} />)
+      render(<Review politician={politicianWithStatements} />)
 
       expect(screen.getByRole('heading', { name: 'Positions' })).toBeInTheDocument()
       expect(screen.getByText(/Mayor/)).toBeInTheDocument()
@@ -207,7 +177,7 @@ describe('EvaluationView', () => {
     })
 
     it('puts the entire new position inside the proposal', () => {
-      render(<ControlledEvaluationView politician={politicianWithDifferentSources} />)
+      render(<Review politician={politicianWithDifferentSources} />)
 
       const position = screen.getByRole('group', { name: /Proposed new position/ })
       expect(within(position).getByRole('link', { name: 'Governor (Q200)' })).toBeInTheDocument()
@@ -253,7 +223,7 @@ describe('EvaluationView', () => {
           ]),
         ],
       }
-      render(<ControlledEvaluationView politician={politician} />)
+      render(<Review politician={politician} />)
       const rows = screen.getAllByRole('listitem')
       expect(rows).toHaveLength(4)
       expect(rows[0]).toHaveAccessibleName('On Wikidata Mayor (Q400) 2006 – 2010')
@@ -277,7 +247,7 @@ describe('EvaluationView', () => {
 
     it('renders position labels in the browser language', () => {
       mockUseLabelLanguages.mockReturnValue(['sv'])
-      render(<ControlledEvaluationView politician={politicianWithStatements} />)
+      render(<Review politician={politicianWithStatements} />)
 
       expect(screen.getByText(/Borgmästare/)).toBeInTheDocument()
     })
@@ -289,13 +259,13 @@ describe('EvaluationView', () => {
         actions: [],
       }
 
-      render(<ControlledEvaluationView politician={politician} />)
+      render(<Review politician={politician} />)
 
       expect(screen.getByRole('link', { name: /Q500/ })).toBeInTheDocument()
     })
 
     it('renders edit actions next to their target statement using the patch', () => {
-      render(<ControlledEvaluationView politician={politicianWithStatements} />)
+      render(<Review politician={politicianWithStatements} />)
 
       expect(
         screen.getByRole('group', { name: 'Proposed change January 2, 1980' }),
@@ -345,124 +315,31 @@ describe('EvaluationView', () => {
       { kind: 'refine', accepted: true },
       { kind: 'reference', accepted: false },
     ] as const)(
-      'decides all shown members of a $kind proposal with one control',
-      async ({ kind, accepted }) => {
-        const onSubmit = vi.fn().mockResolvedValue(undefined)
+      'keeps one decision for a $kind proposal when equivalent evidence arrives',
+      ({ kind, accepted }) => {
         const { statements, first, second, unrelated } = matchingProposals(kind)
-        render(
-          <ControlledEvaluationView
-            politician={{
-              ...politicianWithDifferentSources,
-              statements,
-              actions: [first, second, unrelated],
-            }}
-            onSubmit={onSubmit}
-          />,
+        const view = (actions: Action[]) => (
+          <Review politician={{ ...politicianWithDifferentSources, statements, actions }} />
         )
-
+        const { rerender } = render(view([first, unrelated]))
         const button = screen.getByRole('button', {
           name: accepted ? '✓ Accept' : '× Discard',
           description: /June 15, 1975/,
         })
         fireEvent.click(button)
-        expect(button).toHaveAttribute('aria-pressed', 'true')
-        fireEvent.click(button)
-        expect(button).toHaveAttribute('aria-pressed', 'false')
-        fireEvent.click(button)
-        fireEvent.click(screen.getByRole('button', { name: /Submit Decisions & Next/ }))
-
-        await waitFor(() =>
-          expect(onSubmit).toHaveBeenCalledWith({
-            actions: [
-              { id: first.id, is_accepted: accepted },
-              { id: second.id, is_accepted: accepted },
-            ],
-            skips: [unrelated.id],
-          }),
-        )
-      },
-    )
-
-    it.each([
-      { kind: 'add', accepted: true },
-      { kind: 'refine', accepted: false },
-      { kind: 'reference', accepted: true },
-    ] as const)(
-      'keeps the $kind row decision when an equivalent source arrives before Submit',
-      async ({ kind, accepted }) => {
-        const onSubmit = vi.fn().mockResolvedValue(undefined)
-        const { statements, first, second, unrelated } = matchingProposals(kind)
-        const view = (actions: Action[]) => (
-          <ControlledEvaluationView
-            politician={{ ...politicianWithDifferentSources, statements, actions }}
-            onSubmit={onSubmit}
-          />
-        )
-        const { rerender } = render(view([first, unrelated]))
-        fireEvent.click(
-          screen.getByRole('button', {
-            name: accepted ? '✓ Accept' : '× Discard',
-            description: /June 15, 1975/,
-          }),
-        )
-
         rerender(view([second, first, unrelated]))
         expect(screen.getAllByText('"born June 15"')).toHaveLength(2)
-        expect(
-          screen.getByRole('button', {
-            name: accepted ? '✓ Accepted' : '× Discarded',
-            pressed: true,
-          }),
-        ).toBeInTheDocument()
-        fireEvent.click(screen.getByRole('button', { name: /Submit Decisions & Next/ }))
-
-        await waitFor(() =>
-          expect(onSubmit).toHaveBeenCalledWith({
-            actions: [
-              { id: second.id, is_accepted: accepted },
-              { id: first.id, is_accepted: accepted },
-            ],
-            skips: [unrelated.id],
-          }),
-        )
+        expect(screen.getByRole('button', { pressed: true })).toBe(button)
+        fireEvent.click(button)
+        expect(button).toHaveAttribute('aria-pressed', 'false')
+        expect(screen.queryByTitle('Source')).not.toBeInTheDocument()
       },
     )
-
-    it('submits decisions from quotations without switching sources and skips undecided proposals', async () => {
-      const onSubmit = vi.fn().mockResolvedValue(undefined)
-      render(
-        <ControlledEvaluationView
-          politician={politicianWithDifferentSources}
-          onSubmit={onSubmit}
-        />,
-      )
-
-      fireEvent.click(screen.getByRole('button', { name: '✓ Accept', description: /Governor/ }))
-      fireEvent.click(
-        screen.getByRole('button', { name: '× Discard', description: /Capital City/ }),
-      )
-      expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${source1.id}/html`)
-      fireEvent.click(screen.getByRole('button', { name: /Submit Decisions & Next/ }))
-
-      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
-      expect(onSubmit).toHaveBeenCalledWith({
-        actions: [
-          { id: 'action-2', is_accepted: true },
-          { id: 'action-3', is_accepted: false },
-        ],
-        skips: ['action-1'],
-      })
-    })
   })
 
   it('keeps the URL and reports the error when adding a source fails', async () => {
     const onAddSource = vi.fn().mockRejectedValue(new Error('Source unavailable'))
-    render(
-      <ControlledEvaluationView
-        politician={politicianWithDifferentSources}
-        onAddSource={onAddSource}
-      />,
-    )
+    render(<Review politician={politicianWithDifferentSources} onAddSource={onAddSource} />)
     fireEvent.click(screen.getByRole('button', { name: '+ Add Source' }))
     const input = screen.getByRole('textbox', { name: 'Source URL' })
     fireEvent.change(input, { target: { value: 'https://example.com' } })
@@ -470,54 +347,5 @@ describe('EvaluationView', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Source unavailable')
     expect(input).toHaveValue('https://example.com')
     expect(input).toBeInvalid()
-  })
-})
-
-describe('source selection', () => {
-  const english = { ...source1, language_qids: ['Q1860'] }
-  const french = { ...source2, language_qids: ['Q150'] }
-  const proposals = reviewProposals(politicianWithDifferentSources.actions)
-
-  it('prefers ready evidence in a selected language, otherwise the first ready source', () => {
-    const ready = reviewProposals([
-      addAction('birth', 'P569', timeContent('+1990-01-01T00:00:00Z'), {
-        evidence: [
-          evidence('e1', { ...french, id: 'failed', status: 'enrichment_error' }, 'failed'),
-          evidence('e2', { ...french, id: 'pending', status: 'processing' }, 'pending'),
-          evidence('e3', english, 'en quote'),
-        ],
-      }),
-      addAction('death', 'P570', timeContent('+2020-02-02T00:00:00Z'), {
-        evidence: [evidence('e4', french, 'fr quote')],
-      }),
-    ])
-    expect(findInitialSelection(ready, ['Q150'])).toEqual({
-      sourceId: french.id,
-      proposalKey: 'death',
-    })
-    expect(findInitialSelection(ready, ['Q188'])).toEqual({
-      sourceId: english.id,
-      proposalKey: 'birth',
-    })
-    expect(findInitialSelection(ready, [])?.sourceId).toBe(english.id)
-    expect(findInitialSelection([], [])).toBeNull()
-  })
-
-  it('selects a completed source with its first proposal, or alone when uncited', () => {
-    expect(findSelectionForSource([source2], proposals, source2.id)).toEqual({
-      sourceId: source2.id,
-      proposalKey: 'action-2',
-    })
-    expect(findSelectionForSource([source2], [], source2.id)).toEqual({
-      sourceId: source2.id,
-      proposalKey: null,
-    })
-  })
-
-  it('ignores unknown, processing and failed sources', () => {
-    expect(findSelectionForSource([], proposals, source1.id)).toBeNull()
-    for (const status of ['processing', 'enrichment_error'] as const) {
-      expect(findSelectionForSource([{ ...source1, status }], proposals, source1.id)).toBeNull()
-    }
   })
 })

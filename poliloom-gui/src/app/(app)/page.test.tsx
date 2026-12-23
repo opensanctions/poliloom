@@ -1,10 +1,9 @@
 import { screen, waitFor, render, fireEvent } from '@testing-library/react'
 import {
-  mockUseSettings,
+  mockUseSearchParams,
   mockRouterPush,
   mockRouterReplace,
   mockFetch,
-  defaultSettingsContext,
   defaultFiltersContext,
   mockSetLanguages,
   mockSetCountries,
@@ -16,11 +15,7 @@ import { country, language, labelTerms } from '@/test/factories'
 
 describe('Home page', () => {
   it('offers the tutorial instead of claiming work before the first session', () => {
-    mockUseSettings.mockReturnValue({
-      ...defaultSettingsContext,
-      settings: { tutorial_completed: false },
-    })
-    render(<HomeContent languages={[]} countries={[]} />)
+    render(<HomeContent tutorialCompleted={false} languages={[]} countries={[]} />)
     expect(screen.getByRole('link', { name: 'Start Tutorial' })).toHaveAttribute(
       'href',
       '/tutorial',
@@ -36,7 +31,7 @@ describe('Home page', () => {
       languageQids: ['Q1860'],
       countryQids: ['Q30'],
     })
-    render(<HomeContent languages={[]} countries={[]} />)
+    render(<HomeContent tutorialCompleted languages={[]} countries={[]} />)
 
     expect(mockFetch).not.toHaveBeenCalled()
     expect(screen.queryByRole('link', { name: 'Start Tutorial' })).not.toBeInTheDocument()
@@ -49,33 +44,30 @@ describe('Home page', () => {
     )
   })
 
-  it('shows the disabled empty state after a null claim', async () => {
+  it('navigates to the empty result URL after a null claim', async () => {
     mockFetch.mockResolvedValueOnce(Response.json({ wikidata_id: null }))
-    render(<HomeContent languages={[]} countries={[]} />)
+    render(<HomeContent tutorialCompleted languages={[]} countries={[]} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Start Your Session' }))
 
-    await waitFor(() => {
-      expect(mockRouterPush).toHaveBeenCalledWith('/?empty=1')
-      expect(screen.getByText(/No politicians found for your current filters/)).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: 'Start Your Session' })).toBeDisabled()
-    })
+    await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith('/?empty=1'))
   })
 
-  it('re-enables Start Session when filters change after an empty result', () => {
-    render(
-      <HomeContent
-        languages={[language({ sources_count: 10 })]}
-        countries={[]}
-        initialEmptyResult
-      />,
+  it('shows the empty result from the URL and clears it when filters change', () => {
+    const home = () => (
+      <HomeContent tutorialCompleted languages={[language({ sources_count: 10 })]} countries={[]} />
     )
-
+    const { rerender } = render(home())
+    mockUseSearchParams.mockReturnValue(new URLSearchParams('empty=1'))
+    rerender(home())
+    expect(screen.getByText(/No politicians found for your current filters/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Start Your Session' })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: /English/ }))
 
     expect(mockSetLanguages).toHaveBeenCalledWith(['Q1860'])
     expect(mockRouterReplace).toHaveBeenCalledWith('/')
+    mockUseSearchParams.mockReturnValue(new URLSearchParams())
+    rerender(home())
     expect(screen.getByRole('button', { name: 'Start Your Session' })).not.toBeDisabled()
     expect(mockFetch).not.toHaveBeenCalled()
   })
@@ -88,7 +80,13 @@ describe('Home Page (Filter Selection)', () => {
       languageQids: ['Q1860'],
     })
 
-    render(<HomeContent languages={[language({ sources_count: 10 })]} countries={[]} />)
+    render(
+      <HomeContent
+        tutorialCompleted
+        languages={[language({ sources_count: 10 })]}
+        countries={[]}
+      />,
+    )
 
     expect(screen.getByRole('button', { name: /English/ })).toBeDisabled()
   })
@@ -98,6 +96,7 @@ describe('Home Page (Filter Selection)', () => {
 
     render(
       <HomeContent
+        tutorialCompleted
         languages={[
           language({ sources_count: 10, terms: labelTerms({ en: 'English', sv: 'Engelska' }) }),
         ]}
@@ -117,6 +116,7 @@ describe('Home Page (Filter Selection)', () => {
   it('finds countries without suggestions by unaccented name and clears the search on selection', () => {
     render(
       <HomeContent
+        tutorialCompleted
         languages={[]}
         countries={[country({ wikidata_id: 'Q1008', terms: labelTerms({ en: 'Côte d’Ivoire' }) })]}
       />,

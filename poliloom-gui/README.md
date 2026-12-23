@@ -9,7 +9,7 @@ The web interface for reviewing proposed changes to politician data on Wikidata.
 3. **Review politicians** one at a time, using quotes and sources to decide whether you'd make each proposed change on Wikidata
 4. **Accept** changes you'd make, **discard** proposals that shouldn't be made, or leave proposals undecided if you're unsure
 
-Live review requires an unblocked Wikidata account with effective `edit` and `skipcaptcha` permissions. Linked users who lack these permissions can still use the tutorial and view statistics. Setup rechecks permissions on return from its Wikidata link or when the user selects **Check again**.
+Live review requires an unblocked Wikidata account with effective `edit` and `skipcaptcha` permissions. Linked users who lack these permissions can still use the tutorial and view statistics. To recheck permissions after visiting Wikidata, select **Check again**.
 
 Accepted changes are submitted to Wikidata. Discarding removes a proposal from review for everyone; leaving it undecided lets someone else review it.
 

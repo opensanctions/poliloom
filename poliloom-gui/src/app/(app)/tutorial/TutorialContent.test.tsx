@@ -2,13 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSession } from 'next-auth/react'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
-import {
-  defaultSettingsContext,
-  mockFetch,
-  mockRouterPush,
-  mockSettingsPatch,
-  mockUseSettings,
-} from '@/test/mocks'
+import { mockFetch, mockRouterPush } from '@/test/mocks'
 import { passageRanges, sourceTextNodes } from '@/lib/passageRanges'
 import { TutorialContent } from './TutorialContent'
 import { exercises } from './tutorialData'
@@ -34,10 +28,6 @@ function checkCorrectBirthDates() {
 
 describe('Tutorial', () => {
   beforeEach(() => {
-    mockUseSettings.mockReturnValue({
-      ...defaultSettingsContext,
-      settings: { tutorial_completed: false },
-    })
     mockFetch.mockResolvedValue({
       ok: true,
       json: async () => ({ wikidata_id: 'Q12345' }),
@@ -45,12 +35,12 @@ describe('Tutorial', () => {
   })
 
   it('checks both exercises locally, saves completion, and starts live review on request', async () => {
-    render(<TutorialContent />)
+    render(<TutorialContent tutorialCompleted={false} />)
     startPractice()
     const heading = screen.getByRole('heading', { name: 'Jane Doe' })
     expect(within(heading).queryByRole('link')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '+ Add Source' })).not.toBeInTheDocument()
-    expect(screen.getByTitle('Source')).toHaveAttribute('src', '/tutorial/profile.html')
+    expect(screen.queryByTitle('Source')).not.toBeInTheDocument()
     checkCorrectBirthDates()
     expect(screen.getByRole('heading', { name: 'Look a Little Closer' })).toBeInTheDocument()
 
@@ -68,15 +58,18 @@ describe('Tutorial', () => {
     click('Check Answers')
     expect(screen.getByRole('heading', { name: 'A Few Things to Remember' })).toBeInTheDocument()
 
-    expect(mockSettingsPatch).not.toHaveBeenCalled()
     expect(mockFetch).not.toHaveBeenCalled()
     click('Start Reviewing')
-    expect(mockSettingsPatch).toHaveBeenCalledExactlyOnceWith({ tutorial_completed: true })
+    expect(mockFetch).toHaveBeenNthCalledWith(1, '/api/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tutorial_completed: true }),
+    })
     await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345'))
   })
 
   it('shows feedback separately and starts a fresh exercise on retry', () => {
-    render(<TutorialContent />)
+    render(<TutorialContent tutorialCompleted={false} />)
     startPractice()
     decide(/June 8, 1952/, 'Accept')
     decide(/March 15, 1975/, 'Accept')
@@ -91,21 +84,37 @@ describe('Tutorial', () => {
   })
 
   it('returns to the exercise instructions with Go Back', () => {
-    render(<TutorialContent />)
+    render(<TutorialContent tutorialCompleted={false} />)
     startPractice()
     click('Go Back')
     expect(screen.getByRole('heading', { name: 'Give It a Try' })).toBeInTheDocument()
-    expect(mockSettingsPatch).not.toHaveBeenCalled()
+    expect(mockFetch).not.toHaveBeenCalled()
   })
 
   it('saves completion and starts live review when skipping from the welcome screen', async () => {
-    render(<TutorialContent />)
+    render(<TutorialContent tutorialCompleted={false} />)
     click('Skip Tutorial')
     await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345'))
-    expect(mockSettingsPatch).toHaveBeenCalledExactlyOnceWith({ tutorial_completed: true })
+    expect(mockFetch).toHaveBeenCalledWith(
+      '/api/settings',
+      expect.objectContaining({ method: 'PATCH' }),
+    )
   })
 
-  it('lets a restricted reviewer finish from quotations alone and continue to setup', () => {
+  it('waits for the completion request before claiming work, but a failed save does not block review', async () => {
+    const save = Promise.withResolvers<Response>()
+    mockFetch.mockReturnValueOnce(save.promise)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    render(<TutorialContent tutorialCompleted={false} />)
+    click('Skip Tutorial')
+    expect(screen.getByRole('button', { name: 'Skip Tutorial' })).toBeDisabled()
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    save.resolve(new Response(null, { status: 503 }))
+    await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345'))
+    expect(warn).toHaveBeenCalled()
+  })
+
+  it('lets a restricted reviewer finish from quotations alone and continue to setup', async () => {
     vi.mocked(useSession).mockReturnValue({
       status: 'authenticated',
       update: vi.fn(),
@@ -114,7 +123,7 @@ describe('Tutorial', () => {
         wikidata: { status: 'linked', edit: true, skipCaptcha: false, blocked: false },
       },
     })
-    render(<TutorialContent />)
+    render(<TutorialContent tutorialCompleted={false} />)
     startPractice()
     checkCorrectBirthDates()
     click("Let's do it")
@@ -123,17 +132,19 @@ describe('Tutorial', () => {
     decide(/Proposed reference/, 'Accept')
     click('Check Answers')
     click('Check Wikidata access')
-    expect(mockSettingsPatch).toHaveBeenCalledExactlyOnceWith({ tutorial_completed: true })
-    expect(mockRouterPush).toHaveBeenCalledExactlyOnceWith('/setup')
-    expect(mockFetch).not.toHaveBeenCalled()
+    expect(mockFetch).toHaveBeenCalledWith(
+      '/api/settings',
+      expect.objectContaining({ method: 'PATCH' }),
+    )
+    await waitFor(() => expect(mockRouterPush).toHaveBeenCalledExactlyOnceWith('/setup'))
+    expect(mockFetch).toHaveBeenCalledTimes(1)
   })
 
   it('does not rewrite an existing completion', async () => {
-    mockUseSettings.mockReturnValue(defaultSettingsContext)
-    render(<TutorialContent />)
+    render(<TutorialContent tutorialCompleted />)
     click('Skip Tutorial')
     await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345'))
-    expect(mockSettingsPatch).not.toHaveBeenCalled()
+    expect(mockFetch).toHaveBeenCalledExactlyOnceWith('/api/politicians/claim', { method: 'POST' })
   })
 
   it('uses quotes that can be highlighted in the corresponding practice page', () => {

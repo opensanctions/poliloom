@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useEffect } from 'react'
 import { useSession } from 'next-auth/react'
 import { Button } from '@/components/ui/Button'
 import { CenteredCard } from '@/components/ui/CenteredCard'
@@ -16,7 +16,7 @@ const messages = {
   verification: {
     title: 'Wikidata requires additional verification',
     description:
-      'PoliLoom can’t publish your edits because Wikidata requires extra verification. This can happen if you’re new to Wikidata or haven’t edited recently. If you’re a returning contributor, making an edit directly on Wikidata may restore access. We’ll check again when you return to this tab.',
+      'PoliLoom can’t publish your edits because Wikidata requires extra verification. This can happen if you’re new to Wikidata or haven’t edited recently. If you’re a returning contributor, making an edit directly on Wikidata may restore access. When you return, select “Check again”.',
   },
   'no-edit': {
     title: 'Wikidata editing permission required',
@@ -45,35 +45,6 @@ export default function SetupPage() {
     else if (!reason) router.replace('/')
   }, [status, needsLogin, reason, router])
 
-  const visitSession = useRef<typeof session | 'visiting'>(null)
-
-  useEffect(() => {
-    // Another tab can update the session while the reviewer is on Wikidata.
-    // Remember the session at the moment they actually return to this tab.
-    const onVisibilityChange = () => {
-      if (visitSession.current && document.visibilityState === 'visible') {
-        visitSession.current = session
-      }
-    }
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
-  }, [session])
-
-  useEffect(() => {
-    // Wait for SessionProvider's visibility-change read before updating the
-    // cookie. Only recheck once, and only after following the Wikidata link.
-    if (
-      status === 'authenticated' &&
-      document.visibilityState === 'visible' &&
-      visitSession.current &&
-      visitSession.current !== 'visiting' &&
-      visitSession.current !== session
-    ) {
-      visitSession.current = null
-      void update({ recheckWikidata: true })
-    }
-  }, [status, session, update])
-
   if (status === 'loading') {
     return <CenteredCard emoji="⏳" title="Checking your Wikidata account" />
   }
@@ -87,22 +58,12 @@ export default function SetupPage() {
       <p className="mb-6">{description}</p>
       <div className="flex flex-col gap-3">
         {canVisit && (
-          <Button
-            href="https://www.wikidata.org/"
-            onClick={() => {
-              visitSession.current = 'visiting'
-            }}
-            size="large"
-            fullWidth
-          >
+          <Button href="https://www.wikidata.org/" size="large" fullWidth>
             Go to Wikidata
           </Button>
         )}
         <Button
-          onClick={() => {
-            visitSession.current = null
-            void update({ recheckWikidata: true })
-          }}
+          onClick={() => update({ recheckWikidata: true })}
           variant={canVisit ? 'secondary' : 'primary'}
           size="large"
           fullWidth

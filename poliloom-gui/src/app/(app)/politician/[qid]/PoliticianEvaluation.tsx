@@ -1,23 +1,18 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { fetchPolitician } from '@/lib/politicians'
-import { PatchActionsResponse, Politician, ReviewSubmitPayload, SourceResponse } from '@/types'
+import type { PatchActionsResponse, Politician, ReviewSubmitPayload } from '@/types'
 import { useFilters } from '@/contexts/FilterContext'
 import { useLabelLanguages } from '@/contexts/LabelLanguageContext'
 import { best_label } from '@/lib/labels'
 import { useClaimPolitician } from '@/hooks/useClaimPolitician'
 import { useEventStream } from '@/contexts/EventStreamContext'
-import { isProcessingInterruption } from '@/components/evaluation/sourceStatus'
+import { buildSubmission } from '@/lib/actions'
 import { PoliticianHeader } from '@/components/evaluation/PoliticianHeader'
 import { Button } from '@/components/ui/Button'
-import {
-  EvaluationView,
-  FooterContext,
-  useReview,
-  findSelectionForSource,
-} from '@/components/evaluation/EvaluationView'
+import { EvaluationView } from '@/components/evaluation/EvaluationView'
 
 interface PoliticianEvaluationProps {
   politician: Politician
@@ -27,33 +22,16 @@ export function PoliticianEvaluation({ politician: initial }: PoliticianEvaluati
   const router = useRouter()
   const { languageQids } = useFilters()
   const labelLanguages = useLabelLanguages()
-  const { claimAndNavigate, isClaiming, redirectTo } = useClaimPolitician()
+  const { claimAndNavigate, redirectTo } = useClaimPolitician()
 
   useEffect(() => {
     if (redirectTo) router.replace(redirectTo)
   }, [router, redirectTo])
 
-  const completedSourceIdsRef = useRef<Set<string>>(new Set())
-  const [sourceProcessingFailed, setSourceProcessingFailed] = useState(false)
-
-  // Only surface failures observed during this review; historical attempts
-  // keep their per-source labels, but do not imply an ongoing problem.
-  const noteSourceOutcome = (
-    sourceId: string,
-    source: Pick<SourceResponse, 'status' | 'http_status_code'>,
-  ) => {
-    if (source.status === 'done') {
-      completedSourceIdsRef.current.add(sourceId)
-      setSourceProcessingFailed(false)
-    } else if (isProcessingInterruption(source)) {
-      setSourceProcessingFailed(true)
-    }
-  }
-
   const [snapshot, setSnapshot] = useState<{ initial: Politician; data: Politician }>()
   const politician = snapshot?.initial === initial ? snapshot.data : initial
   const latestRefresh = useRef(0)
-  const refreshSources = async (addedSourceId?: string) => {
+  const refreshSources = async () => {
     const request = ++latestRefresh.current
     // Automatic reads must not start another enrichment attempt.
     const params = new URLSearchParams({ enrich: 'false' })
@@ -64,109 +42,86 @@ export function PoliticianEvaluation({ politician: initial }: PoliticianEvaluati
       if (!response.ok) throw new Error(`Failed to refresh sources: ${response.status}`)
       const data: Politician = await response.json()
       if (request !== latestRefresh.current) return
-      // The added source may finish before the first refresh, even without SSE.
-      const addedSource =
-        addedSourceId && data.sources.find((source) => source.id === addedSourceId)
-      if (addedSource) noteSourceOutcome(addedSource.id, addedSource)
       setSnapshot({ initial, data })
     } catch (error) {
       console.warn('Could not refresh politician sources', error)
     }
   }
 
-  const review = useReview(politician, languageQids)
-  const { proposals, setSelection } = review
-
-  useEffect(() => {
-    for (const sourceId of completedSourceIdsRef.current) {
-      const next = findSelectionForSource(politician.sources, proposals, sourceId)
-      completedSourceIdsRef.current.delete(sourceId)
-      if (next) setSelection((current) => current ?? next)
-    }
-  }, [politician, proposals, setSelection])
-
   useEventStream('source_status', (event) => {
-    if (redirectTo || !event.wikidata_ids.includes(politician.wikidata_id)) return
-    noteSourceOutcome(event.source_id, event)
-    return refreshSources()
+    if (!redirectTo && event.wikidata_ids.includes(politician.wikidata_id)) return refreshSources()
   })
 
-  const submit = useCallback(
-    async (payload: ReviewSubmitPayload) => {
-      const response = await fetchPolitician(politician.wikidata_id, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      })
+  const [pending, startTransition] = useTransition()
+  const [submitted, setSubmitted] = useState(false)
+  const [errors, setErrors] = useState<string[]>([])
 
-      if (!response) return
-      if (!response.ok) {
-        throw new Error(`Failed to submit decisions: ${response.statusText}`)
+  async function submit(payload: ReviewSubmitPayload) {
+    setErrors([])
+    try {
+      if (!submitted) {
+        const response = await fetchPolitician(politician.wikidata_id, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        })
+        if (!response) return
+        if (!response.ok) throw new Error(`Failed to submit decisions: ${response.statusText}`)
+
+        const result: PatchActionsResponse = await response.json()
+        // Decisions are recorded even if some actions were no longer pending.
+        setSubmitted(true)
+        if (result.errors.length) {
+          setErrors(result.errors)
+          router.refresh()
+          return
+        }
       }
-
-      const result: PatchActionsResponse = await response.json()
-      if (!result.success || result.errors.length > 0) {
-        router.refresh()
-        return result
-      }
-
-      try {
-        await claimAndNavigate()
-      } catch (error) {
-        router.refresh()
-        throw error
-      }
-      return result
-    },
-    [politician.wikidata_id, claimAndNavigate, router],
-  )
-
-  const footer = ({
-    decidedCount,
-    isSubmitting,
-    submit: submitDecisions,
-    decisionErrors,
-  }: FooterContext) => {
-    const hasDecisions = decidedCount > 0
-    const disabled = isSubmitting || isClaiming
-    if (decisionErrors.length > 0) {
-      return (
-        <div className="flex justify-end">
-          <Button onClick={claimAndNavigate} disabled={disabled} size="large">
-            {isClaiming ? 'Loading...' : 'Next Politician'}
-          </Button>
-        </div>
-      )
+      await claimAndNavigate()
+    } catch (error) {
+      setErrors([error instanceof Error ? error.message : 'Please try again.'])
     }
-    return (
-      <div className="flex justify-end">
-        {!hasDecisions ? (
-          <Button onClick={submitDecisions} disabled={disabled} size="large">
-            {isSubmitting ? 'Skipping...' : 'Skip Politician'}
-          </Button>
-        ) : (
-          <Button onClick={submitDecisions} disabled={disabled} size="large">
-            {isSubmitting ? 'Submitting...' : 'Submit Decisions & Next'}
-          </Button>
-        )}
-      </div>
-    )
   }
 
   if (redirectTo) return null
 
   return (
     <EvaluationView
-      review={review}
+      politician={politician}
       header={
         <PoliticianHeader
           name={best_label(politician.terms, labelLanguages, politician.wikidata_id)}
           wikidataId={politician.wikidata_id}
         />
       }
-      onSubmit={submit}
-      footer={footer}
-      sourceProcessingFailed={sourceProcessingFailed}
+      footer={(decisions) => {
+        const payload = buildSubmission(politician.actions, decisions)
+        const label = submitted
+          ? 'Next Politician'
+          : payload.actions.length
+            ? 'Submit Decisions & Next'
+            : 'Skip Politician'
+        return (
+          <>
+            {errors.length > 0 && (
+              <ul role="alert" className="space-y-1 text-sm text-danger-foreground">
+                {errors.map((error, index) => (
+                  <li key={index}>{error}</li>
+                ))}
+              </ul>
+            )}
+            <div className="flex justify-end">
+              <Button
+                onClick={() => startTransition(() => submit(payload))}
+                disabled={pending}
+                size="large"
+              >
+                {pending ? 'Loading...' : label}
+              </Button>
+            </div>
+          </>
+        )
+      }}
       onAddSource={async (url) => {
         const response = await fetchPolitician(politician.wikidata_id, {
           method: 'POST',
@@ -178,8 +133,7 @@ export function PoliticianEvaluation({ politician: initial }: PoliticianEvaluati
           const data = await response.json().catch(() => null)
           throw new Error(data?.detail || `Failed to add source: ${response.statusText}`)
         }
-        const created: SourceResponse = await response.json()
-        await refreshSources(created.id)
+        await refreshSources()
       }}
     />
   )

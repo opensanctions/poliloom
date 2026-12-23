@@ -1,5 +1,4 @@
 import { vi, beforeEach } from 'vitest'
-import type { UserSettings } from '@/types'
 
 // --- Mock functions (exported for test assertions and overrides) ---
 
@@ -13,11 +12,9 @@ export const mockUsePathname = vi.fn()
 export const mockUseSearchParams = vi.fn()
 
 // Contexts
-export const mockUseSettings = vi.fn()
 export const mockUseFilters = vi.fn()
 export const mockUseLabelLanguages = vi.fn()
 
-export const mockSettingsPatch = vi.fn().mockResolvedValue(undefined)
 export const mockSetLanguages = vi.fn()
 export const mockSetCountries = vi.fn()
 
@@ -40,14 +37,6 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => mockUseSearchParams(),
 }))
 
-vi.mock('@/contexts/SettingsContext', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/contexts/SettingsContext')>()
-  return {
-    ...actual,
-    useSettings: () => mockUseSettings(),
-  }
-})
-
 vi.mock('@/contexts/FilterContext', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/contexts/FilterContext')>()
   return {
@@ -66,15 +55,6 @@ vi.mock('@/contexts/LabelLanguageContext', async (importOriginal) => {
 
 // --- Default return values ---
 
-export const defaultSettings: UserSettings = {
-  tutorial_completed: true,
-}
-
-export const defaultSettingsContext = {
-  settings: defaultSettings,
-  patch: mockSettingsPatch,
-}
-
 export const defaultFiltersContext = {
   languageQids: [] as string[],
   countryQids: [] as string[],
@@ -85,13 +65,11 @@ export const defaultFiltersContext = {
 // --- Reset defaults before each test ---
 
 beforeEach(() => {
-  mockUseSettings.mockReturnValue(defaultSettingsContext)
   mockUseFilters.mockReturnValue(defaultFiltersContext)
   mockUseLabelLanguages.mockReturnValue([])
   mockUseParams.mockReturnValue({})
   mockUsePathname.mockReturnValue('/')
   mockUseSearchParams.mockReturnValue(new URLSearchParams())
-  mockSettingsPatch.mockClear()
   mockSetLanguages.mockClear()
   mockSetCountries.mockClear()
 })

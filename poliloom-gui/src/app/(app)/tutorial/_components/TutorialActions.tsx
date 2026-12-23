@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/Button'
 interface TutorialActionsProps {
   buttonText: string
   onNext: () => void
-  onSkip: () => void
+  onSkip?: () => void
 }
 
 export function TutorialActions({ buttonText, onNext, onSkip }: TutorialActionsProps) {
@@ -12,7 +12,7 @@ export function TutorialActions({ buttonText, onNext, onSkip }: TutorialActionsP
       <Button onClick={onNext} size="large" fullWidth>
         {buttonText}
       </Button>
-      <Button onClick={onSkip} variant="secondary" size="large" fullWidth>
+      <Button onClick={onSkip} disabled={!onSkip} variant="secondary" size="large" fullWidth>
         Skip Tutorial
       </Button>
     </div>

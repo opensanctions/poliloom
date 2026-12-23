@@ -1,8 +1,21 @@
 import { useId } from 'react'
-import { SourceResponse } from '@/types'
+import type { SourceResponse, SourceStatus } from '@/types'
 import { Button } from '@/components/ui/Button'
 import { Spinner } from '@/components/ui/Spinner'
-import { formatSourceFailure } from './sourceStatus'
+
+const failureDescriptions: Record<Exclude<SourceStatus, 'processing' | 'done'>, string> = {
+  fetch_error: 'Could not load page',
+  invalid_content: 'No readable content',
+  browser_error: 'Browser error',
+  enrichment_error: 'Enrichment failed',
+  internal_error: 'Internal error',
+}
+
+function formatSourceFailure({ status, http_status_code: code }: SourceResponse) {
+  if (status === 'processing' || status === 'done') return null
+  const description = failureDescriptions[status]
+  return code == null || code < 400 ? description : `${description} (HTTP ${code})`
+}
 
 interface SourceItemProps {
   page: SourceResponse

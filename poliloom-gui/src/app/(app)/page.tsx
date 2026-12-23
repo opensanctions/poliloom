@@ -1,17 +1,17 @@
-import { getLanguages, getCountries } from '@/lib/api-auth'
+import { getLanguages, getCountries, getSettings } from '@/lib/api-auth'
 import { HomeContent } from './HomeContent'
 
-interface HomeProps {
-  searchParams: Promise<{ empty?: string }>
-}
-
-export default async function Home({ searchParams }: HomeProps) {
-  const [languages, countries, { empty }] = await Promise.all([
+export default async function Home() {
+  const [languages, countries, settings] = await Promise.all([
     getLanguages(),
     getCountries(),
-    searchParams,
+    getSettings(),
   ])
   return (
-    <HomeContent languages={languages} countries={countries} initialEmptyResult={empty === '1'} />
+    <HomeContent
+      languages={languages}
+      countries={countries}
+      tutorialCompleted={settings.tutorial_completed}
+    />
   )
 }

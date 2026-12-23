@@ -1,12 +1,11 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useTransition } from 'react'
 import { Page } from '@/components/layout/Page'
 import { Button } from '@/components/ui/Button'
 import { CenteredCard } from '@/components/ui/CenteredCard'
-import { EvaluationView, useReview } from '@/components/evaluation/EvaluationView'
+import { EvaluationView } from '@/components/evaluation/EvaluationView'
 import { PoliticianHeader } from '@/components/evaluation/PoliticianHeader'
-import { useSettings } from '@/contexts/SettingsContext'
 import { useClaimPolitician } from '@/hooks/useClaimPolitician'
 import { TutorialActions } from './_components/TutorialActions'
 import { exercises, type Exercise } from './tutorialData'
@@ -20,22 +19,19 @@ function ReviewExercise({
   exercise: Exercise
   onCheck: (correct: boolean) => void
   onBack: () => void
-  onSkip: () => void
+  onSkip?: () => void
 }) {
   const { politician, answers } = exercise
-  const review = useReview(politician, [])
+  const { actions } = politician
 
   return (
     <EvaluationView
-      review={review}
+      politician={politician}
       header={<PoliticianHeader name="Jane Doe" />}
       sourceUrl={(id) => `/tutorial/${id}.html`}
-      onSubmit={async ({ actions }) => {
-        onCheck(actions.every(({ id, is_accepted }) => answers[id] === is_accepted))
-      }}
-      footer={({ decidedCount, submit }) => (
+      footer={(decisions) => (
         <div className="flex flex-wrap justify-between items-center max-sm:text-sm max-sm:[&_button]:px-2">
-          <Button variant="secondary" onClick={onSkip}>
+          <Button variant="secondary" onClick={onSkip} disabled={!onSkip}>
             Skip Tutorial
           </Button>
           <div className="flex sm:gap-3 ms-auto">
@@ -43,8 +39,10 @@ function ReviewExercise({
               Go Back
             </Button>
             <Button
-              onClick={submit}
-              disabled={decidedCount !== politician.actions.length}
+              onClick={() =>
+                onCheck(actions.every(({ id, group_key }) => decisions[group_key] === answers[id]))
+              }
+              disabled={actions.some(({ group_key }) => decisions[group_key] === undefined)}
               size="large"
             >
               Check Answers
@@ -58,15 +56,30 @@ function ReviewExercise({
 
 type Step = 'welcome' | number | 'takeaways'
 
-export function TutorialContent() {
-  const { settings, patch } = useSettings()
-  const { claimAndNavigate: startReview, isClaiming, redirectTo } = useClaimPolitician()
+export function TutorialContent({ tutorialCompleted }: { tutorialCompleted: boolean }) {
+  const { claimAndNavigate, redirectTo } = useClaimPolitician()
+  const [pending, startTransition] = useTransition()
   const [step, setStep] = useState<Step>('welcome')
   const [phase, setPhase] = useState<'intro' | 'review' | 'error'>('intro')
 
-  const finishTutorial = () => {
-    if (settings?.tutorial_completed === false) void patch({ tutorial_completed: true })
-    void startReview()
+  const onSkip = pending ? undefined : finishTutorial
+
+  function finishTutorial() {
+    startTransition(async () => {
+      if (!tutorialCompleted) {
+        try {
+          const response = await fetch('/api/settings', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tutorial_completed: true }),
+          })
+          if (!response.ok) throw new Error(`PATCH /api/settings: ${response.status}`)
+        } catch (error) {
+          console.warn('Could not save tutorial completion', error)
+        }
+      }
+      await claimAndNavigate()
+    })
   }
 
   if (typeof step === 'number' && phase === 'review') {
@@ -79,7 +92,7 @@ export function TutorialContent() {
           setStep(step + 1 < exercises.length ? step + 1 : 'takeaways')
         }}
         onBack={() => setPhase('intro')}
-        onSkip={finishTutorial}
+        onSkip={onSkip}
       />
     )
   }
@@ -99,11 +112,7 @@ export function TutorialContent() {
               <strong>Would I make this change on Wikidata?</strong>
             </p>
           </div>
-          <TutorialActions
-            onSkip={finishTutorial}
-            buttonText="Let's Go"
-            onNext={() => setStep(0)}
-          />
+          <TutorialActions onSkip={onSkip} buttonText="Let's Go" onNext={() => setStep(0)} />
         </CenteredCard>
       </Page>
     )
@@ -121,7 +130,7 @@ export function TutorialContent() {
               <p>{exercise.instruction}</p>
               {step === 0 && <p>Nothing you do in this tutorial will be submitted to Wikidata.</p>}
             </div>
-            <TutorialActions onSkip={finishTutorial} buttonText="Let's do it" onNext={review} />
+            <TutorialActions onSkip={onSkip} buttonText="Let's do it" onNext={review} />
           </CenteredCard>
         </Page>
       )
@@ -131,7 +140,7 @@ export function TutorialContent() {
         <CenteredCard emoji="🤔" title="Not Quite Right">
           <p className="mb-4">{exercise.instruction}</p>
           <p className="mb-8 text-accent-foreground font-medium">{exercise.hint}</p>
-          <TutorialActions buttonText="Try Again" onNext={review} onSkip={finishTutorial} />
+          <TutorialActions buttonText="Try Again" onNext={review} onSkip={onSkip} />
         </CenteredCard>
       </Page>
     )
@@ -163,7 +172,7 @@ export function TutorialContent() {
             </p>
           )}
         </div>
-        <Button onClick={finishTutorial} size="large" fullWidth disabled={isClaiming}>
+        <Button onClick={finishTutorial} size="large" fullWidth disabled={pending}>
           {redirectTo === '/setup' ? 'Check Wikidata access' : 'Start Reviewing'}
         </Button>
       </CenteredCard>

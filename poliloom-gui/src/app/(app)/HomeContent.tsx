@@ -1,12 +1,11 @@
 'use client'
 
-import { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useTransition } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { Box } from '@/components/ui/Box'
 import { Button } from '@/components/ui/Button'
 import { ContentPage } from '@/components/layout/Page'
 import { MultiSelect, MultiSelectOption } from '@/components/entity/MultiSelect'
-import { useSettings } from '@/contexts/SettingsContext'
 import { useFilters } from '@/contexts/FilterContext'
 import { useClaimPolitician } from '@/hooks/useClaimPolitician'
 import { CountryResponse, LanguageResponse } from '@/types'
@@ -16,30 +15,18 @@ import { useLabelLanguages } from '@/contexts/LabelLanguageContext'
 interface HomeContentProps {
   languages: LanguageResponse[]
   countries: CountryResponse[]
-  initialEmptyResult?: boolean
+  tutorialCompleted: boolean
 }
 
-export function HomeContent({
-  languages,
-  countries,
-  initialEmptyResult = false,
-}: HomeContentProps) {
+export function HomeContent({ languages, countries, tutorialCompleted }: HomeContentProps) {
   const router = useRouter()
-  const { settings } = useSettings()
+  const emptyResult = useSearchParams().get('empty') === '1'
   const { languageQids, countryQids, setLanguages, setCountries } = useFilters()
-  const { claimAndNavigate, isClaiming } = useClaimPolitician()
-  const [emptyResult, setEmptyResult] = useState(initialEmptyResult)
+  const { claimAndNavigate } = useClaimPolitician()
+  const [isClaiming, startTransition] = useTransition()
   const labelLanguages = useLabelLanguages()
 
-  const needsTutorial = settings?.tutorial_completed === false
-
-  const startSession = async () => {
-    const qid = await claimAndNavigate()
-    if (qid === null) setEmptyResult(true)
-  }
-
   const changeFilters = (setFilters: (qids: string[]) => void) => (qids: string[]) => {
-    setEmptyResult(false)
     if (emptyResult) router.replace('/')
     setFilters(qids)
   }
@@ -99,13 +86,13 @@ export function HomeContent({
                 : 'Your filters are set. Begin reviewing politicians that match your criteria.'}
             </p>
           </div>
-          {needsTutorial ? (
+          {!tutorialCompleted ? (
             <Button href="/tutorial" size="xlarge" className="shrink-0">
               Start Tutorial
             </Button>
           ) : (
             <Button
-              onClick={startSession}
+              onClick={() => startTransition(claimAndNavigate)}
               disabled={emptyResult || isClaiming}
               size="xlarge"
               className="shrink-0"
