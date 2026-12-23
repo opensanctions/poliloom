@@ -3,8 +3,8 @@
 import { useState, useTransition } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
-import { Card } from '@/components/ui/Card'
-import { ContentPage } from '@/components/layout/Page'
+import { Footer } from '@/components/layout/Footer'
+import { Page, PageActions, PageContent } from '@/components/layout/Page'
 import { useFilters } from '@/contexts/FilterContext'
 import { useClaimPolitician } from '@/hooks/useClaimPolitician'
 import { CountryFilter, LanguageEditor, LanguageSummary } from './ReviewPreferences'
@@ -41,19 +41,17 @@ export function HomeContent({
   }
 
   return (
-    <ContentPage
-      emoji={tutorialCompleted ? '📖' : '👋'}
-      title={tutorialCompleted ? 'Ready to review?' : 'Let’s get you started'}
-      description={
-        <p className="text-lg text-balance text-foreground-secondary">
+    <Page>
+      <PageContent
+        emoji={tutorialCompleted ? '📖' : '👋'}
+        title={tutorialCompleted ? 'Ready to review?' : 'Let’s get you started'}
+      >
+        <p>
           {tutorialCompleted
             ? 'Help improve Wikidata, one source at a time.'
             : 'Help improve information about politicians from around the world on Wikidata.'}
         </p>
-      }
-    >
-      <Card>
-        <div className="card-section">
+        <section className="mt-6 sm:mt-8">
           {choosingLanguages ? (
             <LanguageEditor
               languages={languages}
@@ -72,40 +70,46 @@ export function HomeContent({
               onEdit={() => setEditing(true)}
             />
           )}
+        </section>
+        <div className="border-t border-border pt-4">
+          <CountryFilter countries={countries} selected={countryQids} onChange={changeCountries} />
         </div>
-        <CountryFilter countries={countries} selected={countryQids} onChange={changeCountries} />
-      </Card>
 
-      {!choosingLanguages &&
-        (!tutorialCompleted ? (
-          <Link className="button button-primary button-large" href="/tutorial">
-            Start tutorial
-          </Link>
-        ) : emptyResult ? (
-          <p role="status" className="text-center text-foreground-secondary">
-            {countryQids.length > 0 ? (
-              <>
-                No reviews available for the selected countries right now.{' '}
-                <button
-                  className="cursor-pointer text-accent-foreground underline"
-                  onClick={() => changeCountries([])}
-                >
-                  Show all countries
-                </button>
-              </>
+        {!choosingLanguages && (
+          <PageActions>
+            {!tutorialCompleted ? (
+              <Link className="button button-primary button-large" href="/tutorial">
+                Start tutorial
+              </Link>
+            ) : emptyResult ? (
+              <p role="status" className="grow text-foreground-secondary">
+                {countryQids.length > 0 ? (
+                  <>
+                    No reviews available for the selected countries right now.{' '}
+                    <button
+                      className="cursor-pointer text-accent-foreground underline"
+                      onClick={() => changeCountries([])}
+                    >
+                      Show all countries
+                    </button>
+                  </>
+                ) : (
+                  'You’re all caught up! No reviews are available in your languages right now.'
+                )}
+              </p>
             ) : (
-              'You’re all caught up! No reviews are available in your languages right now.'
+              <button
+                className="button button-primary button-large"
+                onClick={() => startTransition(claimAndNavigate)}
+                disabled={isClaiming}
+              >
+                {isClaiming ? 'Finding a review…' : 'Start reviewing'}
+              </button>
             )}
-          </p>
-        ) : (
-          <button
-            className="button button-primary button-large"
-            onClick={() => startTransition(claimAndNavigate)}
-            disabled={isClaiming}
-          >
-            {isClaiming ? 'Finding a review…' : 'Start reviewing'}
-          </button>
-        ))}
-    </ContentPage>
+          </PageActions>
+        )}
+      </PageContent>
+      <Footer />
+    </Page>
   )
 }

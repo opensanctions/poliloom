@@ -47,7 +47,7 @@ export function EvaluationView({
   return (
     <SourceWorkspace proposals={proposals} sources={sources} sourceUrl={sourceUrl}>
       <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6 sm:space-y-8">
-        <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
+        <h1>{title}</h1>
         <SourcesSection sources={sources} onAddSource={onAddSource} />
 
         {sections.map((section) => (

@@ -3,7 +3,7 @@
 import { useEffect } from 'react'
 import { useSession } from 'next-auth/react'
 import Link from 'next/link'
-import { CenteredMessage } from '@/components/layout/CenteredMessage'
+import { PageActions, PageContent } from '@/components/layout/Page'
 import { useRouter } from 'next/navigation'
 import { reviewRestriction } from '@/lib/wikidata/review'
 
@@ -46,7 +46,7 @@ export default function SetupPage() {
   }, [status, needsLogin, reason, router])
 
   if (status === 'loading') {
-    return <CenteredMessage emoji="⏳" title="Checking your Wikidata account" />
+    return <PageContent emoji="⏳" title="Checking your Wikidata account" />
   }
 
   if (needsLogin || !reason) return null
@@ -54,41 +54,36 @@ export default function SetupPage() {
   const canVisit = reason !== 'unavailable'
 
   return (
-    <CenteredMessage
-      emoji={reason === 'missing' ? '👋' : '⏸️'}
-      title={title}
-      actions={
-        <>
-          {canVisit && (
-            <a
-              className="button button-primary button-large"
-              target="_blank"
-              rel="noopener noreferrer"
-              href="https://www.wikidata.org/"
-            >
-              Go to Wikidata
-            </a>
-          )}
-          <button
-            className={`button button-large ${canVisit ? 'button-quiet' : 'button-primary'}`}
-            onClick={() => update({ recheckWikidata: true })}
-          >
-            Check again
-          </button>
-          {session?.wikidata?.status === 'linked' && (
-            <div className="flex flex-wrap justify-center gap-2">
-              <Link className="button button-quiet" href="/tutorial">
-                Try the tutorial
-              </Link>
-              <Link className="button button-quiet" href="/stats">
-                View statistics
-              </Link>
-            </div>
-          )}
-        </>
-      }
-    >
+    <PageContent emoji={reason === 'missing' ? '👋' : '⏸️'} title={title}>
       <p>{description}</p>
-    </CenteredMessage>
+      <PageActions>
+        {session?.wikidata?.status === 'linked' && (
+          <div className="flex flex-wrap justify-end gap-2 basis-full">
+            <Link className="button button-quiet" href="/tutorial">
+              Try the tutorial
+            </Link>
+            <Link className="button button-quiet" href="/stats">
+              View statistics
+            </Link>
+          </div>
+        )}
+        <button
+          className={`button button-large ${canVisit ? 'button-quiet' : 'button-primary'}`}
+          onClick={() => update({ recheckWikidata: true })}
+        >
+          Check again
+        </button>
+        {canVisit && (
+          <a
+            className="button button-primary button-large"
+            target="_blank"
+            rel="noopener noreferrer"
+            href="https://www.wikidata.org/"
+          >
+            Go to Wikidata
+          </a>
+        )}
+      </PageActions>
+    </PageContent>
   )
 }

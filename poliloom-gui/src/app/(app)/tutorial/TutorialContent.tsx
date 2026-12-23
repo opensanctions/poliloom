@@ -1,8 +1,7 @@
 'use client'
 
 import { useState, useTransition, type ReactNode } from 'react'
-import { Page } from '@/components/layout/Page'
-import { CenteredMessage } from '@/components/layout/CenteredMessage'
+import { Page, PageActions, PageContent } from '@/components/layout/Page'
 import { EvaluationView } from '@/components/evaluation/EvaluationView'
 import { useClaimPolitician } from '@/hooks/useClaimPolitician'
 import { exercises, type Exercise } from './tutorialData'
@@ -84,10 +83,7 @@ export function TutorialContent({ tutorialCompleted }: { tutorialCompleted: bool
 
   function actions(label: string, onNext: () => void) {
     return (
-      <>
-        <button className="button button-primary button-large" onClick={onNext} disabled={pending}>
-          {label}
-        </button>
+      <PageActions>
         {step !== 'takeaways' && (
           <button
             className="button button-quiet button-large"
@@ -97,18 +93,17 @@ export function TutorialContent({ tutorialCompleted }: { tutorialCompleted: bool
             Skip tutorial
           </button>
         )}
-      </>
+        <button className="button button-primary button-large" onClick={onNext} disabled={pending}>
+          {label}
+        </button>
+      </PageActions>
     )
   }
 
   let message: ReactNode
   if (step === 'welcome') {
     message = (
-      <CenteredMessage
-        emoji="👋"
-        title="Welcome to PoliLoom!"
-        actions={actions("Let's go", () => setStep({ index: 0, phase: 'intro' }))}
-      >
+      <PageContent emoji="👋" title="Welcome to PoliLoom!">
         <p>
           PoliLoom uses AI to find information about politicians in online sources and suggest
           improvements to Wikidata.
@@ -118,16 +113,13 @@ export function TutorialContent({ tutorialCompleted }: { tutorialCompleted: bool
         <p>
           <strong>Would I make this change on Wikidata?</strong>
         </p>
-      </CenteredMessage>
+        {actions("Let's go", () => setStep({ index: 0, phase: 'intro' }))}
+      </PageContent>
     )
   } else if (step === 'takeaways') {
     const needsSetup = redirectTo === '/setup'
     message = (
-      <CenteredMessage
-        emoji="💡"
-        title="A few things to remember"
-        actions={actions(needsSetup ? 'Check Wikidata access' : 'Start reviewing', finishTutorial)}
-      >
+      <PageContent emoji="💡" title="A few things to remember">
         <p>
           <strong>Accept</strong> a change if you’re confident you’d make it on Wikidata. Accepted
           changes are submitted using your Wikidata account.
@@ -145,7 +137,8 @@ export function TutorialContent({ tutorialCompleted }: { tutorialCompleted: bool
             Wikidata account.
           </p>
         )}
-      </CenteredMessage>
+        {actions(needsSetup ? 'Check Wikidata access' : 'Start reviewing', finishTutorial)}
+      </PageContent>
     )
   } else {
     const { index, phase } = step
@@ -164,35 +157,30 @@ export function TutorialContent({ tutorialCompleted }: { tutorialCompleted: bool
 
     if (phase === 'intro') {
       message = (
-        <CenteredMessage
-          emoji={exercise.emoji}
-          title={exercise.title}
-          actions={actions("Let's do it", review)}
-        >
+        <PageContent emoji={exercise.emoji} title={exercise.title}>
           <p>{exercise.intro}</p>
           <p>{exercise.instruction}</p>
           {index === 0 && <p>Nothing you do in this tutorial will be submitted to Wikidata.</p>}
-        </CenteredMessage>
+          {actions("Let's do it", review)}
+        </PageContent>
       )
     } else if (phase === 'success') {
       const advance = () =>
         setStep(index + 1 < exercises.length ? { index: index + 1, phase: 'intro' } : 'takeaways')
       message = (
-        <CenteredMessage
-          emoji="🎉"
-          title={exercise.successTitle}
-          actions={actions('Continue', advance)}
-        >
+        <PageContent emoji="🎉" title={exercise.successTitle}>
           <p>{exercise.explanation}</p>
           <p>{exercise.lesson}</p>
-        </CenteredMessage>
+          {actions('Continue', advance)}
+        </PageContent>
       )
     } else {
       message = (
-        <CenteredMessage emoji="🤔" title="Not quite right" actions={actions('Try again', review)}>
+        <PageContent emoji="🤔" title="Not quite right">
           <p>{exercise.instruction}</p>
           <p className="text-accent-foreground font-medium">{exercise.hint}</p>
-        </CenteredMessage>
+          {actions('Try again', review)}
+        </PageContent>
       )
     }
   }

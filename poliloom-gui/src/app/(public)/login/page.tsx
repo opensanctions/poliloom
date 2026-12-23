@@ -2,34 +2,13 @@
 
 import { signIn } from 'next-auth/react'
 import { useSearchParams } from 'next/navigation'
-import { CenteredMessage } from '@/components/layout/CenteredMessage'
+import { PageActions, PageContent } from '@/components/layout/Page'
 import { ExternalLink } from '@/components/ui/ExternalLink'
 
 export default function LoginPage() {
   const callbackUrl = useSearchParams().get('redirect') || '/'
   return (
-    <CenteredMessage
-      emoji="👋"
-      title="Welcome to PoliLoom"
-      actions={
-        <>
-          <button
-            className="button button-primary button-large"
-            onClick={() => signIn('wikimedia', { callbackUrl })}
-          >
-            Sign in with Wikidata
-          </button>
-          <a
-            className="button button-quiet button-large"
-            target="_blank"
-            rel="noopener noreferrer"
-            href="https://www.wikidata.org/wiki/Special:CreateAccount"
-          >
-            Create account
-          </a>
-        </>
-      }
-    >
+    <PageContent emoji="👋" title="Welcome to PoliLoom">
       <p>
         Help weave political data into{' '}
         <ExternalLink href="https://www.wikidata.org/wiki/Wikidata:Introduction">
@@ -41,6 +20,22 @@ export default function LoginPage() {
         </ExternalLink>
         .
       </p>
-    </CenteredMessage>
+      <PageActions>
+        <a
+          className="button button-quiet button-large"
+          target="_blank"
+          rel="noopener noreferrer"
+          href="https://www.wikidata.org/wiki/Special:CreateAccount"
+        >
+          Create account
+        </a>
+        <button
+          className="button button-primary button-large"
+          onClick={() => signIn('wikimedia', { callbackUrl })}
+        >
+          Sign in with Wikidata
+        </button>
+      </PageActions>
+    </PageContent>
   )
 }

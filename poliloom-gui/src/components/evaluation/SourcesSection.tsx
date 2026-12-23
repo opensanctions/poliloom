@@ -10,7 +10,7 @@ interface SourcesSectionProps {
 export function SourcesSection({ sources, onAddSource }: SourcesSectionProps) {
   return (
     <div>
-      <h2 className="text-xl font-semibold text-foreground mb-4">Sources</h2>
+      <h2 className="mb-4">Sources</h2>
       <div className="space-y-2">
         {sources.map((page) => (
           <SourceItem key={page.id} page={page} />

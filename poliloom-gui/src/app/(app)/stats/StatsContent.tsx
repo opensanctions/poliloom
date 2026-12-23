@@ -1,8 +1,8 @@
 'use client'
 
 import { useState, useMemo } from 'react'
-import { Card } from '@/components/ui/Card'
-import { ContentPage } from '@/components/layout/Page'
+import { Footer } from '@/components/layout/Footer'
+import { Page, PageContent } from '@/components/layout/Page'
 import { StatsResponse, DecisionTimeseriesPoint, CountryCoverage } from '@/types'
 import { best_label, normalizeSearch } from '@/lib/labels'
 import { useLabelLanguages } from '@/contexts/LabelLanguageContext'
@@ -243,9 +243,9 @@ function ChartHeader({
   legend: Record<string, string>
 }) {
   return (
-    <header className="card-section flex flex-wrap items-end justify-between gap-3">
+    <header className="flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h2 className="text-lg font-semibold">{title}</h2>
+        <h2>{title}</h2>
         <p className="mt-1 text-sm text-foreground-muted">{description}</p>
       </div>
       <div className="flex gap-4 text-sm text-foreground-secondary">
@@ -262,35 +262,27 @@ function ChartHeader({
 
 export function StatsContent({ stats }: { stats: StatsResponse }) {
   return (
-    <ContentPage
-      wide
-      title="Community statistics"
-      description={
-        <p className="text-foreground-muted">
-          Track decision progress and coverage across countries.
-        </p>
-      }
-    >
-      <Card>
-        <ChartHeader
-          title="Decisions over time"
-          description="Community decisions by week"
-          legend={{ Accepted: 'bg-success-bright', Discarded: 'bg-danger-bright' }}
-        />
-        <div className="card-section">
+    <Page>
+      <PageContent wide title="Community statistics">
+        <p>Track decision progress and coverage across countries.</p>
+        <section className="mt-6 space-y-6 sm:mt-8">
+          <ChartHeader
+            title="Decisions over time"
+            description="Community decisions by week"
+            legend={{ Accepted: 'bg-success-bright', Discarded: 'bg-danger-bright' }}
+          />
           <DecisionsChart data={stats.decisions_timeseries} />
-        </div>
-      </Card>
-      <Card>
-        <ChartHeader
-          title="Coverage by country"
-          description={`Politicians with decisions in the last ${stats.cooldown_days} days`}
-          legend={{ Decided: 'bg-accent', Enriched: 'bg-accent-light' }}
-        />
-        <div className="card-section">
+        </section>
+        <section className="mt-6 space-y-6 border-t border-border pt-6 sm:mt-8 sm:pt-8">
+          <ChartHeader
+            title="Coverage by country"
+            description={`Politicians with decisions in the last ${stats.cooldown_days} days`}
+            legend={{ Decided: 'bg-accent', Enriched: 'bg-accent-light' }}
+          />
           <CountryCoverageList data={stats.country_coverage} />
-        </div>
-      </Card>
-    </ContentPage>
+        </section>
+      </PageContent>
+      <Footer />
+    </Page>
   )
 }

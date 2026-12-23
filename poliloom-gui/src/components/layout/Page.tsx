@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react'
-import { Footer } from './Footer'
 import { Header } from './Header'
 
 interface PageProps {
@@ -17,32 +16,35 @@ export function Page({ children, toolbar, publicPage }: PageProps) {
   )
 }
 
-interface ContentPageProps {
-  emoji?: string
+interface PageContentProps {
   title: string
-  description: ReactNode
+  emoji?: string
   wide?: boolean
-  children: ReactNode
+  children?: ReactNode
 }
 
-export function ContentPage({ emoji, title, description, wide, children }: ContentPageProps) {
+export function PageContent({ title, emoji, wide, children }: PageContentProps) {
   return (
-    <Page>
-      <div className="flex-1 px-4 pt-6 sm:px-6 sm:pt-12">
-        <div className={`mx-auto flex flex-col gap-6 ${wide ? 'max-w-6xl' : 'max-w-xl'}`}>
-          <header>
-            {emoji && (
-              <div aria-hidden="true" className="mb-4 text-5xl">
-                {emoji}
-              </div>
-            )}
-            <h1 className="mb-2 text-3xl font-bold tracking-tight">{title}</h1>
-            {description}
-          </header>
-          {children}
-        </div>
+    <div className="grow px-4 py-6 sm:px-6 sm:pt-12">
+      <div className={`mx-auto space-y-4 text-pretty ${wide ? 'max-w-6xl' : 'max-w-2xl'}`}>
+        <header>
+          {emoji && (
+            <div aria-hidden="true" className="mb-5 text-6xl sm:mb-6 sm:text-7xl">
+              {emoji}
+            </div>
+          )}
+          <h1 className="text-balance wrap-anywhere">{title}</h1>
+        </header>
+        {children}
       </div>
-      <Footer />
-    </Page>
+    </div>
+  )
+}
+
+export function PageActions({ children }: { children: ReactNode }) {
+  return (
+    <div className="mt-6 flex flex-wrap items-center justify-end gap-3 border-t border-border pt-6">
+      {children}
+    </div>
   )
 }

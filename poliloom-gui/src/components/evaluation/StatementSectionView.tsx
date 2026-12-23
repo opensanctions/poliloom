@@ -27,9 +27,7 @@ export function StatementSectionView({ section, decisions, onDecision }: Stateme
 
   return (
     <section aria-labelledby={titleId} className="space-y-4 wrap-anywhere">
-      <h2 id={titleId} className="text-xl font-semibold text-foreground">
-        {title}
-      </h2>
+      <h2 id={titleId}>{title}</h2>
       {missingDate && <CurrentValue>Not recorded</CurrentValue>}
       <ul role="list" className="divide-y divide-border">
         {items.map((item) => {

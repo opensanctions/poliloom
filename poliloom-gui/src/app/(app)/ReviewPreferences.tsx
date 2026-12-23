@@ -32,21 +32,19 @@ export function LanguageSummary({
 }) {
   const labels = selected.map((qid) => languages.find((l) => l.qid === qid)?.label ?? qid)
   return (
-    <div className="flex items-center justify-between gap-4">
-      <div>
-        <h2 className="text-sm text-foreground-muted">Languages you can read</h2>
-        <p className="mt-1 text-lg font-semibold wrap-anywhere">
-          {new Intl.ListFormat('en').format(labels)}
-        </p>
+    <>
+      <h2>Languages you can read</h2>
+      <div className="mt-2 flex items-center justify-between gap-4">
+        <p className="wrap-anywhere">{new Intl.ListFormat('en').format(labels)}</p>
+        <button
+          className="button button-secondary button-small shrink-0"
+          aria-label="Edit languages"
+          onClick={onEdit}
+        >
+          Edit
+        </button>
       </div>
-      <button
-        className="button button-secondary button-small"
-        aria-label="Edit languages"
-        onClick={onEdit}
-      >
-        Edit
-      </button>
-    </div>
+    </>
   )
 }
 
@@ -83,7 +81,7 @@ export function LanguageEditor({
 
   return (
     <fieldset className="min-w-0" disabled={status === 'saving'}>
-      <legend className="text-lg font-semibold">
+      <legend className="text-xl font-semibold">
         {onCancel ? 'Languages you can read' : 'What languages can you read?'}
       </legend>
       <p className="mt-1 mb-4 text-sm text-foreground-muted">
@@ -127,7 +125,7 @@ export function CountryFilter({
   const [open, setOpen] = useState(false)
   if (!open) {
     return (
-      <div className="flex items-center justify-between gap-2 px-4 py-2 sm:px-6 text-sm text-foreground-muted">
+      <div className="flex items-center justify-between gap-2 text-foreground-muted">
         <p className="wrap-anywhere">
           {countries
             .filter(({ qid }) => selected.includes(qid))
@@ -142,30 +140,28 @@ export function CountryFilter({
   }
 
   return (
-    <div className="card-section">
-      <fieldset className="min-w-0">
-        <legend className="text-lg font-semibold">Countries</legend>
-        <p className="mt-1 mb-4 text-sm text-foreground-muted">
-          Only show politicians with citizenship in one of these countries.
-        </p>
-        <SearchableChecklist
-          name="countries"
-          options={countries}
-          selected={selected}
-          onChange={onChange}
-        >
-          <PreferenceActions count={selected.length} empty="Worldwide">
-            {selected.length > 0 && (
-              <button className="button button-quiet" onClick={() => onChange([])}>
-                Clear all
-              </button>
-            )}
-            <button className="button button-primary" onClick={() => setOpen(false)}>
-              Done
+    <fieldset className="min-w-0">
+      <legend className="text-xl font-semibold">Countries</legend>
+      <p className="mt-1 mb-4 text-sm text-foreground-muted">
+        Only show politicians with citizenship in one of these countries.
+      </p>
+      <SearchableChecklist
+        name="countries"
+        options={countries}
+        selected={selected}
+        onChange={onChange}
+      >
+        <PreferenceActions count={selected.length} empty="Worldwide">
+          {selected.length > 0 && (
+            <button className="button button-quiet" onClick={() => onChange([])}>
+              Clear all
             </button>
-          </PreferenceActions>
-        </SearchableChecklist>
-      </fieldset>
-    </div>
+          )}
+          <button className="button button-primary" onClick={() => setOpen(false)}>
+            Done
+          </button>
+        </PreferenceActions>
+      </SearchableChecklist>
+    </fieldset>
   )
 }
