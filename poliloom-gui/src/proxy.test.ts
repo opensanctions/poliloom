@@ -246,7 +246,6 @@ describe('middleware auth gating', () => {
 describe('live review permissions', () => {
   const liveRoutes = [
     ['POST', '/api/politicians/claim'],
-    ['GET', '/api/politicians/Q123'],
     ['PATCH', '/api/politicians/Q123'],
     ['POST', '/api/politicians/Q123'],
   ]

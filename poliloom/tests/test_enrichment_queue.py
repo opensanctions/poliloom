@@ -298,7 +298,7 @@ class TestEnrichmentCandidatesQuery:
             (SourceStatus.INTERNAL_ERROR, None, True),
         ],
     )
-    def test_only_interruptions_allow_another_attempt_during_cooldown(
+    def test_only_interrupted_attempts_become_eligible_after_one_hour(
         self,
         db_session,
         sample_politician,
@@ -307,16 +307,19 @@ class TestEnrichmentCandidatesQuery:
         http_code,
         eligible,
     ):
-        sample_politician.wikidata_entity.sources.append(
-            Source(
-                url=sample_wikipedia_link.url,
-                wikipedia_project_id=sample_wikipedia_link.wikipedia_project_id,
-                status=status,
-                http_status_code=http_code,
-            )
+        source = Source(
+            url=sample_wikipedia_link.url,
+            wikipedia_project_id=sample_wikipedia_link.wikipedia_project_id,
+            status=status,
+            http_status_code=http_code,
+            fetch_timestamp=datetime.now(UTC) - timedelta(minutes=59),
         )
+        sample_politician.wikidata_entity.sources.append(source)
         db_session.flush()
+        assert db_session.scalar(enrichment_candidates_query(["Q1860"])) is None
 
+        source.fetch_timestamp -= timedelta(minutes=2)
+        db_session.flush()
         assert (
             bool(db_session.scalar(enrichment_candidates_query(["Q1860"]))) is eligible
         )

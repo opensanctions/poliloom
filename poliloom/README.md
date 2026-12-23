@@ -145,8 +145,8 @@ the server starts one batch of up to three concurrent enrichments. This runs
 alongside any enrichment needed for the current politician. A batch that yields
 no actions doesn't trigger another batch. Skipped actions don't count for that
 reviewer. New work stays unreserved.
-Visiting a politician also schedules eligible Wikipedia sources. Automatic
-refreshes use `GET /politicians/{qid}?enrich=false` to avoid starting more work.
+Both page visits and automatic refreshes use `GET /politicians/{qid}` to
+schedule eligible Wikipedia sources. The same cooldowns apply to the queue.
 
 Each source attempt starts as `processing`. Its final status determines what
 happens next:
@@ -157,8 +157,8 @@ happens next:
   successful attempts, they block another snapshot for that politician and
   Wikipedia project for `ENRICHMENT_COOLDOWN_DAYS` (default 365).
 - `browser_error`, `enrichment_error`, `internal_error`, and `fetch_error` with
-  HTTP 408, 429 or 5xx don't start a cooldown. A later request can fetch a fresh
-  snapshot; there is no scheduled retry.
+  HTTP 408, 429 or 5xx block another snapshot for one hour from the fetch
+  timestamp. A later request can retry; there is no scheduled retry.
 
 Enrichment uses two Pydantic AI agents. Set `OPENAI_API_KEY` for the default
 model, `openai-responses:gpt-6-luna`.

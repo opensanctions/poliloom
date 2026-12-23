@@ -1,8 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextRequest, NextResponse } from 'next/server'
 import { GET as getEvents } from '@/app/api/events/route'
-import { GET as getPolitician } from '@/app/api/politicians/[qid]/route'
-import type { Politician, SourceStatusEvent } from '@/types'
+import type { SourceStatusEvent } from '@/types'
 
 const mockHeadersGet = vi.fn<(name: string) => string | null>()
 vi.mock('next/headers', () => ({
@@ -100,29 +99,6 @@ describe('api-auth', () => {
         expect.objectContaining({ method: 'GET' }),
       )
       expect(response.status).toBe(200)
-    })
-
-    it('forwards enrichment opt-out and language filters and returns the QID-only politician', async () => {
-      const politician: Politician = {
-        wikidata_id: 'Q123',
-        terms: { labels: {}, descriptions: {}, aliases: {} },
-        sources: [],
-        statements: [],
-        actions: [],
-      }
-      mockHeadersGet.mockReturnValue('tok')
-      mockFetch.mockResolvedValue(Response.json(politician))
-
-      const request = new NextRequest(
-        'http://localhost:3000/api/politicians/Q123?enrich=false&languages=Q1860&languages=Q188',
-      )
-      const response = await getPolitician(request, { params: Promise.resolve({ qid: 'Q123' }) })
-
-      expect(mockFetch).toHaveBeenCalledWith(
-        `${process.env.API_BASE_URL}/politicians/Q123?enrich=false&languages=Q1860&languages=Q188`,
-        { method: 'GET', headers: { Authorization: 'Bearer tok' } },
-      )
-      expect(await response.json()).toEqual(politician)
     })
 
     it('passes through source-status events carrying QIDs', async () => {

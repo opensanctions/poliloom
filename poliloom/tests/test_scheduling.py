@@ -124,7 +124,7 @@ class TestTopUpReviewQueue:
         assert set(started) == {"Q21", "Q22", "Q23"}
 
     @pytest.mark.parametrize("stage", ["fetch", "extract", "edit"])
-    async def test_interrupted_source_can_be_retried_on_next_request(
+    async def test_interrupted_source_does_not_trigger_an_immediate_retry(
         self, db_session, monkeypatch, sample_wikipedia_link, stage
     ):
         monkeypatch.setattr("poliloom.scheduling.get_engine", db_session.connection)
@@ -156,8 +156,7 @@ class TestTopUpReviewQueue:
                 if stage == "fetch"
                 else SourceStatus.ENRICHMENT_ERROR
             )
-            (retry,) = schedule_enrichments(db_session, ["Q1860"])
-            assert retry.source_ids != [source.id]
+            assert not schedule_enrichments(db_session, ["Q1860"])
 
     async def test_top_up_processes_a_partial_batch_when_fewer_candidates_remain(
         self,
@@ -202,5 +201,4 @@ async def test_removed_membership_interrupts_scheduled_work_without_fetching(
         == SourceStatus.INTERNAL_ERROR
     )
     Politician.upsert_batch(db_session, [{"wikidata_id": qid}])
-    (retry,) = schedule_enrichments(db_session, ["Q1860"])
-    assert retry.source_ids != batch.source_ids
+    assert not schedule_enrichments(db_session, ["Q1860"])

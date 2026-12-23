@@ -196,9 +196,6 @@ async def get_politician(
         ...,
         description="Filter actions by language QIDs",
     ),
-    enrich: bool = Query(
-        True, description="Schedule eligible Wikipedia sources on page visits"
-    ),
     db: Session = Depends(get_db_session),
     current_user: User = Depends(get_current_user),
 ):
@@ -207,7 +204,7 @@ async def get_politician(
 
     All statements are returned as review context; actions are the
     pending ones visible to this user (language-visible, not skipped, and
-    unclaimed or claimed by them). Creates sources for unclaimed Wikipedia
+    unclaimed or claimed by them). Creates sources for eligible Wikipedia
     projects matching the requested languages, scheduling their background
     processing.
     """
@@ -244,9 +241,7 @@ async def get_politician(
 
     subject = politician.wikidata_entity
     claim_visible_actions(db, user_id, subject.actions)
-    new_sources = (
-        create_enrichment_sources(politician, db, languages=languages) if enrich else []
-    )
+    new_sources = create_enrichment_sources(politician, db, languages=languages)
 
     response = build_politician_response(subject, _load_value_entities(db, subject))
 

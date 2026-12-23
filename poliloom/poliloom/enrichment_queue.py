@@ -3,7 +3,7 @@
 import os
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import any_, exists, func, or_, select
+from sqlalchemy import any_, case, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from .models.base import RelationType
@@ -26,9 +26,9 @@ def get_enrichment_cooldown_cutoff() -> datetime:
     return datetime.now(UTC) - timedelta(days=get_enrichment_cooldown_days())
 
 
-def _enrichment_interrupted():
-    """Interrupted attempts allow a fresh snapshot on the next request."""
-    return or_(
+def _source_cooldown_cutoff():
+    """Give interrupted attempts a short cooldown so refreshes cannot loop."""
+    interrupted = or_(
         Source.status.in_(
             (
                 SourceStatus.BROWSER_ERROR,
@@ -38,7 +38,11 @@ def _enrichment_interrupted():
         ),
         Source.http_status_code.in_((408, 429)),
         Source.http_status_code.between(500, 599),
-    ).is_(True)  # A missing HTTP code must not make the predicate NULL.
+    )
+    return case(
+        (interrupted, datetime.now(UTC) - timedelta(hours=1)),
+        else_=get_enrichment_cooldown_cutoff(),
+    )
 
 
 def _eligible_links_query(languages: list[str]):
@@ -50,8 +54,7 @@ def _eligible_links_query(languages: list[str]):
         .where(
             EntitySource.subject_id == WikipediaLink.subject_id,
             Source.wikipedia_project_id == WikipediaLink.wikipedia_project_id,
-            Source.fetch_timestamp >= get_enrichment_cooldown_cutoff(),
-            ~_enrichment_interrupted(),
+            Source.fetch_timestamp >= _source_cooldown_cutoff(),
         )
     )
     matching_language = select(WikidataRelation.child_entity_id).where(

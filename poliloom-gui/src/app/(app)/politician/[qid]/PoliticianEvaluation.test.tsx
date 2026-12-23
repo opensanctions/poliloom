@@ -19,6 +19,8 @@ import {
   mockFetch,
   mockUseFilters,
 } from '@/test/mocks'
+import { EventStreamProvider } from '@/contexts/EventStreamContext'
+import { mockEventSource } from '@/test/setup'
 import { fetchWithAuth } from '@/lib/api-auth'
 import { PoliticianEvaluation } from './PoliticianEvaluation'
 import PoliticianPage from './page'
@@ -26,11 +28,6 @@ import type { Politician, SourceResponse, SourceStatus, SourceStatusEvent } from
 
 vi.mock('@/lib/api-auth', () => ({ fetchWithAuth: vi.fn() }))
 vi.mock('@/lib/filters', () => ({ resolveLanguageQids: async () => [] }))
-
-const mockUseEventStream = vi.fn()
-vi.mock('@/contexts/EventStreamContext', () => ({
-  useEventStream: (...args: unknown[]) => mockUseEventStream(...args),
-}))
 
 // --- Fixtures ---
 
@@ -74,39 +71,41 @@ const politician: Politician = {
   ],
 }
 
-function mockApiResponse(body: unknown, ok = true) {
-  return Promise.resolve({ ok, json: async () => body } as Response)
-}
-
-function notifySource(
-  source: Pick<SourceResponse, 'id' | 'status' | 'http_status_code'>,
-  wikidataIds = [politician.wikidata_id],
-) {
-  const handler = mockUseEventStream.mock.calls.findLast(
-    ([eventType]) => eventType === 'source_status',
-  )?.[1] as (event: SourceStatusEvent) => Promise<void>
-  return act(async () => {
-    await handler({
-      type: 'source_status',
-      wikidata_ids: wikidataIds,
-      source_id: source.id,
-      status: source.status,
-      http_status_code: source.http_status_code,
-    })
-  })
-}
-
 describe('PoliticianEvaluation', () => {
   beforeEach(() => {
-    mockFetch.mockImplementation((_url, options) => {
-      if (options?.method === 'PATCH') {
-        return mockApiResponse({ success: true, message: 'OK', errors: [] })
+    mockFetch.mockImplementation(async (_url, options) =>
+      Response.json(options?.method === 'PATCH' ? { errors: [] } : { wikidata_id: 'Q12345' }),
+    )
+  })
+
+  it('refreshes the route only for source events affecting this politician', () => {
+    const { rerender } = render(
+      <PoliticianEvaluation politician={{ ...politician, actions: [] }} />,
+      {
+        wrapper: EventStreamProvider,
+      },
+    )
+    function notify(wikidata_ids: string[]) {
+      const event: SourceStatusEvent = {
+        type: 'source_status',
+        wikidata_ids,
+        source_id: testSource.id,
+        status: 'done',
       }
-      if (options?.method === 'POST') {
-        return mockApiResponse({ wikidata_id: 'Q12345' })
-      }
-      return mockApiResponse(politician)
-    })
+      act(() =>
+        mockEventSource.onmessage?.(new MessageEvent('message', { data: JSON.stringify(event) })),
+      )
+    }
+
+    notify(['Q111111'])
+    expect(mockRouterRefresh).not.toHaveBeenCalled()
+    notify(['Q111111', politician.wikidata_id])
+    expect(mockRouterRefresh).toHaveBeenCalledOnce()
+    expect(mockFetch).not.toHaveBeenCalled()
+
+    rerender(<PoliticianEvaluation politician={politician} />)
+    expect(screen.getByRole('heading', { name: 'Birthplace' })).toBeVisible()
+    expect(screen.queryByTitle('Source')).not.toBeInTheDocument()
   })
 
   it('renders the politician name from terms and the wikidata id', () => {
@@ -264,14 +263,6 @@ describe('PoliticianEvaluation', () => {
       expect(mockFetch).toHaveBeenCalledTimes(1)
     })
 
-    it('leaves an open source for setup when a background refresh is refused', async () => {
-      render(<PoliticianEvaluation politician={politician} />)
-      fireEvent.click(screen.getAllByRole('button', { name: 'View source' })[0])
-      mockFetch.mockResolvedValueOnce(Response.json({ code: 'review-paused' }, { status: 503 }))
-      await notifySource(testSource)
-      expect(replace).toHaveBeenCalledWith('/setup')
-    })
-
     it('does not redirect for ordinary backend errors', async () => {
       mockFetch.mockResolvedValueOnce(
         Response.json(
@@ -344,13 +335,14 @@ describe('PoliticianEvaluation', () => {
   })
 
   it('submits the current action IDs when a second citation joins a decided proposal', async () => {
-    render(<PoliticianEvaluation politician={politician} />)
+    const { rerender } = render(<PoliticianEvaluation politician={politician} />)
     fireEvent.click(screen.getByRole('button', { name: '✓ Accept', description: /birthplace/ }))
     const citation = { ...politician.actions[0], id: 'new-citation' }
-    mockFetch.mockResolvedValueOnce(
-      Response.json({ ...politician, actions: [...politician.actions, citation] }),
+    rerender(
+      <PoliticianEvaluation
+        politician={{ ...politician, actions: [...politician.actions, citation] }}
+      />,
     )
-    await notifySource(testSource)
     fireEvent.click(screen.getByText('Submit Decisions & Next'))
     await waitFor(() => expect(mockRouterPush).toHaveBeenCalled())
     expect(mockFetch).toHaveBeenCalledWith(
@@ -390,15 +382,7 @@ describe('PoliticianEvaluation', () => {
       message: 'Recorded 0 decisions or skips',
       errors: ['Action action-1 is not pending'],
     }
-    mockFetch.mockImplementation((_url, options) => {
-      if (options?.method === 'PATCH') {
-        return mockApiResponse(result)
-      }
-      if (options?.method === 'POST') {
-        return mockApiResponse({ wikidata_id: 'Q12345' })
-      }
-      return mockApiResponse(politician)
-    })
+    mockFetch.mockResolvedValueOnce(Response.json(result))
 
     render(<PoliticianEvaluation politician={politician} />)
     fireEvent.click(screen.getAllByText('✓ Accept')[0])
@@ -461,39 +445,6 @@ describe('PoliticianEvaluation', () => {
     })
   })
 
-  it('shows newly extracted actions after a source-status refresh', async () => {
-    const processing: Politician = {
-      ...politician,
-      sources: [{ ...testSource, status: 'processing' }],
-      actions: [],
-    }
-    mockUseFilters.mockReturnValue({ languageQids: ['Q1860', 'Q188'], countryQids: [] })
-    render(<PoliticianEvaluation politician={processing} />)
-
-    await notifySource(testSource, ['Q111111', processing.wikidata_id])
-    expect(mockRouterRefresh).not.toHaveBeenCalled()
-    expect(mockFetch.mock.calls[0][0]).toBe(
-      '/api/politicians/Q987654?enrich=false&languages=Q1860&languages=Q188',
-    )
-    expect(screen.getByRole('heading', { name: 'Birthplace' })).toBeInTheDocument()
-    expect(screen.queryByTitle('Source')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Skip Politician' })).not.toBeDisabled()
-    expect(
-      screen.queryByText(
-        'Source ingestion is in progress. Review items will appear automatically.',
-      ),
-    ).not.toBeInTheDocument()
-    expect(mockFetch.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(0)
-  })
-
-  it('ignores a source-status event for other politicians even if the source is shared', async () => {
-    render(<PoliticianEvaluation politician={politician} />)
-
-    await notifySource({ ...testSource, status: 'enrichment_error' }, ['Q111111'])
-
-    expect(mockFetch).not.toHaveBeenCalled()
-  })
-
   it.each<[SourceStatus, number | null, string]>([
     ['browser_error', null, 'Browser error'],
     ['internal_error', null, 'Internal error'],
@@ -501,7 +452,7 @@ describe('PoliticianEvaluation', () => {
     ['fetch_error', 503, 'Could not load page (HTTP 503)'],
     ['fetch_error', 404, 'Could not load page (HTTP 404)'],
     ['fetch_error', null, 'Could not load page'],
-  ])('labels %s with HTTP code %s on the failed source only', async (status, code, label) => {
+  ])('labels %s with HTTP code %s on the failed source only', (status, code, label) => {
     const failed = {
       ...testSource,
       id: 'failed',
@@ -509,9 +460,7 @@ describe('PoliticianEvaluation', () => {
       status,
       http_status_code: code,
     }
-    render(<PoliticianEvaluation politician={politician} />)
-    mockFetch.mockResolvedValueOnce(Response.json({ ...politician, sources: [testSource, failed] }))
-    await notifySource(failed)
+    render(<PoliticianEvaluation politician={{ ...politician, sources: [testSource, failed] }} />)
 
     expect(screen.getByText(label)).toBeVisible()
     expect(screen.getByRole('button', { name: 'View', description: failed.url })).toBeDisabled()
@@ -520,20 +469,11 @@ describe('PoliticianEvaluation', () => {
     expect(screen.getByRole('button', { name: 'Submit Decisions & Next' })).toBeEnabled()
   })
 
-  it('re-reads a new source without enrichment and lets the user open its archive after enrichment fails', async () => {
+  it('lets the user open an archive after enrichment fails', () => {
     const failed: SourceResponse = { ...testSource, status: 'enrichment_error' }
-    const empty = { ...politician, sources: [], actions: [] }
-    render(<PoliticianEvaluation politician={empty} />)
-    mockFetch
-      .mockResolvedValueOnce(Response.json({ ...failed, status: 'processing' }, { status: 202 }))
-      .mockResolvedValueOnce(Response.json({ ...empty, sources: [failed] }))
+    render(<PoliticianEvaluation politician={{ ...politician, sources: [failed], actions: [] }} />)
 
-    fireEvent.click(screen.getByRole('button', { name: '+ Add Source' }))
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: failed.url } })
-    fireEvent.click(screen.getByRole('button', { name: '+ Add' }))
-
-    expect(await screen.findByText('Enrichment failed')).toBeVisible()
-    expect(mockFetch.mock.calls[1][0]).toBe('/api/politicians/Q987654?enrich=false')
+    expect(screen.getByText('Enrichment failed')).toBeVisible()
     expect(screen.queryByTitle('Source')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'View' }))
     expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${failed.id}/html`)
@@ -541,34 +481,39 @@ describe('PoliticianEvaluation', () => {
 
   it('does not switch the open proposal when an added source finishes processing', async () => {
     const added = { ...testSource, id: 'new', url: 'https://example.org/' }
-    const processing = { ...added, status: 'processing' }
-    mockFetch
-      .mockResolvedValueOnce(Response.json(processing, { status: 202 }))
-      .mockResolvedValueOnce(Response.json({ ...politician, sources: [testSource, processing] }))
-      .mockResolvedValueOnce(Response.json({ ...politician, sources: [testSource, added] }))
-    render(<PoliticianEvaluation politician={politician} />)
+    const processing: SourceResponse = { ...added, status: 'processing' }
+    mockFetch.mockResolvedValueOnce(Response.json(processing, { status: 202 }))
+    const { rerender } = render(<PoliticianEvaluation politician={politician} />)
     fireEvent.click(screen.getByRole('button', { name: '+ Add Source' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Source URL' }), {
       target: { value: added.url },
     })
     fireEvent.click(screen.getByRole('button', { name: '+ Add' }))
-    await screen.findByText('Processing')
+    await waitFor(() => expect(mockRouterRefresh).toHaveBeenCalledOnce())
+    expect(mockFetch).toHaveBeenCalledExactlyOnceWith(
+      '/api/politicians/Q987654',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ url: added.url }) }),
+    )
+    rerender(
+      <PoliticianEvaluation politician={{ ...politician, sources: [testSource, processing] }} />,
+    )
+    expect(screen.getByText('Processing')).toBeVisible()
     const proposal = within(screen.getByRole('group', { name: /Proposed citizenship/ }))
     fireEvent.click(proposal.getByRole('button', { name: 'View source' }))
     const archive = screen.getByTitle('Source')
-    await notifySource(added)
+    rerender(<PoliticianEvaluation politician={{ ...politician, sources: [testSource, added] }} />)
     expect(screen.queryByText('Processing')).not.toBeInTheDocument()
     expect(screen.getByTitle('Source')).toBe(archive)
     expect(screen.getByRole('mark')).toHaveTextContent('French politician')
   })
 
-  it('updates highlights for the selected proposal when another source finishes ingesting', async () => {
+  it('updates highlights for the selected proposal when another source finishes ingesting', () => {
     const otherSource: SourceResponse = {
       ...testSource,
       id: 'archived-2',
       url: 'https://example.org/',
     }
-    render(<PoliticianEvaluation politician={politician} />)
+    const { rerender } = render(<PoliticianEvaluation politician={politician} />)
     fireEvent.click(screen.getByRole('button', { name: 'View' }))
     fireEvent.mouseEnter(screen.getByRole('group', { name: /Proposed citizenship/ }))
     expect(screen.getByRole('mark')).toHaveTextContent('French politician')
@@ -580,15 +525,15 @@ describe('PoliticianEvaluation', () => {
         { source: otherSource, passages: [passage('p5', 'French national')] },
       ],
     }
-    mockFetch.mockResolvedValueOnce(
-      Response.json({
-        ...politician,
-        sources: [testSource, otherSource],
-        actions: [...politician.actions, added],
-      }),
+    rerender(
+      <PoliticianEvaluation
+        politician={{
+          ...politician,
+          sources: [testSource, otherSource],
+          actions: [...politician.actions, added],
+        }}
+      />,
     )
-
-    await notifySource(otherSource)
 
     expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${testSource.id}/html`)
     expect(screen.getAllByRole('mark').map((mark) => mark.textContent)).toEqual([
@@ -600,15 +545,9 @@ describe('PoliticianEvaluation', () => {
 
 describe('PoliticianEvaluation - no next politician', () => {
   beforeEach(() => {
-    mockFetch.mockImplementation((_url, options) => {
-      if (options?.method === 'PATCH') {
-        return mockApiResponse({ success: true, message: 'OK', errors: [] })
-      }
-      if (options?.method === 'POST') {
-        return mockApiResponse({ wikidata_id: null })
-      }
-      return mockApiResponse(politician)
-    })
+    mockFetch
+      .mockResolvedValueOnce(Response.json({ errors: [] }))
+      .mockResolvedValueOnce(Response.json({ wikidata_id: null }))
   })
 
   it('returns home on submit when no next politician is available', async () => {

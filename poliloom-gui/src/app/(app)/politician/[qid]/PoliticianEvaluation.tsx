@@ -1,10 +1,9 @@
 'use client'
 
-import { useEffect, useRef, useState, useTransition } from 'react'
+import { useEffect, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { fetchPolitician } from '@/lib/politicians'
 import type { PatchActionsResponse, Politician, ReviewSubmitPayload } from '@/types'
-import { useFilters } from '@/contexts/FilterContext'
 import { useLabelLanguages } from '@/contexts/LabelLanguageContext'
 import { best_label } from '@/lib/labels'
 import { useClaimPolitician } from '@/hooks/useClaimPolitician'
@@ -18,9 +17,8 @@ interface PoliticianEvaluationProps {
   politician: Politician
 }
 
-export function PoliticianEvaluation({ politician: initial }: PoliticianEvaluationProps) {
+export function PoliticianEvaluation({ politician }: PoliticianEvaluationProps) {
   const router = useRouter()
-  const { languageQids } = useFilters()
   const labelLanguages = useLabelLanguages()
   const { claimAndNavigate, redirectTo } = useClaimPolitician()
 
@@ -28,28 +26,8 @@ export function PoliticianEvaluation({ politician: initial }: PoliticianEvaluati
     if (redirectTo) router.replace(redirectTo)
   }, [router, redirectTo])
 
-  const [snapshot, setSnapshot] = useState<{ initial: Politician; data: Politician }>()
-  const politician = snapshot?.initial === initial ? snapshot.data : initial
-  const latestRefresh = useRef(0)
-  const refreshSources = async () => {
-    const request = ++latestRefresh.current
-    // Automatic reads must not start another enrichment attempt.
-    const params = new URLSearchParams({ enrich: 'false' })
-    for (const qid of languageQids) params.append('languages', qid)
-    try {
-      const response = await fetchPolitician(`${politician.wikidata_id}?${params}`)
-      if (!response) return
-      if (!response.ok) throw new Error(`Failed to refresh sources: ${response.status}`)
-      const data: Politician = await response.json()
-      if (request !== latestRefresh.current) return
-      setSnapshot({ initial, data })
-    } catch (error) {
-      console.warn('Could not refresh politician sources', error)
-    }
-  }
-
   useEventStream('source_status', (event) => {
-    if (!redirectTo && event.wikidata_ids.includes(politician.wikidata_id)) return refreshSources()
+    if (!redirectTo && event.wikidata_ids.includes(politician.wikidata_id)) router.refresh()
   })
 
   const [pending, startTransition] = useTransition()
@@ -133,7 +111,7 @@ export function PoliticianEvaluation({ politician: initial }: PoliticianEvaluati
           const data = await response.json().catch(() => null)
           throw new Error(data?.detail || `Failed to add source: ${response.statusText}`)
         }
-        await refreshSources()
+        router.refresh()
       }}
     />
   )

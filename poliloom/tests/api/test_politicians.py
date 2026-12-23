@@ -633,7 +633,6 @@ class TestGetPoliticianActions:
                 response = await get_politician(
                     qid,
                     languages=["Q1860"],
-                    enrich=False,
                     db=reviewer,
                     current_user=User(user_id=12345, jwt_token="unused"),
                 )
@@ -665,25 +664,26 @@ class TestGetPoliticianActions:
 class TestGetEntitySources:
     """Source filtering behavior retained by GET /politicians/{qid}."""
 
-    def test_only_page_visits_retry_interrupted_enrichment(
+    def test_get_retries_interrupted_enrichment_only_after_cooldown(
         self, client, mock_auth, db_session, sample_politician, sample_wikipedia_link
     ):
-        sample_politician.wikidata_entity.sources.append(
-            Source(
-                url=sample_wikipedia_link.url,
-                wikipedia_project_id=sample_wikipedia_link.wikipedia_project_id,
-                status=SourceStatus.ENRICHMENT_ERROR,
-            )
+        source = Source(
+            url=sample_wikipedia_link.url,
+            wikipedia_project_id=sample_wikipedia_link.wikipedia_project_id,
+            status=SourceStatus.ENRICHMENT_ERROR,
         )
+        sample_politician.wikidata_entity.sources.append(source)
         db_session.commit()
         url = f"/politicians/{sample_politician.wikidata_id}?languages=Q1860"
         with patch("poliloom.api.politicians.process_sources") as process:
-            refresh = client.get(f"{url}&enrich=false", headers=mock_auth)
+            refresh = client.get(url, headers=mock_auth)
             process.assert_not_called()
             (failed,) = refresh.json()["sources"]
             assert failed["status"] == "enrichment_error"
             assert "error" not in failed
 
+            source.fetch_timestamp -= timedelta(hours=1)
+            db_session.commit()
             visit = client.get(url, headers=mock_auth)
             process.assert_awaited_once()
             assert {s["status"] for s in visit.json()["sources"]} == {
