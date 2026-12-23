@@ -21,9 +21,10 @@ INDEX_NAME = "entities"
 class SearchDocument(TypedDict):
     """Document format for Meilisearch indexing."""
 
-    id: str
-    types: list[str]  # Entity types (e.g., ['Location', 'Country'])
-    labels: list[str]
+    document_id: str
+    id: str  # Wikidata QID shared by all names for this entity
+    types: list[str]
+    label: str
 
 
 load_dotenv()
@@ -80,14 +81,15 @@ def create_index(index_name: str = INDEX_NAME) -> None:
     """Create an entity search index with the standard settings."""
     logger.info(f"Creating index '{index_name}'")
     client = get_client()
-    task = client.create_index(index_name, {"primaryKey": "id"})
+    task = client.create_index(index_name, {"primaryKey": "document_id"})
     wait_for_task(task.task_uid)
 
     task = client.index(index_name).update_settings(
         {
-            "searchableAttributes": ["labels"],
+            "searchableAttributes": ["label"],
+            "distinctAttribute": "id",
             "filterableAttributes": ["types"],
-            "displayedAttributes": ["id", "types", "labels"],
+            "displayedAttributes": ["id", "types", "label"],
         }
     )
     wait_for_task(task.task_uid)
@@ -122,29 +124,6 @@ def index_exists() -> bool:
     return True
 
 
-def index_documents(
-    documents: list[SearchDocument], *, index_name: str = INDEX_NAME
-) -> int | None:
-    """Index documents to Meilisearch.
-
-    Returns immediately without waiting, allowing Meilisearch's
-    auto-batching to combine consecutive requests for faster indexing.
-
-    Args:
-        documents: List of SearchDocument dicts with 'id', 'types', and 'labels'
-        index_name: Destination index, either live or a rebuild in progress
-
-    Returns:
-        Task UID for tracking, or None if no documents
-    """
-    if not documents:
-        return None
-
-    index = get_client().index(index_name)
-    task = index.add_documents(documents)
-    return task.task_uid
-
-
 def search(
     query: str,
     entity_type: str | None = None,
@@ -158,7 +137,7 @@ def search(
         limit: Maximum number of results
 
     Returns:
-        List of document IDs (wikidata_ids) ordered by relevance
+        Distinct Wikidata QIDs ordered by relevance
     """
     index = get_client().index(INDEX_NAME)
     search_params: dict = {"limit": limit, "attributesToRetrieve": ["id"]}

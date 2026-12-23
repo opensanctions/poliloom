@@ -67,6 +67,14 @@ grant the backend write access. Keep the destination private: transcripts
 include source text, prompts, tool calls and responses. Load the JSON bytes
 with `pydantic_ai.ModelMessagesTypeAdapter.validate_json`.
 
+## Search index
+
+Run `uv run poliloom index-rebuild` from `poliloom/` after importing entities
+or upgrading from an index with one document per QID. The new index stores
+one document per distinct label or alias per QID. Meilisearch ranks each name
+independently and returns one hit per QID. Allow disk space for both indexes
+until the rebuild swaps them.
+
 ## Local Meilisearch backup and restore
 
 Run backup commands from the repository root. They enqueue an asynchronous

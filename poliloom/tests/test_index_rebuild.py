@@ -31,21 +31,32 @@ def mock_search(monkeypatch, db_session):
 def test_rebuild_waits_for_all_batches_before_replacing_live_index(
     mock_search, sample_politician, sample_location
 ):
-    result = CliRunner().invoke(cli.main, ["index-rebuild", "--batch-size=1"])
+    result = CliRunner().invoke(cli.main, ["index-rebuild", "--batch-size=4"])
 
     assert result.exit_code == 0, result.output
-    assert "with 2 documents" in result.output
+    assert "with 5 documents" in result.output
     staging = mock_search.create_index.call_args.args[0]
     assert staging.startswith("entities_rebuild_")
     assert all(c.args == (staging,) for c in mock_search.index.call_args_list)
-    assert {
-        c.args[0][0]["id"]
-        for c in mock_search.index.return_value.add_documents.call_args_list
-    } == {sample_politician.wikidata_id, sample_location.wikidata_id}
+    index = mock_search.index.return_value
+    settings = index.update_settings.call_args.args[0]
+    assert settings["searchableAttributes"] == ["label"]
+    assert settings["distinctAttribute"] == "id"
+    batches = [c.args[0] for c in index.add_documents.call_args_list]
+    assert [len(batch) for batch in batches] == [4, 1]
+    documents = [doc for batch in batches for doc in batch]
+    assert len({doc["document_id"] for doc in documents}) == 5
+    assert {(doc["id"], doc["label"], tuple(doc["types"])) for doc in documents} == {
+        (sample_politician.wikidata_id, "Test Politician", ("Politician",)),
+        (sample_politician.wikidata_id, "John Doe", ("Politician",)),
+        (sample_politician.wikidata_id, "Test Person", ("Politician",)),
+        (sample_location.wikidata_id, "Test Location", ("Location",)),
+        (sample_location.wikidata_id, "Test Loc", ("Location",)),
+    }
     mock_search.assert_has_calls(
         [
             call.get_index("entities"),
-            call.create_index(staging, {"primaryKey": "id"}),
+            call.create_index(staging, {"primaryKey": "document_id"}),
         ]
     )
     mock_search.assert_has_calls(
@@ -70,7 +81,7 @@ def test_failed_index_task_does_not_swap(
 
     mock_search.wait_for_task.side_effect = wait
 
-    result = CliRunner().invoke(cli.main, ["index-rebuild", "--batch-size=1"])
+    result = CliRunner().invoke(cli.main, ["index-rebuild", "--batch-size=4"])
 
     assert result.exit_code == 1
     assert "Disk full" in result.output
@@ -105,8 +116,10 @@ def test_rebuild_creates_live_index_directly_if_missing(mock_search, sample_poli
     result = CliRunner().invoke(cli.main, ["index-rebuild"])
 
     assert result.exit_code == 0, result.output
-    assert "ready with 1 documents" in result.output
-    mock_search.create_index.assert_called_once_with("entities", {"primaryKey": "id"})
+    assert "ready with 3 documents" in result.output
+    mock_search.create_index.assert_called_once_with(
+        "entities", {"primaryKey": "document_id"}
+    )
     assert all(c.args == ("entities",) for c in mock_search.index.call_args_list)
     mock_search.index.return_value.add_documents.assert_called_once()
     mock_search.wait_for_task.assert_called_with(

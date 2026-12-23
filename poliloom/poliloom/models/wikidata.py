@@ -347,7 +347,7 @@ class WikidataEntity(Base, TimestampMixin, UpsertMixin):
 
     @classmethod
     def search_index_query(cls):
-        """Return one document per classified QID with at least one search term."""
+        """Return types and distinct search terms per classified QID with terms."""
         memberships = union_all(
             *(
                 select(model.wikidata_id, literal(model.__name__).label("type"))

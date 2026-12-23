@@ -3,6 +3,7 @@
 import logging
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from itertools import batched
 from uuid import uuid4
 
 import click
@@ -720,6 +721,7 @@ def index_delete(confirm):
 @click.option(
     "--batch-size",
     default=50000,
+    type=click.IntRange(min=1),
     help="Number of documents to index per batch (10k-50k recommended)",
 )
 def index_rebuild(batch_size):
@@ -757,32 +759,22 @@ def index_rebuild(batch_size):
 
 
 def _index_entities(index_name: str, batch_size: int) -> tuple[int, list[int]]:
-    query = WikidataEntity.search_index_query()
-
+    index = search.get_client().index(index_name)
+    query = WikidataEntity.search_index_query().execution_options(yield_per=batch_size)
     total_indexed = 0
     task_uids = []
 
     with Session(get_engine()) as session:
-        # Stream one pass over the aggregate. Pages must not be fetched with
-        # OFFSET: the query aggregates every entity, so each page would rerun
-        # the whole aggregation before discarding the rows already sent.
-        result = session.execute(query.execution_options(stream_results=True))
-
-        for rows in result.partitions(batch_size):
-            # Build search documents
-            documents = [
-                SearchDocument(
-                    id=row.wikidata_id, types=list(row.types), labels=list(row.labels)
-                )
-                for row in rows
-            ]
-
-            # Send batch without waiting (enables Meilisearch auto-batching)
-            task_uid = search.index_documents(documents, index_name=index_name)
-            if task_uid is not None:
-                task_uids.append(task_uid)
-
-            total_indexed += len(documents)
+        # Meilisearch ranks an array as one field. Give each name its own
+        # document so it can match exactly, then let distinctAttribute group by QID.
+        documents = (
+            SearchDocument(document_id=f"{qid}_{i}", id=qid, types=types, label=label)
+            for qid, types, labels in session.execute(query)
+            for i, label in enumerate(labels)
+        )
+        for batch in batched(documents, batch_size):
+            task_uids.append(index.add_documents(batch).task_uid)
+            total_indexed += len(batch)
             click.echo(f"   Sent: {total_indexed:,} documents")
 
     return total_indexed, task_uids
