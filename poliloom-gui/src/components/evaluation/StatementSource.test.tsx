@@ -31,7 +31,14 @@ it('links to the original page and marks only the selected quotation', () => {
 })
 
 it('still offers the source when it has no quotations', () => {
-  render(<StatementSource evidence={[{ source, passages: [] }]} onViewSource={vi.fn()} />)
+  render(
+    <StatementSource
+      activeSourceId={null}
+      highlighted={[]}
+      evidence={[{ source, passages: [] }]}
+      onViewSource={vi.fn()}
+    />,
+  )
   expect(screen.getByRole('button', { name: 'View source', description: source.url })).toBeEnabled()
   expect(screen.queryByRole('blockquote')).not.toBeInTheDocument()
 })

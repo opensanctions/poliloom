@@ -1,6 +1,6 @@
 import { act, render, renderHook, screen } from '@testing-library/react'
 import { useSession } from 'next-auth/react'
-import { DecisionCountButton } from '@/components/layout/DecisionCountButton'
+import { DecisionCountButton, DecisionCountProvider } from '@/components/layout/DecisionCountButton'
 import { mockEventSource } from '@/test/setup'
 import type { SSEEvent } from '@/types'
 import { EventStreamProvider, useEventStream } from './EventStreamContext'
@@ -18,9 +18,14 @@ it('does not open a stream when unauthenticated', () => {
 })
 
 it('updates the initial decision count only for matching events and closes the stream on unmount', () => {
-  const { unmount } = render(<DecisionCountButton initialCount={50} />, {
-    wrapper: EventStreamProvider,
-  })
+  const { unmount } = render(
+    <DecisionCountProvider initialCount={50}>
+      <DecisionCountButton />
+    </DecisionCountProvider>,
+    {
+      wrapper: EventStreamProvider,
+    },
+  )
   expect(EventSource).toHaveBeenCalledExactlyOnceWith('/api/events')
   const link = screen.getByRole('link', { name: /50 decisions/ })
   expect(link).toHaveAttribute('href', '/stats')

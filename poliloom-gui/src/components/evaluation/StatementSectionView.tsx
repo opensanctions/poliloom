@@ -102,9 +102,10 @@ function proposalDetails(
 interface ReviewControls {
   decisions: ProposalDecisions
   onDecision: (key: string, isAccepted: boolean) => void
-  onViewSource?: (selection: SourceSelection) => void
-  activeSourceId?: string | null
-  highlighted?: Passage[]
+  onViewSource: (selection: SourceSelection) => void
+  onHighlight: (selection: SourceSelection) => void
+  activeSourceId: string | null
+  highlighted: Passage[]
 }
 
 interface ProposalViewProps extends ReviewControls {
@@ -124,6 +125,7 @@ function ProposalView({
   decisions,
   onDecision,
   onViewSource,
+  onHighlight,
   activeSourceId,
   highlighted,
 }: ProposalViewProps) {
@@ -134,10 +136,10 @@ function ProposalView({
   const basedOn = before && snapshot(before)
   const showSnapshot = basedOn && (!target || basedOn !== snapshot(target))
   const decision = decisions[group_key]
-  const viewSource = (sourceId: string) => onViewSource?.({ sourceId, proposalKey: group_key })
+  const viewSource = (sourceId: string) => onViewSource({ sourceId, proposalKey: group_key })
   const highlight = () => {
     if (activeSourceId && evidence.some(({ source }) => source.id === activeSourceId)) {
-      viewSource(activeSourceId)
+      onHighlight({ sourceId: activeSourceId, proposalKey: group_key })
     }
   }
   const description = [titleId, targetId, headingId].filter(Boolean).join(' ')
@@ -146,12 +148,12 @@ function ProposalView({
     <div
       role="group"
       aria-labelledby={headingId}
-      className={`space-y-3 ps-7 ${target ? 'ms-5' : ''}`}
+      className={`space-y-3 sm:ps-7 ${target ? 'sm:ms-5' : ''}`}
       onMouseEnter={highlight}
       onFocus={highlight}
     >
       <div id={headingId}>
-        <h3 className="-ms-7 flex items-start gap-2 text-sm font-semibold text-accent-foreground dark:text-accent-foreground-hover">
+        <h3 className="sm:-ms-7 flex items-start gap-2 text-sm font-semibold text-accent-foreground dark:text-accent-foreground-hover">
           <svg
             aria-hidden="true"
             className="size-5 shrink-0"

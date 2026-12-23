@@ -1,19 +1,5 @@
-import { Header } from '@/components/layout/Header'
-import { ThemeToggle } from '@/components/layout/ThemeToggle'
-import { AuthButton } from '@/components/layout/AuthButton'
+import { Page } from '@/components/layout/Page'
 
 export default function PublicLayout({ children }: { children: React.ReactNode }) {
-  return (
-    <>
-      <Header
-        right={
-          <>
-            <ThemeToggle />
-            <AuthButton />
-          </>
-        }
-      />
-      {children}
-    </>
-  )
+  return <Page publicPage>{children}</Page>
 }

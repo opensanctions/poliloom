@@ -23,7 +23,6 @@ function decide(proposal: RegExp, decision: 'Accept' | 'Discard') {
 
 function startPractice() {
   click("Let's Go")
-  click('Got It')
   click("Let's do it")
 }
 
@@ -53,25 +52,26 @@ describe('Tutorial', () => {
     expect(screen.queryByRole('button', { name: '+ Add Source' })).not.toBeInTheDocument()
     expect(screen.getByTitle('Source')).toHaveAttribute('src', '/tutorial/profile.html')
     checkCorrectBirthDates()
-    expect(screen.getByRole('heading', { name: 'Well Done!' })).toBeInTheDocument()
-    click('Continue')
+    expect(screen.getByRole('heading', { name: 'Look a Little Closer' })).toBeInTheDocument()
 
     click("Let's do it")
+    expect(screen.getByText(/She was born in Springfield/)).toBeInTheDocument()
     decide(/Proposed start date January 2020/, 'Accept')
     decide(/Minister of Education/, 'Discard')
     expect(screen.getByRole('button', { name: 'Check Answers' })).toBeDisabled()
-    click('View')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'View source', description: /history.springfield/ }),
+    )
     expect(screen.getByTitle('Source')).toHaveAttribute('src', '/tutorial/biography.html')
+    click('← Back')
     decide(/Proposed reference/, 'Accept')
     click('Check Answers')
-    expect(screen.getByRole('heading', { name: 'Nicely Done!' })).toBeInTheDocument()
-    click('Continue')
+    expect(screen.getByRole('heading', { name: 'A Few Things to Remember' })).toBeInTheDocument()
 
     expect(mockSettingsPatch).not.toHaveBeenCalled()
-    click('Got It!')
-    expect(mockSettingsPatch).toHaveBeenCalledExactlyOnceWith({ tutorial_completed: true })
     expect(mockFetch).not.toHaveBeenCalled()
     click('Start Reviewing')
+    expect(mockSettingsPatch).toHaveBeenCalledExactlyOnceWith({ tutorial_completed: true })
     await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345'))
   })
 
@@ -87,7 +87,7 @@ describe('Tutorial', () => {
     click('Try Again')
     expect(screen.getByRole('button', { name: 'Check Answers' })).toBeDisabled()
     checkCorrectBirthDates()
-    expect(screen.getByRole('heading', { name: 'Well Done!' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Look a Little Closer' })).toBeInTheDocument()
   })
 
   it('returns to the exercise instructions with Go Back', () => {
@@ -105,7 +105,7 @@ describe('Tutorial', () => {
     expect(mockSettingsPatch).toHaveBeenCalledExactlyOnceWith({ tutorial_completed: true })
   })
 
-  it('saves completion and sends a restricted reviewer to setup when skipping an exercise', () => {
+  it('lets a restricted reviewer finish from quotations alone and continue to setup', () => {
     vi.mocked(useSession).mockReturnValue({
       status: 'authenticated',
       update: vi.fn(),
@@ -116,7 +116,13 @@ describe('Tutorial', () => {
     })
     render(<TutorialContent />)
     startPractice()
-    click('Skip Tutorial')
+    checkCorrectBirthDates()
+    click("Let's do it")
+    decide(/Proposed start date January 2020/, 'Accept')
+    decide(/Minister of Education/, 'Discard')
+    decide(/Proposed reference/, 'Accept')
+    click('Check Answers')
+    click('Check Wikidata access')
     expect(mockSettingsPatch).toHaveBeenCalledExactlyOnceWith({ tutorial_completed: true })
     expect(mockRouterPush).toHaveBeenCalledExactlyOnceWith('/setup')
     expect(mockFetch).not.toHaveBeenCalled()

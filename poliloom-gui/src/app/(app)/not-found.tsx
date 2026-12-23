@@ -1,6 +1,7 @@
 'use client'
 
 import { usePathname } from 'next/navigation'
+import { Page } from '@/components/layout/Page'
 import { CenteredCard } from '@/components/ui/CenteredCard'
 import { Button } from '@/components/ui/Button'
 
@@ -23,50 +24,52 @@ export default function NotFound() {
   const qid = match?.[1]
 
   return (
-    <CenteredCard emoji="🔍" title="Not Found">
-      <p className="mb-8">
-        This person isn&apos;t in PoliLoom. We import humans with{' '}
-        <a
-          href="https://www.wikidata.org/wiki/Property:P106"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-accent-foreground hover:text-accent-foreground-hover"
-        >
-          occupation
-          <ExternalLinkIcon />
-        </a>{' '}
-        <a
-          href="https://www.wikidata.org/wiki/Q82955"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-accent-foreground hover:text-accent-foreground-hover"
-        >
-          politician
-          <ExternalLinkIcon />
-        </a>{' '}
-        or a{' '}
-        <a
-          href="https://www.wikidata.org/wiki/Property:P39"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-accent-foreground hover:text-accent-foreground-hover"
-        >
-          position held
-          <ExternalLinkIcon />
-        </a>{' '}
-        we track. If you can add one of these on Wikidata, they&apos;ll appear here on the next
-        import.
-      </p>
-      <div className="flex flex-col gap-4">
-        {qid && (
-          <Button href={`https://www.wikidata.org/wiki/${qid}`} size="large" fullWidth>
-            View on Wikidata
+    <Page>
+      <CenteredCard emoji="🔍" title="Not Found">
+        <p className="mb-8">
+          This person isn&apos;t in PoliLoom. We import humans with{' '}
+          <a
+            href="https://www.wikidata.org/wiki/Property:P106"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-accent-foreground hover:text-accent-foreground-hover"
+          >
+            occupation
+            <ExternalLinkIcon />
+          </a>{' '}
+          <a
+            href="https://www.wikidata.org/wiki/Q82955"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-accent-foreground hover:text-accent-foreground-hover"
+          >
+            politician
+            <ExternalLinkIcon />
+          </a>{' '}
+          or a{' '}
+          <a
+            href="https://www.wikidata.org/wiki/Property:P39"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-accent-foreground hover:text-accent-foreground-hover"
+          >
+            position held
+            <ExternalLinkIcon />
+          </a>{' '}
+          we track. If you can add one of these on Wikidata, they&apos;ll appear here on the next
+          import.
+        </p>
+        <div className="flex flex-col gap-4">
+          {qid && (
+            <Button href={`https://www.wikidata.org/wiki/${qid}`} size="large" fullWidth>
+              View on Wikidata
+            </Button>
+          )}
+          <Button href="/" variant="secondary" size="large" fullWidth>
+            Return Home
           </Button>
-        )}
-        <Button href="/" variant="secondary" size="large" fullWidth>
-          Return Home
-        </Button>
-      </div>
-    </CenteredCard>
+        </div>
+      </CenteredCard>
+    </Page>
   )
 }

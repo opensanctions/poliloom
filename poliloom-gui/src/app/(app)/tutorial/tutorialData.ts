@@ -17,8 +17,6 @@ export interface Exercise {
   politician: ReviewData
   answers: Record<string, boolean>
   hint: string
-  successTitle: string
-  explanation: string
 }
 
 function source(id: string, url: string): SourceResponse {
@@ -136,9 +134,9 @@ export const exercises: Exercise[] = [
   {
     emoji: '🎯',
     title: 'Give It a Try',
-    intro:
-      'Meet Jane Doe, a fictional politician. We’ve found two possible birth dates for her. Read the quotations to see which one is hers.',
-    instruction: 'Accept Jane’s birth date and discard the other one.',
+    intro: 'Meet Jane Doe, a fictional politician. We’ve found two possible birth dates for her.',
+    instruction:
+      'Each suggestion comes with a quotation taken directly from the source. Which date belongs to Jane? Accept one and discard the other.',
     politician: {
       sources: [profile],
       statements: [],
@@ -162,17 +160,13 @@ export const exercises: Exercise[] = [
     },
     answers: { mary: false, jane: true },
     hint: 'Hint: Whose name comes just before the 1952 date?',
-    successTitle: 'Well Done!',
-    explanation:
-      'Jane was born on March 15, 1975. The other date belongs to her mother, Mary! AI can find the right information in a source but associate it with the wrong person. That’s why your judgement matters.',
   },
   {
     emoji: '🔍',
-    title: 'Your Turn',
-    intro:
-      'Let’s review a few more suggestions about Jane. This time, we’ve found information in several sources.',
+    title: 'Look a Little Closer',
+    intro: 'Well spotted! The 1952 birth date belongs to Jane’s mother, Mary.',
     instruction:
-      'Compare each proposal with what’s on Wikidata. If you need more context, choose “View source”. Which changes would you make?',
+      'Sometimes the quotation tells you enough. If you need more context, choose “View source” to read the surrounding text. Which changes would you make?',
     politician: {
       sources: [profile, biography],
       statements: [member, birthplace],
@@ -203,17 +197,10 @@ export const exercises: Exercise[] = [
           ),
           'Minister of Education',
         ),
-        edit(
-          birthplace,
-          biography,
-          passage(7, 7, 58, 'Jane Doe was born in Springfield on March 15, 1975.'),
-        ),
+        edit(birthplace, biography, passage(9, 7, 35, 'She was born in Springfield.')),
       ],
     },
     answers: { 'edit-member': true, minister: false, 'edit-birthplace': true },
-    hint: 'Hint: Does serving on the Education Committee make Jane the Minister of Education?',
-    successTitle: 'Nicely Done!',
-    explanation:
-      'Jane joined parliament in January 2020, and her biography confirms her birthplace. But being a member of the Education Committee doesn’t make her the Minister of Education! Look at what the source actually says, not just whether it mentions something similar.',
+    hint: 'Hint: Who does “she” refer to in the biography? And does serving on a committee make someone a minister?',
   },
 ]

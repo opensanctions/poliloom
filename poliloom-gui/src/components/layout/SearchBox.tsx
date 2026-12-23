@@ -106,7 +106,7 @@ export function SearchBox() {
   }
 
   return (
-    <div ref={containerRef} className="relative w-96">
+    <div ref={containerRef} className="relative flex-1 max-w-96 min-w-0">
       <Input
         type="text"
         placeholder="Search politicians..."
@@ -132,7 +132,7 @@ export function SearchBox() {
           id={listId}
           role="listbox"
           aria-label="Politicians"
-          className="absolute z-10 mt-1 w-full bg-surface border border-border-strong rounded-md shadow-lg max-h-60 overflow-auto"
+          className="max-sm:fixed max-sm:inset-x-3 sm:absolute z-10 mt-1 sm:w-full wrap-anywhere bg-surface border border-border-strong rounded-md shadow-lg max-h-60 overflow-auto"
         >
           {results.map(({ wikidata_id, terms }, index) => {
             const description = best_description(terms, labelLanguages)

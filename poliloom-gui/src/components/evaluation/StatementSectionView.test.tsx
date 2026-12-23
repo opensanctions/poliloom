@@ -45,6 +45,10 @@ function renderSection(
       section={reviewSections(statements, reviewProposals(actions))[0]}
       onDecision={onDecision}
       decisions={{}}
+      onViewSource={vi.fn()}
+      onHighlight={vi.fn()}
+      highlighted={[]}
+      activeSourceId={null}
       {...props}
     />,
   )
@@ -124,17 +128,17 @@ describe('Proposed additions', () => {
   })
 
   it('highlights the evidence for the proposal reached by keyboard or pointer', () => {
-    const onViewSource = vi.fn()
+    const onHighlight = vi.fn()
     const action = addAction('a1', 'P569', birth, { evidence: [mockEvidence] })
     renderSection([], [action], {
-      onViewSource,
+      onHighlight,
       activeSourceId: mockSource.id,
     })
     fireEvent.focus(screen.getByRole('button', { name: /Accept/ }))
-    expect(onViewSource).toHaveBeenCalledWith({ sourceId: mockSource.id, proposalKey: 'a1' })
-    onViewSource.mockClear()
+    expect(onHighlight).toHaveBeenCalledWith({ sourceId: mockSource.id, proposalKey: 'a1' })
+    onHighlight.mockClear()
     fireEvent.mouseEnter(screen.getByRole('group', { name: /Proposed addition/ }))
-    expect(onViewSource).toHaveBeenCalledWith({ sourceId: mockSource.id, proposalKey: 'a1' })
+    expect(onHighlight).toHaveBeenCalledWith({ sourceId: mockSource.id, proposalKey: 'a1' })
   })
 
   it('combines shared passages once and preserves repeated text at distinct positions', () => {

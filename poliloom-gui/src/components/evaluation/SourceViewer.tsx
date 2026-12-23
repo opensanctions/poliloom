@@ -20,18 +20,23 @@ export function SourceViewer({ src, passages }: SourceViewerProps) {
       return
     }
     view.CSS.highlights.set('poliloom', new Highlight(...ranges))
-    for (const range of ranges) {
-      const rect = range.getBoundingClientRect()
-      if (!rect.height) continue
-      view.scrollBy({ top: rect.top + (rect.height - view.innerHeight) / 2, behavior: 'smooth' })
-      break
+    const centerPassage = () => {
+      for (const range of ranges) {
+        const rect = range.getBoundingClientRect()
+        if (!rect.height) continue
+        view.scrollBy({ top: rect.top + (rect.height - view.innerHeight) / 2, behavior: 'smooth' })
+        break
+      }
     }
+    centerPassage()
+    view.addEventListener('resize', centerPassage)
+    return () => view.removeEventListener('resize', centerPassage)
   }, [nodes, passages])
 
   return (
     <iframe
       src={src}
-      className="w-full h-full border-0"
+      className="w-full flex-1 min-h-0 border-0"
       title="Source"
       sandbox="allow-same-origin"
       onLoad={(event) => {

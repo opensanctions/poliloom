@@ -3,8 +3,8 @@ import { SourceItem } from './SourceItem'
 
 interface StatementSourceProps {
   evidence: ActionEvidence[]
-  activeSourceId?: string | null
-  highlighted?: Passage[]
+  activeSourceId: string | null
+  highlighted: Passage[]
   onViewSource: (sourceId: string) => void
 }
 
@@ -29,12 +29,13 @@ export function StatementSource({
             isActive={activeSourceId === ref.source.id}
             onView={() => onViewSource(ref.source.id)}
             label="View source"
-            activeLabel="Viewing source"
           >
             {ref.passages.map(({ id, quotation }) => (
-              <blockquote key={id} className="mt-1 text-sm text-foreground-tertiary">
-                {highlighted?.some((p) => p.id === id) ? (
-                  <mark className="bg-yellow-300/70 text-black">&quot;{quotation}&quot;</mark>
+              <blockquote key={id} className="mt-1 sm:text-sm text-foreground-tertiary">
+                {highlighted.some((p) => p.id === id) ? (
+                  <mark className="bg-transparent text-inherit lg:bg-yellow-300/70 lg:text-black">
+                    &quot;{quotation}&quot;
+                  </mark>
                 ) : (
                   `"${quotation}"`
                 )}

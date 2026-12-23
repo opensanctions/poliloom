@@ -9,18 +9,10 @@ interface SourceItemProps {
   isActive: boolean
   onView: () => void
   label?: string
-  activeLabel?: string
   children?: React.ReactNode
 }
 
-export function SourceItem({
-  page,
-  isActive,
-  onView,
-  label = 'View',
-  activeLabel = 'Viewing',
-  children,
-}: SourceItemProps) {
+export function SourceItem({ page, isActive, onView, label = 'View', children }: SourceItemProps) {
   const urlId = useId()
   const canView = page.status === 'done' || page.status === 'enrichment_error'
   const failure = formatSourceFailure(page)
@@ -33,7 +25,7 @@ export function SourceItem({
           href={page.url}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-sm text-accent-foreground dark:text-accent-foreground-hover hover:underline truncate min-w-0 max-w-full basis-52 grow focus:whitespace-normal focus:wrap-anywhere"
+          className="text-sm text-accent-foreground dark:text-accent-foreground-hover hover:underline truncate min-w-0 max-w-full basis-28 sm:basis-52 grow focus:whitespace-normal focus:wrap-anywhere"
           title={page.url}
         >
           {page.url}
@@ -41,13 +33,13 @@ export function SourceItem({
         <Button
           size="small"
           variant="info"
-          active={isActive}
+          aria-current={isActive}
           onClick={onView}
-          className="ms-auto shrink-0"
+          className="ms-auto shrink-0 whitespace-nowrap lg:aria-current:bg-accent lg:aria-current:text-accent-on-solid"
           aria-describedby={urlId}
           disabled={!canView}
         >
-          {isActive ? activeLabel : label}
+          {label}
         </Button>
         {page.status === 'processing' && (
           <div className="ml-auto flex shrink-0 items-center gap-2 text-sm">

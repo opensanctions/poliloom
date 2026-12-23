@@ -6,7 +6,7 @@ const WIKIDATA_CONTRIBUTIONS_URL =
 
 export function Footer() {
   return (
-    <div className="flex justify-center gap-3 py-8">
+    <div className="flex flex-wrap justify-center gap-x-3 py-6 sm:py-8">
       <Button href="https://www.opensanctions.org/impressum/" variant="secondary" size="small">
         Impressum
       </Button>

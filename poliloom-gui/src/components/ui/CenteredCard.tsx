@@ -8,12 +8,10 @@ interface CenteredCardProps {
 
 export function CenteredCard({ emoji, title, children }: CenteredCardProps) {
   return (
-    <div className="flex items-center justify-center min-h-0 flex-1 h-full">
-      <div className="text-center max-w-md p-8">
-        <div className="text-6xl mb-6">{emoji}</div>
-        <h1 className="text-3xl font-bold text-foreground mb-4">{title}</h1>
-        {children && <div className="text-lg text-foreground-muted">{children}</div>}
-      </div>
+    <div className="m-auto text-center min-w-0 max-w-md p-5 sm:p-8 wrap-anywhere">
+      <div className="text-6xl mb-6">{emoji}</div>
+      <h1 className="text-3xl font-bold text-foreground mb-4">{title}</h1>
+      {children && <div className="text-lg text-foreground-muted">{children}</div>}
     </div>
   )
 }

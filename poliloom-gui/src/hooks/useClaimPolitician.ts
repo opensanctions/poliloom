@@ -2,21 +2,26 @@
 
 import { useCallback, useState } from 'react'
 import { useSession } from 'next-auth/react'
-import { reviewPaused, reviewRestriction } from '@/lib/wikidata/review'
+import { fetchPolitician } from '@/lib/politicians'
+import { reviewRestriction } from '@/lib/wikidata/review'
 import { useRouter } from 'next/navigation'
 import { useFilters } from '@/contexts/FilterContext'
 import type { ClaimPoliticianResponse } from '@/types'
 
 export function useClaimPolitician() {
   const router = useRouter()
-  const { data: session, update } = useSession()
-  const restriction = session && reviewRestriction(session.wikidata)
+  const { data: session, status } = useSession()
+  const restriction =
+    status === 'unauthenticated' || session?.error
+      ? 'invalid'
+      : session && reviewRestriction(session.wikidata)
+  const redirectTo = restriction === 'invalid' ? '/login' : restriction ? '/setup' : null
   const { languageQids, countryQids } = useFilters()
   const [isClaiming, setIsClaiming] = useState(false)
 
   const claimAndNavigate = useCallback(async () => {
-    if (restriction) {
-      router.push('/setup')
+    if (redirectTo) {
+      router.push(redirectTo)
       return
     }
     setIsClaiming(true)
@@ -26,19 +31,10 @@ export function useClaimPolitician() {
       for (const qid of countryQids) searchParams.append('countries', qid)
       const query = searchParams.toString()
 
-      const response = await fetch(`/api/politicians/claim${query ? `?${query}` : ''}`, {
+      const response = await fetchPolitician(`claim${query ? `?${query}` : ''}`, {
         method: 'POST',
       })
-      if (response.status === 401) {
-        router.push('/login')
-        return
-      }
-      if (await reviewPaused(response)) {
-        // The proxy may have refreshed the token since the last session read.
-        await update()
-        router.push('/setup')
-        return
-      }
+      if (!response) return
       if (!response.ok) {
         throw new Error(`Failed to claim politician: ${response.statusText}`)
       }
@@ -49,7 +45,7 @@ export function useClaimPolitician() {
     } finally {
       setIsClaiming(false)
     }
-  }, [router, languageQids, countryQids, restriction, update])
+  }, [router, languageQids, countryQids, redirectTo])
 
-  return { claimAndNavigate, isClaiming, restriction }
+  return { claimAndNavigate, isClaiming, redirectTo }
 }

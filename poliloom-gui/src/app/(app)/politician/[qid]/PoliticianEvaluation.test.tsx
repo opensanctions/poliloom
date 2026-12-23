@@ -9,10 +9,16 @@ import {
   refineAction,
   startTimeQualifier,
 } from '@/test/factories'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { screen, fireEvent, waitFor, render, within, act } from '@testing-library/react'
 import { useSession } from 'next-auth/react'
-import { mockRouterPush, mockRouterRefresh, mockFetch, mockUseFilters } from '@/test/mocks'
+import {
+  mockRouterPush,
+  mockRouterReplace,
+  mockRouterRefresh,
+  mockFetch,
+  mockUseFilters,
+} from '@/test/mocks'
 import { fetchWithAuth } from '@/lib/api-auth'
 import { PoliticianEvaluation } from './PoliticianEvaluation'
 import PoliticianPage from './page'
@@ -132,7 +138,7 @@ describe('PoliticianEvaluation', () => {
   it('renders create and edit actions with evidence quotes', () => {
     render(<PoliticianEvaluation politician={politician} />)
 
-    expect(screen.getByText('Birthplace')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Birthplace' })).toBeInTheDocument()
     expect(screen.getByText('Citizenship')).toBeInTheDocument()
     expect(screen.getByText('"was born in Test City"')).toBeInTheDocument()
     expect(screen.getByText('"French politician"')).toBeInTheDocument()
@@ -226,71 +232,70 @@ describe('PoliticianEvaluation', () => {
     expect(mockFetch).not.toHaveBeenCalled()
   })
 
-  it('pauses an open review when permissions change and keeps the choices in this tab', async () => {
-    const eligible = vi.mocked(useSession)()
+  it('leaves live review when publishing permissions change', () => {
     const { rerender } = render(<PoliticianEvaluation politician={politician} />)
-    fireEvent.click(
-      within(screen.getByRole('group', { name: /Proposed birthplace/ })).getByText('✓ Accept'),
-    )
+    fireEvent.click(screen.getAllByText('✓ Accept')[0])
     vi.mocked(useSession).mockReturnValue({
       status: 'authenticated',
-      update: eligible.update,
+      update: vi.fn(),
       data: {
         expires: '',
         wikidata: { status: 'linked', edit: true, skipCaptcha: false, blocked: false },
       },
     })
     rerender(<PoliticianEvaluation politician={politician} />)
-    expect(screen.getByRole('heading', { name: /additional verification/i })).toBeVisible()
-    expect(screen.getByRole('alert')).toHaveTextContent(/only in this tab/)
-    expect(
-      screen.queryByRole('button', { name: 'Submit Decisions & Next' }),
-    ).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
-    expect(eligible.update).toHaveBeenCalledWith({ recheckWikidata: true })
-    vi.mocked(useSession).mockReturnValue(eligible)
-    rerender(<PoliticianEvaluation politician={politician} />)
+    expect(mockRouterReplace).toHaveBeenCalledWith('/setup')
+    expect(screen.queryByTitle('Source')).not.toBeInTheDocument()
     expect(mockFetch).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Submit Decisions & Next' }))
-    await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith('/politician/Q12345'))
-    expect(JSON.parse(mockFetch.mock.calls[0][1]!.body as string).actions).toEqual([
-      { id: 'action-1', is_accepted: true },
-    ])
   })
 
-  it('preserves a draft when the proxy refuses submission, without automatically resubmitting', async () => {
-    const eligible = vi.mocked(useSession)()
-    mockFetch.mockResolvedValueOnce(Response.json({ code: 'review-paused' }, { status: 503 }))
-    const { rerender } = render(<PoliticianEvaluation politician={politician} />)
-    fireEvent.click(screen.getAllByText('✓ Accept')[0])
-    fireEvent.click(screen.getByText('Submit Decisions & Next'))
-    expect(await screen.findByRole('heading', { name: /verification unavailable/i })).toBeVisible()
-    expect(eligible.update).toHaveBeenCalledExactlyOnceWith()
-    expect(mockRouterRefresh).not.toHaveBeenCalled()
-    expect(mockRouterPush).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
-    vi.mocked(useSession).mockReturnValue({
-      status: 'authenticated',
-      data: { ...eligible.data!, expires: 'new' },
-      update: eligible.update,
+  describe('loss of access on a review request', () => {
+    const replace = vi.fn()
+    beforeEach(() => vi.stubGlobal('location', { replace }))
+    afterEach(() => vi.unstubAllGlobals())
+
+    it('sends an expired session to login without retrying the submission', async () => {
+      mockFetch.mockResolvedValueOnce(new Response(null, { status: 401 }))
+      render(<PoliticianEvaluation politician={politician} />)
+      fireEvent.click(screen.getAllByText('✓ Accept')[0])
+      fireEvent.click(screen.getByText('Submit Decisions & Next'))
+      await waitFor(() => expect(replace).toHaveBeenCalledWith('/login'))
+      expect(mockFetch).toHaveBeenCalledTimes(1)
     })
-    rerender(<PoliticianEvaluation politician={politician} />)
-    expect(screen.getByRole('alert')).toHaveTextContent(/not submitted/)
-    expect(screen.getByRole('button', { name: 'Submit Decisions & Next' })).toBeEnabled()
-    expect(mockFetch).toHaveBeenCalledTimes(1)
-  })
 
-  it('goes to setup if the next claim is refused after a successful submission', async () => {
-    mockFetch
-      .mockResolvedValueOnce(Response.json({ success: true, errors: [], message: 'OK' }))
-      .mockResolvedValueOnce(Response.json({ code: 'review-paused' }, { status: 403 }))
-    render(<PoliticianEvaluation politician={politician} />)
-    fireEvent.click(screen.getAllByText('✓ Accept')[0])
-    fireEvent.click(screen.getByText('Submit Decisions & Next'))
-    await waitFor(() => expect(mockRouterPush).toHaveBeenCalledExactlyOnceWith('/setup'))
-    expect(mockFetch).toHaveBeenCalledTimes(2)
-    expect(mockRouterRefresh).not.toHaveBeenCalled()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    it('leaves an open source for setup when a background refresh is refused', async () => {
+      render(<PoliticianEvaluation politician={politician} />)
+      fireEvent.click(screen.getAllByRole('button', { name: 'View source' })[0])
+      mockFetch.mockResolvedValueOnce(Response.json({ code: 'review-paused' }, { status: 503 }))
+      await notifySource(testSource)
+      expect(replace).toHaveBeenCalledWith('/setup')
+    })
+
+    it('does not redirect for ordinary backend errors', async () => {
+      mockFetch.mockResolvedValueOnce(
+        Response.json(
+          { message: 'Unavailable' },
+          { status: 503, statusText: 'Service Unavailable' },
+        ),
+      )
+      render(<PoliticianEvaluation politician={politician} />)
+      fireEvent.click(screen.getByText('Skip Politician'))
+      expect(await screen.findByRole('alert')).toHaveTextContent('Service Unavailable')
+      expect(replace).not.toHaveBeenCalled()
+    })
+
+    it('goes to setup if the next claim is refused after a successful submission', async () => {
+      mockFetch
+        .mockResolvedValueOnce(Response.json({ success: true, errors: [], message: 'OK' }))
+        .mockResolvedValueOnce(Response.json({ code: 'review-paused' }, { status: 403 }))
+      render(<PoliticianEvaluation politician={politician} />)
+      fireEvent.click(screen.getAllByText('✓ Accept')[0])
+      fireEvent.click(screen.getByText('Submit Decisions & Next'))
+      await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith('/setup'))
+      expect(mockFetch).toHaveBeenCalledTimes(2)
+      expect(mockRouterRefresh).not.toHaveBeenCalled()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
   })
 
   it('skips all undecided actions when skipping the politician', async () => {
@@ -414,25 +419,6 @@ describe('PoliticianEvaluation', () => {
     })
   })
 
-  it('keeps unsent decisions if permission loss is discovered by a background source refresh', async () => {
-    const eligible = vi.mocked(useSession)()
-    const { rerender } = render(<PoliticianEvaluation politician={politician} />)
-    fireEvent.click(screen.getAllByText('✓ Accept')[0])
-    mockFetch.mockResolvedValueOnce(Response.json({ code: 'review-paused' }, { status: 403 }))
-    await notifySource(testSource)
-    expect(eligible.update).toHaveBeenCalledExactlyOnceWith()
-    expect(mockRouterRefresh).not.toHaveBeenCalled()
-    expect(screen.getByRole('alert')).toHaveTextContent(/only in this tab/)
-    vi.mocked(useSession).mockReturnValue({
-      status: 'authenticated',
-      data: { ...eligible.data!, expires: 'new' },
-      update: eligible.update,
-    })
-    rerender(<PoliticianEvaluation politician={politician} />)
-    expect(screen.getByRole('button', { name: 'Submit Decisions & Next' })).toBeEnabled()
-    expect(mockFetch).toHaveBeenCalledTimes(1)
-  })
-
   it('shows newly extracted actions after a source-status refresh', async () => {
     const processing: Politician = {
       ...politician,
@@ -444,10 +430,10 @@ describe('PoliticianEvaluation', () => {
 
     await notifySource(testSource, ['Q111111', processing.wikidata_id])
     expect(mockRouterRefresh).not.toHaveBeenCalled()
-    expect(mockFetch).toHaveBeenCalledWith(
+    expect(mockFetch.mock.calls[0][0]).toBe(
       '/api/politicians/Q987654?enrich=false&languages=Q1860&languages=Q188',
     )
-    expect(screen.getByText('Birthplace')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Birthplace' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Skip Politician' })).not.toBeDisabled()
     expect(
       screen.queryByText(
@@ -510,7 +496,7 @@ describe('PoliticianEvaluation', () => {
       await notifySource(failed)
 
       expect(screen.getByText(label)).toBeVisible()
-      expect(screen.getByRole('button', { name: 'View' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'View', current: false })).toBeDisabled()
       expect(screen.getByRole('status')).toHaveTextContent(
         interrupted ? /couldn't finish processing/ : /^$/,
       )
@@ -533,11 +519,34 @@ describe('PoliticianEvaluation', () => {
     fireEvent.click(screen.getByRole('button', { name: '+ Add' }))
 
     expect(await screen.findByText('Enrichment failed')).toBeVisible()
-    expect(mockFetch).toHaveBeenNthCalledWith(2, '/api/politicians/Q987654?enrich=false')
+    expect(mockFetch.mock.calls[1][0]).toBe('/api/politicians/Q987654?enrich=false')
     expect(screen.getByRole('status')).toHaveTextContent(/couldn't finish processing/)
     expect(screen.queryByTitle('Source')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'View' }))
     expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${failed.id}/html`)
+  })
+
+  it('does not switch the open proposal when an added source finishes processing', async () => {
+    const added = { ...testSource, id: 'new', url: 'https://example.org/' }
+    const processing = { ...added, status: 'processing' }
+    mockFetch
+      .mockResolvedValueOnce(Response.json(processing, { status: 202 }))
+      .mockResolvedValueOnce(Response.json({ ...politician, sources: [testSource, processing] }))
+      .mockResolvedValueOnce(Response.json({ ...politician, sources: [testSource, added] }))
+    render(<PoliticianEvaluation politician={politician} />)
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Source' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Source URL' }), {
+      target: { value: added.url },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '+ Add' }))
+    await screen.findByText('Processing')
+    const proposal = within(screen.getByRole('group', { name: /Proposed citizenship/ }))
+    fireEvent.click(proposal.getByRole('button', { name: 'View source' }))
+    const archive = screen.getByTitle('Source')
+    await notifySource(added)
+    expect(screen.queryByText('Processing')).not.toBeInTheDocument()
+    expect(screen.getByTitle('Source')).toBe(archive)
+    expect(screen.getByRole('mark')).toHaveTextContent('French politician')
   })
 
   it('updates highlights for the selected proposal when another source finishes ingesting', async () => {

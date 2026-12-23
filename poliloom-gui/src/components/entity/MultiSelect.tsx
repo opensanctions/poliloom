@@ -92,7 +92,7 @@ export function MultiSelect({
                 aria-pressed={isSelected}
                 disabled={removalDisabled}
                 className={`
-                    px-4 py-2 rounded-md text-sm font-medium transition-all cursor-pointer
+                    px-3 sm:px-4 py-2 wrap-anywhere rounded-md text-sm font-medium transition-all cursor-pointer
                     border disabled:cursor-not-allowed disabled:opacity-50 inline-flex items-center gap-2
                     ${
                       isSelected
@@ -104,7 +104,7 @@ export function MultiSelect({
                 <span>{option.label}</span>
                 {option.count > 0 && (
                   <span
-                    className={`text-xs font-semibold ${isSelected ? 'text-accent-on-solid-muted' : 'text-foreground-muted'}`}
+                    className={`shrink-0 text-xs font-semibold ${isSelected ? 'text-accent-on-solid-muted' : 'text-foreground-muted'}`}
                   >
                     {option.count.toLocaleString()}
                   </span>

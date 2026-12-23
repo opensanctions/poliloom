@@ -3,7 +3,6 @@ import { cookies } from 'next/headers'
 import { THEME_COOKIE, deserializeThemeCookieValue } from '@/lib/cookies'
 import './globals.css'
 import { SessionProvider } from 'next-auth/react'
-import { MobileGuard } from '@/components/layout/MobileGuard'
 
 export const metadata: Metadata = {
   title: 'PoliLoom - Review Political Data',
@@ -39,10 +38,8 @@ export default async function RootLayout({
           }}
         />
       </head>
-      <body className="font-sans antialiased grid grid-rows-[auto_1fr] h-screen">
-        <SessionProvider>
-          <MobileGuard>{children}</MobileGuard>
-        </SessionProvider>
+      <body className="font-sans antialiased">
+        <SessionProvider>{children}</SessionProvider>
       </body>
     </html>
   )

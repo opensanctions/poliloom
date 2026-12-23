@@ -13,7 +13,7 @@ import {
 import { describe, it, expect, vi } from 'vitest'
 import type { ComponentProps } from 'react'
 import { reviewProposals } from '@/lib/actions'
-import { screen, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { act, screen, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { mockUseLabelLanguages } from '@/test/mocks'
 import {
   EvaluationView,
@@ -120,6 +120,33 @@ const politicianWithStatements: ReviewData = {
 }
 
 describe('EvaluationView', () => {
+  describe('source navigation', () => {
+    it('opens a read-only archive and returns focus to the proposal without losing decisions', () => {
+      render(<ControlledEvaluationView politician={politicianWithDifferentSources} />)
+      const header = within(screen.getByRole('banner'))
+      const archive = screen.getByTitle('Source')
+      const position = within(screen.getByRole('group', { name: /Proposed addition/ }))
+      const view = position.getByRole('button', { name: 'View source' })
+      fireEvent.click(position.getByRole('button', { name: '✓ Accept' }))
+      act(() => view.focus())
+      expect(header.queryByRole('button', { name: /Back/ })).not.toBeInTheDocument()
+
+      fireEvent.click(view)
+      const panel = within(screen.getByRole('region', { name: 'Source' }))
+      const back = header.getByRole('button', { name: /Back/ })
+      expect(back).toHaveFocus()
+      expect(header.getByText(source1.url)).toBeInTheDocument()
+      expect(panel.getByTitle('Source')).toBe(archive)
+      expect(panel.queryByRole('button')).not.toBeInTheDocument()
+      fireEvent.click(back)
+      expect(view).toHaveFocus()
+      expect(screen.getByTitle('Source')).toBe(archive)
+      expect(
+        position.getByRole('button', { name: '✓ Accepted', pressed: true }),
+      ).toBeInTheDocument()
+    })
+  })
+
   describe('source handling', () => {
     it('auto-loads the first action evidence source on mount', () => {
       render(<ControlledEvaluationView politician={politicianWithDifferentSources} />)
@@ -128,9 +155,9 @@ describe('EvaluationView', () => {
       expect(iframe).toHaveAttribute('sandbox', 'allow-same-origin')
       expect(iframe).toHaveAttribute('src', `/api/sources/${source1.id}/html`)
 
-      expect(screen.getByRole('button', { name: 'Viewing source' })).toHaveAccessibleDescription(
-        source1.url,
-      )
+      expect(
+        screen.getByRole('button', { name: 'View source', current: true }),
+      ).toHaveAccessibleDescription(source1.url)
     })
 
     it('switches the source and highlights only its selected passage', () => {
@@ -144,9 +171,9 @@ describe('EvaluationView', () => {
           screen.getByRole('button', { name: 'View source', description: source.url }),
         )
         expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${source.id}/html`)
-        expect(screen.getByRole('button', { name: 'Viewing source' })).toHaveAccessibleDescription(
-          source.url,
-        )
+        expect(
+          screen.getByRole('button', { name: 'View source', current: true }),
+        ).toHaveAccessibleDescription(source.url)
         expect(screen.getByRole('mark')).toHaveTextContent(quote)
       }
     })
@@ -154,7 +181,7 @@ describe('EvaluationView', () => {
     it('opens a source directly without keeping proposal highlights', () => {
       render(<ControlledEvaluationView politician={politicianWithDifferentSources} />)
       expect(screen.getByRole('mark')).toHaveTextContent('born June 15')
-      fireEvent.click(screen.getByRole('button', { name: 'Viewing' }))
+      fireEvent.click(screen.getByRole('button', { name: 'View', current: true }))
       expect(screen.queryByRole('mark')).not.toBeInTheDocument()
       expect(screen.getByTitle('Source')).toHaveAttribute('src', `/api/sources/${source1.id}/html`)
     })
@@ -163,7 +190,7 @@ describe('EvaluationView', () => {
       render(<ControlledEvaluationView politician={politicianWithStatements} />)
 
       // Only the edit action has evidence; statements render no View buttons of their own.
-      const viewButtons = screen.getAllByRole('button', { name: /View(ing)? source/ })
+      const viewButtons = screen.getAllByRole('button', { name: 'View source' })
       expect(viewButtons.length).toBe(1)
     })
   })

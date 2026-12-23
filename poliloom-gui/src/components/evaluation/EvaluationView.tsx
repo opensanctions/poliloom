@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo, useCallback, ReactNode } from 'react'
+import { useEffect, useRef, useState, useMemo, useCallback, ReactNode } from 'react'
 import {
   type SourceResponse,
   type PatchActionsResponse,
@@ -15,7 +15,8 @@ import {
   reviewSections,
   type ProposalDecisions,
 } from '@/lib/actions'
-import { TwoPanel } from '@/components/layout/TwoPanel'
+import { Page } from '@/components/layout/Page'
+import { Button } from '@/components/ui/Button'
 import { CenteredCard } from '@/components/ui/CenteredCard'
 import { StatementSectionView } from './StatementSectionView'
 import { SourceViewer } from './SourceViewer'
@@ -91,11 +92,24 @@ export function EvaluationView({
     [politician.statements, proposals],
   )
 
+  const [viewingSource, setViewingSource] = useState(false)
+  const opener = useRef<HTMLElement | null>(null)
   const activeSourceId = selection?.sourceId ?? null
+  const source = politician.sources.find((s) => s.id === activeSourceId)
   const highlighted =
     proposals
       .find((p) => p.group_key === selection?.proposalKey)
       ?.evidence.find(({ source }) => source.id === activeSourceId)?.passages ?? []
+
+  function viewSource(next: SourceSelection) {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setSelection(next)
+    setViewingSource(true)
+  }
+
+  useEffect(() => {
+    if (!viewingSource) opener.current?.focus({ preventScroll: true })
+  }, [viewingSource])
 
   const decidedCount = politician.actions.filter(
     (action) => decisions[action.group_key] !== undefined,
@@ -134,68 +148,89 @@ export function EvaluationView({
     }
   }, [onSubmit, politician.actions, decisions])
 
-  const leftPanel = (
-    <div className="grid grid-rows-[1fr_auto] h-full">
-      <div className="overflow-y-auto min-h-0 p-6">
-        <div className="flex flex-col gap-8">
-          {header}
+  const toolbar = viewingSource && (
+    <>
+      <Button
+        autoFocus
+        variant="secondary"
+        className="shrink-0"
+        onClick={() => setViewingSource(false)}
+      >
+        ← Back
+      </Button>
+      <span className="truncate text-sm" title={source?.url}>
+        {source?.url}
+      </span>
+    </>
+  )
 
-          <SourcesSection
-            sources={politician.sources}
-            activeSourceId={activeSourceId}
-            processingFailed={sourceProcessingFailed}
-            onViewSource={(source) => setSelection({ sourceId: source.id, proposalKey: null })}
-            onAddSource={onAddSource}
-          />
+  return (
+    <Page toolbar={toolbar}>
+      <div className="grid flex-1 min-h-0 grid-cols-1 grid-rows-1 lg:grid-cols-[min(50%,46rem)_1fr] wrap-anywhere">
+        <div className={`flex flex-col min-w-0 ${viewingSource ? 'max-lg:hidden' : ''}`}>
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6 sm:space-y-8">
+            {header}
 
-          {sections.map((section) => (
-            <StatementSectionView
-              key={section.property}
-              section={section}
-              decisions={decisions}
-              onDecision={handleDecision}
-              onViewSource={setSelection}
+            <SourcesSection
+              sources={politician.sources}
               activeSourceId={activeSourceId}
-              highlighted={highlighted}
+              processingFailed={sourceProcessingFailed}
+              onViewSource={(source) => viewSource({ sourceId: source.id, proposalKey: null })}
+              onAddSource={onAddSource}
             />
-          ))}
-        </div>
-      </div>
 
-      <div className="p-6 border-t border-border space-y-3">
-        {submissionError && (
-          <p role="alert" className="text-danger-foreground">
-            {submissionError}
-          </p>
-        )}
-        {decisionErrors.length > 0 && (
-          <div
-            role="alert"
-            className="rounded-md border border-danger-foreground bg-danger-muted p-4"
-          >
-            <ul className="list-disc list-inside space-y-1 text-sm text-danger-foreground">
-              {decisionErrors.map((error, index) => (
-                <li key={index}>{error}</li>
-              ))}
-            </ul>
+            {sections.map((section) => (
+              <StatementSectionView
+                key={section.property}
+                section={section}
+                decisions={decisions}
+                onDecision={handleDecision}
+                onViewSource={viewSource}
+                activeSourceId={activeSourceId}
+                onHighlight={setSelection}
+                highlighted={highlighted}
+              />
+            ))}
           </div>
-        )}
-        {footer({ decidedCount, isSubmitting, submit, decisionErrors })}
+
+          <footer className="p-3 sm:p-6 border-t border-border space-y-3 max-h-[45dvh] overflow-y-auto">
+            {submissionError && (
+              <p role="alert" className="text-danger-foreground">
+                {submissionError}
+              </p>
+            )}
+            {decisionErrors.length > 0 && (
+              <div
+                role="alert"
+                className="rounded-md border border-danger-foreground bg-danger-muted p-4"
+              >
+                <ul className="list-disc list-inside space-y-1 text-sm text-danger-foreground">
+                  {decisionErrors.map((error, index) => (
+                    <li key={index}>{error}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {footer({ decidedCount, isSubmitting, submit, decisionErrors })}
+          </footer>
+        </div>
+        <section
+          aria-label="Source"
+          className={`flex flex-col min-w-0 lg:border-l lg:border-border ${viewingSource ? '' : 'max-lg:hidden'}`}
+        >
+          {selection ? (
+            <SourceViewer
+              key={selection.sourceId}
+              src={sourceUrl(selection.sourceId)}
+              passages={highlighted}
+            />
+          ) : (
+            <CenteredCard emoji="📄" title="Select a Source">
+              <p>Click &ldquo;View&rdquo; on any item to see the source page</p>
+            </CenteredCard>
+          )}
+        </section>
       </div>
-    </div>
+    </Page>
   )
-
-  const rightPanel = selection ? (
-    <SourceViewer
-      key={selection.sourceId}
-      src={sourceUrl(selection.sourceId)}
-      passages={highlighted}
-    />
-  ) : (
-    <CenteredCard emoji="📄" title="Select a Source">
-      <p>Click &ldquo;View&rdquo; on any item to see the source page</p>
-    </CenteredCard>
-  )
-
-  return <TwoPanel left={leftPanel} right={rightPanel} />
 }
